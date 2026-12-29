@@ -14,7 +14,9 @@
     const year = new Date(today + 'T00:00').getFullYear() - (today.slice(5, 7) < '04' ? 1 : 0);
     const session = x.session || { start_date: year + '-04-01', end_date: (year + 1) + '-03-31' };
     const joined = x.student.join_date && x.student.join_date > session.start_date ? x.student.join_date : session.start_date;
-    const upto = today < session.end_date ? today : session.end_date;
+    /* no more fees after the day of a transfer certificate */
+    const tc = (x.certificates || []).find(c => c.student_id === x.student.id && c.kind === 'tc' && c.active !== false);
+    const upto = [today, session.end_date, tc && tc.date].filter(Boolean).sort()[0];
     const m = joined > upto ? 0 : months(joined, upto);
     const isNew = !!x.student.join_date && x.student.join_date >= session.start_date;
     const times = { monthly: m, quarterly: Math.ceil(m / 3), yearly: m ? 1 : 0, once: isNew && m ? 1 : 0 };
@@ -33,7 +35,7 @@
     const receipts = (x.payments || []).filter(p => p.student_id === x.student.id && !p.cancelled && inSession(p.date));
     const paid = sum(receipts);
     const concession = sum((x.concessions || []).filter(c => c.student_id === x.student.id && c.active !== false));
-    return { lines, due, paid, concession, balance: due - concession - paid, receipts: receipts.slice().sort((a, b) => b.date.localeCompare(a.date)) };
+    return { lines, due, paid, concession, tc: tc && tc.date, balance: due - concession - paid, receipts: receipts.slice().sort((a, b) => b.date.localeCompare(a.date)) };
   }
 
   function attendance(rows) {

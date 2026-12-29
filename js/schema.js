@@ -45,7 +45,7 @@
     acl: { admin: 'cru', teacher: 'r', staff: 'r', other: 'r', parent: 'r', student: 'r' },
     fields: [
       F('name', 'text', { l: 'schoolName', r: 1, max: 60 }),
-      F('tagline', 'text', { max: 80 }),
+      F('tagline', 'text', { max: 80, l: 'motto' }),
       F('logo_emoji', 'text', { l: 'logoEmoji', max: 4, hidden: 1 }),
       F('logo', 'image'),
       F('photo', 'image', { l: 'schoolPhoto' }),

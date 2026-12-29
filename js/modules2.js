@@ -55,7 +55,7 @@
     draw();
     shell(root, { title: t('idCard'), icon: '🪪', body: h('div', { class: 'stack' },
       h('div', { class: 'tools' }, M.picker('idPick', t('class'), options, pick, v => { pick = v; draw(); })),
-      btn('🖨️', t('printAll'), () => g.Print.idCards(people(), pick === 'staff'), 'primary big'), box) });
+      btn('🖨️', t('printAllIds'), () => g.Print.idCards(people(), pick === 'staff'), 'primary big'), box) });
   };
 
   /* ---------- library ---------- */
@@ -71,7 +71,7 @@
         const late = x.due_date < U.today();
         const s = DB.get('students', x.student_id);
         return h('div', { class: 'row static', 'data-id': x.id }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, '📖'),
-          h('span', { class: 'grow' }, h('strong', null, title('books', DB.get('books', x.book_id))), h('small', null, (s ? s.name : '') + ' · ' + t('dueDate') + ' ' + g.I18N.date(x.due_date))),
+          h('span', { class: 'grow wide' }, h('strong', null, title('books', DB.get('books', x.book_id))), h('small', null, (s ? s.name : '') + ' · ' + t('dueDate') + ' ' + g.I18N.date(x.due_date))),
           late ? h('span', { class: 'chip warn' }, '⏰ ' + t('late')) : null,
           can('issues', 'u') ? btn('↩️', t('returnBook'), () => giveBack(x), 'soft') : null);
       })));

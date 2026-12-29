@@ -53,7 +53,7 @@ globalThis.I18N_WORDS = {"english":["English","अंग्रेज़ी","ই
     acl: { admin: 'cru', teacher: 'r', staff: 'r', other: 'r', parent: 'r', student: 'r' },
     fields: [
       F('name', 'text', { l: 'schoolName', r: 1, max: 60 }),
-      F('tagline', 'text', { max: 80 }),
+      F('tagline', 'text', { max: 80, l: 'motto' }),
       F('logo_emoji', 'text', { l: 'logoEmoji', max: 4, hidden: 1 }),
       F('logo', 'image'),
       F('photo', 'image', { l: 'schoolPhoto' }),
@@ -740,7 +740,9 @@ globalThis.I18N_WORDS = {"english":["English","अंग्रेज़ी","ই
     const year = new Date(today + 'T00:00').getFullYear() - (today.slice(5, 7) < '04' ? 1 : 0);
     const session = x.session || { start_date: year + '-04-01', end_date: (year + 1) + '-03-31' };
     const joined = x.student.join_date && x.student.join_date > session.start_date ? x.student.join_date : session.start_date;
-    const upto = today < session.end_date ? today : session.end_date;
+    /* no more fees after the day of a transfer certificate */
+    const tc = (x.certificates || []).find(c => c.student_id === x.student.id && c.kind === 'tc' && c.active !== false);
+    const upto = [today, session.end_date, tc && tc.date].filter(Boolean).sort()[0];
     const m = joined > upto ? 0 : months(joined, upto);
     const isNew = !!x.student.join_date && x.student.join_date >= session.start_date;
     const times = { monthly: m, quarterly: Math.ceil(m / 3), yearly: m ? 1 : 0, once: isNew && m ? 1 : 0 };
@@ -759,7 +761,7 @@ globalThis.I18N_WORDS = {"english":["English","अंग्रेज़ी","ই
     const receipts = (x.payments || []).filter(p => p.student_id === x.student.id && !p.cancelled && inSession(p.date));
     const paid = sum(receipts);
     const concession = sum((x.concessions || []).filter(c => c.student_id === x.student.id && c.active !== false));
-    return { lines, due, paid, concession, balance: due - concession - paid, receipts: receipts.slice().sort((a, b) => b.date.localeCompare(a.date)) };
+    return { lines, due, paid, concession, tc: tc && tc.date, balance: due - concession - paid, receipts: receipts.slice().sort((a, b) => b.date.localeCompare(a.date)) };
   }
 
   function attendance(rows) {
@@ -1019,7 +1021,7 @@ globalThis.I18N_WORDS = {"english":["English","अंग्रेज़ी","ই
     const sessions = (await ctx.db.list('sessions', {})).filter(x => x.active !== false);
     return C.ledger({ student: s, classId: section ? section.class_id : '', session: sessions.find(x => x.is_current) || sessions[0], heads: await ctx.db.list('fee_heads', {}),
       structure: await ctx.db.list('fee_structure', {}), payments: await ctx.db.list('payments', { student_id: s.id }),
-      concessions: await ctx.db.list('concessions', { student_id: s.id }), route: s.route_id ? await ctx.db.get('routes', s.route_id) : null, today: ctx.today });
+      concessions: await ctx.db.list('concessions', { student_id: s.id }), certificates: await ctx.db.list('certificates', { student_id: s.id }), route: s.route_id ? await ctx.db.get('routes', s.route_id) : null, today: ctx.today });
   }
   async function attText(ctx, s) {
     const rows = await ctx.db.list('student_attendance', { student_id: s.id });
@@ -1028,7 +1030,7 @@ globalThis.I18N_WORDS = {"english":["English","अंग्रेज़ी","ই
   }
   async function feeText(ctx, s) {
     const l = await ledger(ctx, s);
-    return '💰 ' + ctx.say('balance', { name: s.name, balance: I.money(l.balance), due: I.money(l.due), paid: I.money(l.paid) });
+    return '💰 ' + ctx.say('balance', { name: s.name, balance: I.money(l.balance), due: I.money(l.due), paid: I.money(l.paid) }) + (l.concession ? ' · ' + ctx.tl('concession') + ': ' + I.money(l.concession) : '');
   }
   async function resultText(ctx, s) {
     const marks = await ctx.db.list('marks', { student_id: s.id });
@@ -1239,9 +1241,9 @@ globalThis.I18N_WORDS = {"english":["English","अंग्रेज़ी","ই
     if (!may(ctx, 'payments', 'r') || S.ownOnly(ctx.user.role, 'payments')) return denied(ctx);
     const students = (await ctx.db.list('students', {})).filter(s => s.active !== false);
     /* read the money tables once, not once per child */
-    const [sessions, heads, structure, payments, concessions, routes, sections] = await Promise.all(['sessions', 'fee_heads', 'fee_structure', 'payments', 'concessions', 'routes', 'sections'].map(t => ctx.db.list(t, {})));
+    const [sessions, heads, structure, payments, concessions, certificates, routes, sections] = await Promise.all(['sessions', 'fee_heads', 'fee_structure', 'payments', 'concessions', 'certificates', 'routes', 'sections'].map(t => ctx.db.list(t, {})));
     const session = sessions.find(x => x.is_current) || sessions[0];
-    const rows = students.map(s => ({ s, l: C.ledger({ student: s, classId: (sections.find(x => x.id === s.section_id) || {}).class_id, session, heads, structure, payments, concessions, route: routes.find(r => r.id === s.route_id), today: ctx.today }) }))
+    const rows = students.map(s => ({ s, l: C.ledger({ student: s, classId: (sections.find(x => x.id === s.section_id) || {}).class_id, session, heads, structure, payments, concessions, certificates, route: routes.find(r => r.id === s.route_id), today: ctx.today }) }))
       .filter(x => x.l.balance > 0).sort((a, b) => b.l.balance - a.l.balance);
     if (!rows.length) return yes('🎉 ' + ctx.say('nodues'));
     const total = rows.reduce((n, x) => n + x.l.balance, 0);

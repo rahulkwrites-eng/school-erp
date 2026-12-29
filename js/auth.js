@@ -138,7 +138,6 @@
           actions,
           demo ? h('div', { class: 'demo-note' }, h('span', { class: 'chip warn' }, '🎭 ' + t('demoSchool')),
             btn('🌱', t('setupMySchool'), () => g.App.startFresh(), 'link')) : null),
-        h('ul', { class: 'features' }, [['🧒', 'students'], ['🙋', 'studentAttendance'], ['💰', 'fees'], ['💯', 'marks'], ['📢', 'notices'], ['💬', 'whatsapp']].map(([i, k]) => h('li', null, icon(i), h('span', null, t(k))))),
         g.App.footer());
     },
 

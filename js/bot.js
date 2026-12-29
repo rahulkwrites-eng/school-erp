@@ -229,7 +229,7 @@
     const sessions = (await ctx.db.list('sessions', {})).filter(x => x.active !== false);
     return C.ledger({ student: s, classId: section ? section.class_id : '', session: sessions.find(x => x.is_current) || sessions[0], heads: await ctx.db.list('fee_heads', {}),
       structure: await ctx.db.list('fee_structure', {}), payments: await ctx.db.list('payments', { student_id: s.id }),
-      concessions: await ctx.db.list('concessions', { student_id: s.id }), route: s.route_id ? await ctx.db.get('routes', s.route_id) : null, today: ctx.today });
+      concessions: await ctx.db.list('concessions', { student_id: s.id }), certificates: await ctx.db.list('certificates', { student_id: s.id }), route: s.route_id ? await ctx.db.get('routes', s.route_id) : null, today: ctx.today });
   }
   async function attText(ctx, s) {
     const rows = await ctx.db.list('student_attendance', { student_id: s.id });
@@ -238,7 +238,7 @@
   }
   async function feeText(ctx, s) {
     const l = await ledger(ctx, s);
-    return '💰 ' + ctx.say('balance', { name: s.name, balance: I.money(l.balance), due: I.money(l.due), paid: I.money(l.paid) });
+    return '💰 ' + ctx.say('balance', { name: s.name, balance: I.money(l.balance), due: I.money(l.due), paid: I.money(l.paid) }) + (l.concession ? ' · ' + ctx.tl('concession') + ': ' + I.money(l.concession) : '');
   }
   async function resultText(ctx, s) {
     const marks = await ctx.db.list('marks', { student_id: s.id });
@@ -449,9 +449,9 @@
     if (!may(ctx, 'payments', 'r') || S.ownOnly(ctx.user.role, 'payments')) return denied(ctx);
     const students = (await ctx.db.list('students', {})).filter(s => s.active !== false);
     /* read the money tables once, not once per child */
-    const [sessions, heads, structure, payments, concessions, routes, sections] = await Promise.all(['sessions', 'fee_heads', 'fee_structure', 'payments', 'concessions', 'routes', 'sections'].map(t => ctx.db.list(t, {})));
+    const [sessions, heads, structure, payments, concessions, certificates, routes, sections] = await Promise.all(['sessions', 'fee_heads', 'fee_structure', 'payments', 'concessions', 'certificates', 'routes', 'sections'].map(t => ctx.db.list(t, {})));
     const session = sessions.find(x => x.is_current) || sessions[0];
-    const rows = students.map(s => ({ s, l: C.ledger({ student: s, classId: (sections.find(x => x.id === s.section_id) || {}).class_id, session, heads, structure, payments, concessions, route: routes.find(r => r.id === s.route_id), today: ctx.today }) }))
+    const rows = students.map(s => ({ s, l: C.ledger({ student: s, classId: (sections.find(x => x.id === s.section_id) || {}).class_id, session, heads, structure, payments, concessions, certificates, route: routes.find(r => r.id === s.route_id), today: ctx.today }) }))
       .filter(x => x.l.balance > 0).sort((a, b) => b.l.balance - a.l.balance);
     if (!rows.length) return yes('🎉 ' + ctx.say('nodues'));
     const total = rows.reduce((n, x) => n + x.l.balance, 0);
