@@ -228,8 +228,11 @@
       beep('pop');
     }, 'eye');
     const dice = o.suggest ? ibtn('🎲', t('suggestPassword'), () => {
-      const a = ['Sun', 'Moon', 'Star', 'Tiger', 'Mango', 'River', 'Lotus', 'Cloud'], r = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
-      input.value = a[r(a.length)] + '!' + a[r(a.length)] + (10 + r(90));
+      // Three made-up words and three digits, like Kibo-Tanu-Mepa582: easy to read, far too many to guess.
+      const r = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+      const pick = s => s[r(s.length)], first = 'BDFGHJKMNPRSTVZ', next = 'bdfghjkmnprstvz', vowel = 'aeiou';
+      const word = () => pick(first) + pick(vowel) + pick(next) + pick(vowel);
+      input.value = [word(), word(), word()].join('-') + (100 + r(900));
       input.type = 'text'; eye.firstChild.textContent = '🐵'; big.textContent = '🐵';
       input.dispatchEvent(new Event('input', { bubbles: true }));
     }, 'dice') : null;
