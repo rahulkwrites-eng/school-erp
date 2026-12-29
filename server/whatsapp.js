@@ -17,17 +17,19 @@
   const blankToNull = row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v === '' || v === undefined ? null : v]));
   const fail = error => { const e = new Error(error.message || 'database error'); e.code = error.code; throw e; };
 
-  /* the same five calls the practice chat uses, on the real database */
-  function adapter(sb, user) {
+  /* the same five calls the practice chat uses, on the real database.
+     The secret key opens every school, so each call is held to the sender's school. */
+  function adapter(sb, user, school) {
+    const only = (q, t) => q.eq(t === 'school' ? 'id' : 'school_id', school);
     const log = async (action, entity, id) => {
       if (entity.endsWith('_attendance') && action === 'create') return;
-      await sb.from('audit_log').insert({ by_user: user.username + ' (WhatsApp)', action, entity, record_id: id });
+      await sb.from('audit_log').insert({ school_id: school, by_user: user.username + ' (WhatsApp)', action, entity, record_id: id });
     };
     return {
       async list(t, query) {
         const all = [];
         for (let from = 0; ; from += 1000) {
-          let q = sb.from(table(t)).select('*');
+          let q = only(sb.from(table(t)).select('*'), t);
           for (const [k, v] of Object.entries(query || {})) q = v === null || v === '' ? q.is(k, null) : q.eq(k, v);
           const { data, error } = await q.order('id').range(from, from + 999);
           if (error) fail(error);
@@ -37,29 +39,44 @@
       },
       async get(t, id) {
         if (!id) return null;
-        const { data, error } = await sb.from(table(t)).select('*').eq('id', id).maybeSingle();
+        const { data, error } = await only(sb.from(table(t)).select('*').eq('id', id), t).maybeSingle();
         if (error) fail(error);
         return data;
       },
       async insert(t, row) {
-        const { data, error } = await sb.from(table(t)).insert(blankToNull(Object.assign({ by_user: user.id }, row))).select().single();
+        const rec = Object.assign({ by_user: user.id }, row, t === 'school' ? {} : { school_id: school });
+        const { data, error } = await sb.from(table(t)).insert(blankToNull(rec)).select().single();
         if (error) fail(error);
         await log('create', t, data.id);
         return data;
       },
       async update(t, id, patch) {
-        const { error } = await sb.from(table(t)).update(blankToNull(patch)).eq('id', id);
+        const clean = blankToNull(patch);
+        delete clean.school_id;
+        const { error } = await only(sb.from(table(t)).update(clean).eq('id', id), t);
         if (error) fail(error);
         await log('update', t, id);
       },
       async remove(t, id) {
-        const { error } = await sb.from(table(t)).delete().eq('id', id);
+        const { error } = await only(sb.from(table(t)).delete().eq('id', id), t);
         if (error && error.code === '23503') return { ok: false, refs: [] };
         if (error) fail(error);
         await log('delete', t, id);
         return { ok: true };
       }
     };
+  }
+
+  /* the schools a number may ask about, each with the login to use there */
+  async function schoolsOf(sb, people) {
+    const { data, error } = await sb.from('school').select('*').eq('active', true).order('id');
+    if (error) fail(error);
+    const out = [];
+    for (const school of (data || []).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))) {
+      const user = people.find(u => u.school_id === school.id) || people.find(u => u.role === 'super_admin');
+      if (user) out.push({ school, user });
+    }
+    return out;
   }
 
   async function goodSignature(secret, raw, header) {
@@ -122,13 +139,14 @@
 
       /* only Indian mobiles: a foreign number with the same last ten digits must not get in */
       const phone = /^91([6-9]\d{9})$/.exec(msg.from);
-      let user = null;
+      let choices = [];
       if (phone) {
         const { data, error } = await sb.from('profiles').select('*').eq('mobile', phone[1]).eq('status', 'active').eq('active', true);
         if (error) return console.error(error);
-        user = (data || []).sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role))[0] || null;
+        const people = (data || []).sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));
+        if (people.length) choices = await schoolsOf(sb, people);
       }
-      if (!user) {
+      if (!choices.length) {
         const day = new Date(now() - 24 * 60 * 60000).toISOString();
         const before = await sb.from('wa_inbox').select('id', { count: 'exact', head: true }).eq('from_phone', msg.from).gte('received_at', day);
         if ((before.count || 0) <= 1) await send(msg.from, 'This number is not registered with the school. Please ask the office to add it.\nयह नंबर स्कूल में दर्ज नहीं है। कृपया स्कूल ऑफ़िस से जुड़वाएँ।');
@@ -139,11 +157,24 @@
       const state = (saved.data && saved.data.state) || {};
       if (!state.lang) { const hit = SCRIPTS.find(([, re]) => re.test(msg.text)); if (hit) state.lang = hit[0]; }
       let reply, next = state;
-      if (!msg.text.trim()) reply = g.SchoolBot.text(state.lang || env('WA_LANG') || 'en', 'unknown');
+      /* a number that belongs to more than one school picks one with "school CODE" */
+      const many = choices.length > 1;
+      let pick = choices.find(c => c.school.id === state.school) || choices[0];
+      const asked = many && /^\s*(?:school|स्कूल)(?:\s+(\S+))?\s*$/i.exec(msg.text);
+      if (asked) {
+        const word = String(asked[1] || '').toLowerCase();
+        const found = choices.find((c, i) => String(c.school.code || '').toLowerCase() === word || String(i + 1) === word);
+        if (found) { pick = found; delete state.pending; }
+        state.school = pick.school.id;
+        reply = '🏫 ' + (found ? pick.school.name + ' ✅' : g.I18N.tl(state.lang || env('WA_LANG') || 'en', 'changeSchool') + '\n' +
+          choices.map(c => (c === pick ? '✅ ' : '• ') + 'school ' + c.school.code + ' — ' + c.school.name).join('\n'));
+      } else if (!msg.text.trim()) reply = g.SchoolBot.text(state.lang || env('WA_LANG') || 'en', 'unknown');
       else {
+        const user = pick.user;
         try {
-          const out = await g.SchoolBot.handle({ text: msg.text, user, db: adapter(sb, user), state, lang: env('WA_LANG') || 'en', today: todayInIndia(now()) });
-          reply = out.reply; next = out.state || {};
+          const out = await g.SchoolBot.handle({ text: msg.text, user, db: adapter(sb, user, pick.school.id), state, lang: env('WA_LANG') || 'en', today: todayInIndia(now()) });
+          reply = (many ? '🏫 ' + pick.school.name + '\n' : '') + out.reply; next = out.state || {};
+          if (state.school) next.school = state.school;
         } catch (e) {
           console.error(e);
           reply = '⚠️ ' + g.I18N.tl(state.lang || env('WA_LANG') || 'en', 'errInvalid');

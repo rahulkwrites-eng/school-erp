@@ -13,12 +13,46 @@
   const sectionName = id => title('sections', DB.get('sections', id));
   const sections = () => Sc.sortRows('sections', DB.live('sections').slice());
   const studentsIn = id => DB.live('students').filter(s => s.section_id === id).sort((a, b) => (a.roll_no || 999) - (b.roll_no || 999) || a.name.localeCompare(b.name));
-  const isDemo = () => DB.meta('mode', '') === 'demo' || DB.school().udise === '00000000000';
+  const isDemo = () => DB.demo || DB.school().udise === '00000000000';
+
+  /* ---------- school years ---------- */
+  const yearId = () => (DB.year() || {}).id;
+  const years = () => DB.live('sessions').slice().sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)));
+  const yearPicker = (id, value, onchange) => picker(id, t('session'), years().map(y => [y.id, y.name]), value, onchange);
+  /* years that have marks (of one child, when asked), newest first */
+  const markedYears = student => {
+    const found = new Set();
+    for (const m of DB.all('marks')) if (!student || m.student_id === student) found.add(m.session_id);
+    return years().filter(y => found.has(y.id));
+  };
+  /* exams that have marks in this year */
+  const markedExams = (year, student) => {
+    const found = new Set();
+    for (const m of DB.all('marks')) if (m.session_id === year && (!student || m.student_id === student)) found.add(m.exam_type_id);
+    return Sc.sortRows('exam_types', DB.all('exam_types').filter(e => found.has(e.id)));
+  };
+  /* one year's marks of one exam, child by child (the mark book gets long over the years) */
+  const markBook = (year, exam) => {
+    const book = new Map();
+    for (const m of DB.all('marks')) {
+      if (m.session_id !== year || m.exam_type_id !== exam) continue;
+      if (!book.has(m.student_id)) book.set(m.student_id, []);
+      book.get(m.student_id).push(m);
+    }
+    return book;
+  };
+  /* who was in this class in that year: today's list for the running year, the mark book for older ones */
+  const classList = (section, year, book) => year === yearId() ? studentsIn(section)
+    : [...book].filter(([, list]) => list.some(m => m.section_id === section)).map(([id]) => DB.get('students', id)).filter(Boolean);
 
   const Fees = {
     ledger: s => C.ledger({ student: s, classId: classOf(s), session: currentSession(), heads: DB.all('fee_heads'), structure: DB.all('fee_structure'),
       payments: DB.all('payments'), concessions: DB.all('concessions'), certificates: DB.all('certificates'), route: DB.get('routes', s.route_id), today: U.today() }),
-    attendance: (id, month) => C.attendance(DB.where('student_attendance', { student_id: id }).filter(r => !month || r.date.startsWith(month)))
+    attendance: (id, month) => {
+      const y = currentSession() || {};
+      /* without a month: this school year */
+      return C.attendance(DB.where('student_attendance', { student_id: id }).filter(r => month ? r.date.startsWith(month) : (!y.start_date || (r.date >= y.start_date && r.date <= y.end_date))));
+    }
   };
 
   /* In the demo the numbers are made up, so WhatsApp opens without a number. */
@@ -102,15 +136,20 @@
           btn('🖨️', t('print'), () => g.Print.attendance(s, month), 'soft'));
       },
       marks() {
-        const all = DB.where('marks', { student_id: id });
-        const exams = Sc.sortRows('exam_types', DB.all('exam_types').filter(e => all.some(m => m.exam_type_id === e.id)));
-        if (!exams.length) return empty(t('noMarks'));
-        const box = h('div');
-        let exam = exams[exams.length - 1].id;
-        const draw = () => clear(box).append(g.Print.resultTable(s, exam));
-        draw();
-        return h('div', { class: 'stack' }, picker('examPick', t('exam'), exams.map(e => [e.id, tv(e.name)]), exam, v => { exam = v; draw(); }), box,
-          btn('🖨️', t('reportCard'), () => g.Print.reportCards([s], exam), 'soft'));
+        const had = markedYears(id);
+        if (!had.length) return empty(t('noMarks'));
+        const box = h('div'), examBox = h('div');
+        let year = had[0].id, exam;
+        const draw = () => clear(box).append(g.Print.resultTable(s, exam, year));
+        const exams = () => {
+          const list = markedExams(year, id);
+          exam = list[list.length - 1].id;
+          clear(examBox).append(picker('examPick', t('exam'), list.map(e => [e.id, tv(e.name)]), exam, v => { exam = v; draw(); }));
+          draw();
+        };
+        exams();
+        return h('div', { class: 'stack' }, h('div', { class: 'tools' }, had.length > 1 ? yearPicker('yearPick', year, v => { year = v; exams(); }) : null, examBox), box,
+          btn('🖨️', t('reportCard'), () => g.Print.reportCards([s], exam, year), 'soft'));
       },
       fees() { return feeView(s, paint); },
       documents() {
@@ -298,22 +337,24 @@
       return reportcard(root);
     }
     const exams = Sc.sortRows('exam_types', DB.live('exam_types').slice());
+    const year = yearId();
     let section = defaultSection(), exam, subject;
     const classId = () => (DB.get('sections', section) || {}).class_id;
     /* the subjects of this class (from its timetable and date sheet), or all of them when neither is filled */
     function subjectsHere() {
       const taught = DB.where('timetable', { section_id: section }).map(x => x.subject_id);
-      const examined = DB.where('exam_schedule', { class_id: classId() }).map(x => x.subject_id);
+      const examined = DB.where('exam_schedule', { class_id: classId(), session_id: year }).map(x => x.subject_id);
       const both = taught.filter(id => examined.includes(id));
       const kids = new Set(studentsIn(section).map(s => s.id));
-      const ids = new Set((both.length ? both : examined.length ? examined : taught).concat(DB.all('marks').filter(m => m.exam_type_id === exam && kids.has(m.student_id)).map(m => m.subject_id)));
+      const ids = new Set((both.length ? both : examined.length ? examined : taught).concat(DB.where('marks', { exam_type_id: exam, session_id: year }).filter(m => kids.has(m.student_id)).map(m => m.subject_id)));
       const all = DB.live('subjects');
       return ids.size ? all.filter(s => ids.has(s.id)) : all;
     }
     /* the newest exam that has been held or marked for this class */
     function latestExam() {
       const kids = new Set(studentsIn(section).map(s => s.id));
-      const held = new Set(DB.where('exam_schedule', { class_id: classId() }).filter(x => x.date <= U.today()).map(x => x.exam_type_id).concat(DB.all('marks').filter(m => kids.has(m.student_id)).map(m => m.exam_type_id)));
+      const held = new Set(DB.where('exam_schedule', { class_id: classId(), session_id: year }).filter(x => x.date <= U.today()).map(x => x.exam_type_id)
+        .concat(DB.where('marks', { session_id: year }).filter(m => kids.has(m.student_id)).map(m => m.exam_type_id)));
       return (exams.slice().reverse().find(e => held.has(e.id)) || exams[0] || {}).id;
     }
     exam = latestExam();
@@ -325,8 +366,9 @@
       inputs.length = 0;
       if (!exam || !subject) return listBox.append(empty(t('addFirst', { what: t('examTypes') })));
       const max = maxOf();
+      const here = new Map(DB.where('marks', { exam_type_id: exam, subject_id: subject, session_id: year }).map(m => [m.student_id, m]));
       for (const s of studentsIn(section)) {
-        const old = DB.one('marks', { student_id: s.id, exam_type_id: exam, subject_id: subject });
+        const old = here.get(s.id);
         const tag = h('span', { class: 'chip' });
         const input = h('input', { type: 'text', inputMode: 'decimal', class: 'num', maxLength: 6, value: old ? String(old.score) : '', 'aria-label': s.name, oninput: e => { e.target.value = g.UI.clean('num', e.target.value); grade(); } });
         const grade = () => {
@@ -350,11 +392,11 @@
       await DB.batch(async () => {
         for (const x of inputs) {
           const v = x.input.value;
-          const old = DB.one('marks', { student_id: x.s.id, exam_type_id: exam, subject_id: subject });
+          const old = DB.one('marks', { student_id: x.s.id, exam_type_id: exam, subject_id: subject, session_id: year });
           if (v === '') { if (old && can('marks', 'd')) await DB.remove('marks', old.id, { quiet: true }); continue; }
           n++;
           if (old) await DB.update('marks', old.id, { score: Number(v), max_marks: max }, { quiet: true });
-          else await DB.insert('marks', { student_id: x.s.id, exam_type_id: exam, subject_id: subject, score: Number(v), max_marks: max }, { quiet: true });
+          else await DB.insert('marks', { student_id: x.s.id, exam_type_id: exam, subject_id: subject, score: Number(v), max_marks: max, session_id: year, section_id: x.s.section_id }, { quiet: true });
         }
       });
       if (!n) return toast(t('saved'), '💾');
@@ -379,25 +421,30 @@
   /* ---------- report cards ---------- */
   function reportcard(root) {
     if (['parent', 'student'].includes(role())) return childChooser(root, 'marks', t('reportCard'), '📄');
-    const exams = Sc.sortRows('exam_types', DB.live('exam_types').filter(e => DB.all('marks').some(m => m.exam_type_id === e.id)));
-    let section = defaultSection(), exam = (exams[exams.length - 1] || {}).id;
-    const box = h('div');
-    function ranked() {
-      return studentsIn(section).map(s => ({ s, r: C.result(DB.where('marks', { student_id: s.id, exam_type_id: exam }), DB.all('grades')) }))
-        .sort((a, b) => b.r.percent - a.r.percent);
-    }
+    const had = markedYears();
+    let year = had.some(y => y.id === yearId()) ? yearId() : (had[0] || {}).id;
+    let section = defaultSection(), exam, book = new Map();
+    const box = h('div'), examBox = h('div');
+    const ranked = () => classList(section, year, book).map(s => ({ s, r: C.result(book.get(s.id) || [], DB.all('grades')) })).sort((a, b) => b.r.percent - a.r.percent);
     function draw() {
+      book = markBook(year, exam);
       clear(box);
       const rows = ranked().filter(x => x.r.max);
       if (!rows.length) return box.append(empty(t('noMarks')));
-      box.append(h('div', { class: 'rows' }, rows.map((x, i) => h('button', { type: 'button', class: 'row', onclick: () => g.Print.reportCards([x.s], exam) },
+      box.append(h('div', { class: 'rows' }, rows.map((x, i) => h('button', { type: 'button', class: 'row', onclick: () => g.Print.reportCards([x.s], exam, year) },
         h('span', { class: 'avatar', 'aria-hidden': 'true' }, ['🥇', '🥈', '🥉'][i] || String(i + 1)), h('span', { class: 'grow' }, h('strong', null, x.s.name), h('small', null, x.r.got + ' / ' + x.r.max)),
         h('span', { class: 'chip ok' }, x.r.percent + '%'), h('span', { class: 'chip' }, x.r.grade)))));
     }
-    draw();
+    function exams() {
+      const list = markedExams(year);
+      if (!list.some(e => e.id === exam)) exam = (list[list.length - 1] || {}).id;
+      clear(examBox).append(picker('rcExam', t('exam'), list.map(e => [e.id, tv(e.name)]), exam, v => { exam = v; draw(); }));
+      draw();
+    }
+    exams();
     shell(root, { title: t('reportCard'), icon: '📄', body: h('div', { class: 'stack' },
-      h('div', { class: 'tools' }, sectionPicker(section, v => { section = v; draw(); }, 'rcSection'), picker('rcExam', t('exam'), exams.map(e => [e.id, tv(e.name)]), exam, v => { exam = v; draw(); })),
-      box, btn('🖨️', t('printAll'), () => g.Print.reportCards(ranked().filter(x => x.r.max).map(x => x.s), exam), 'soft big')) });
+      h('div', { class: 'tools' }, had.length > 1 ? yearPicker('rcYear', year, v => { year = v; exams(); }) : null, sectionPicker(section, v => { section = v; draw(); }, 'rcSection'), examBox),
+      box, btn('🖨️', t('printAll'), () => g.Print.reportCards(ranked().filter(x => x.r.max).map(x => x.s), exam, year), 'soft big')) });
   }
 
   /* ---------- move a class up ---------- */
@@ -590,5 +637,6 @@
   function reportsView(root) { return g.Modules.reports(root); }
 
   g.Fees = Fees;
-  g.Modules = { student, attendance, staffatt, timetable, marks, reportcard, promote, fees, payroll, collect, waLink, waButton, currentSession, studentsIn, sections, sectionName, picker, sectionPicker, classOf, isDemo, holidayName };
+  g.Modules = { student, attendance, staffatt, timetable, marks, reportcard, promote, fees, payroll, collect, waLink, waButton, currentSession, studentsIn, sections, sectionName, picker, sectionPicker, classOf, isDemo, holidayName,
+    years, yearPicker, markedExams, markBook };
 })(window);

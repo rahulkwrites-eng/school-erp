@@ -62,23 +62,26 @@
   const kv = pairs => h('dl', { class: 'kv' }, pairs.filter(p => p[1] !== '' && p[1] !== undefined && p[1] !== null).map(([k, v]) => h('div', null, h('dt', null, k), h('dd', null, v))));
   const table = (head, rows) => h('table', null, h('thead', null, h('tr', null, head.map(x => h('th', null, x)))), h('tbody', null, rows.map(r => h('tr', null, r.map(c => h('td', null, c))))));
 
-  function resultTable(student, examId) {
-    const marks = DB.where('marks', { student_id: student.id, exam_type_id: examId });
+  function resultTable(student, examId, yearId) {
+    const marks = DB.where('marks', { student_id: student.id, exam_type_id: examId, session_id: yearId || (DB.year() || {}).id });
     const r = C.result(marks, DB.all('grades'));
     return h('div', null,
       h('div', { class: 'scroll' }, table([t('subject'), t('score'), t('max_marks'), t('grade')], marks.map(m => [tv((DB.get('subjects', m.subject_id) || {}).name), m.score, m.max_marks, C.result([m], DB.all('grades')).grade]))),
       h('p', { class: 'resultline' }, h('b', null, t('total') + ': ' + r.got + ' / ' + r.max), ' · ', h('b', null, t('percent') + ': ' + r.percent + '%'), ' · ', h('b', null, t('grade') + ': ' + r.grade), r.remark ? ' · ' + tv(r.remark) : ''));
   }
 
-  function reportCards(students, examId) {
+  /* the class and attendance shown are those of the year of the exam */
+  function reportCards(students, examId, yearId) {
     const exam = DB.get('exam_types', examId);
-    const session = M().currentSession();
+    const session = (yearId && DB.get('sessions', yearId)) || M().currentSession();
     const pages = students.map(s => {
-      const att = g.Fees.attendance(s.id);
+      const sat = session ? DB.where('student_attendance', { student_id: s.id }).filter(r => r.date >= session.start_date && r.date <= session.end_date) : [];
+      const att = C.attendance(sat);
+      const old = session && DB.where('marks', { student_id: s.id, session_id: session.id }).find(m => m.section_id);
       return h('section', { class: 'page' }, students.length > 1 ? letterhead() : null,
         h('h1', null, t('reportCard') + ' · ' + tv(exam ? exam.name : '') + (session ? ' · ' + session.name : '')),
-        kv([[t('name'), s.name], [t('class'), M().sectionName(s.section_id)], [t('rollNo'), s.roll_no], [t('admNo'), s.adm_no], [t('parent'), title('guardians', DB.get('guardians', s.guardian_id))], [t('studentAttendance'), att.total ? att.percent + '%' : '']]),
-        resultTable(s, examId));
+        kv([[t('name'), s.name], [t('class'), M().sectionName(old ? old.section_id : s.section_id)], [t('rollNo'), s.roll_no], [t('admNo'), s.adm_no], [t('parent'), title('guardians', DB.get('guardians', s.guardian_id))], [t('studentAttendance'), att.total ? att.percent + '%' : '']]),
+        resultTable(s, examId, session && session.id));
     });
     sheet(t('reportCard'), pages, students.length > 1 ? { noHead: true, noTitle: true } : { noTitle: true });
   }

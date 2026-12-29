@@ -1,5 +1,6 @@
 /* remote.js - talks to Supabase (sign-in and the database) with plain fetch.
-   It is used only when config.js has a project address and key. */
+   It is used only on the Real side, when config.js has a project address and key.
+   One database can hold many schools; only the school on screen is loaded. */
 (function (g) {
   'use strict';
   const DB = g.DB, S = g.SCHEMA, U = g.U;
@@ -10,7 +11,7 @@
   const table = t => (t === 'users' ? 'profiles' : t);
   const here = () => g.location.origin + g.location.pathname;
 
-  let session = null, publicSchool = null, afterPaint = null;
+  let session = null, publicInfo = null, afterPaint = null;
 
   /* The secret (service role) key opens every record to anyone who views the page source. */
   function isSecret(key) {
@@ -71,10 +72,13 @@
   /* only known columns go to the database; empty boxes become NULL */
   function row(t, data) {
     const allowed = new Set(S.E[t].fields.map(f => f.n).concat(['id', 'active', 'created_at', 'by_user']));
+    if (t !== 'school') allowed.add('school_id');
     const out = {};
     for (const [k, v] of Object.entries(data)) if (allowed.has(k)) out[k] = v === '' || v === undefined ? null : v;
     return out;
   }
+  /* a new record belongs to the school on screen (logins are given their school by name) */
+  const stamped = (t, data) => (t === 'school' || t === 'users' || data.school_id ? data : Object.assign({}, data, { school_id: DB.sid() }));
 
   async function fetchAll(name, filter) {
     const all = [];
@@ -92,15 +96,37 @@
     return '&date=gte.' + year + '-04-01';
   }
 
+  /* the rows of the school on screen only */
+  function only(t) {
+    if (t === 'school') return '';
+    const sid = encodeURIComponent(DB.sid());
+    if (t === 'users') return '&or=(school_id.eq.' + sid + ',school_id.is.null)';
+    return '&school_id=eq.' + sid + since(t);
+  }
+
+  /* a school's people see their own school; the owner sees the one picked last */
+  function pickSchool(user, list) {
+    let id = user.role === 'super_admin' ? '' : user.school_id;
+    if (!id) {
+      const saved = DB.meta('sid', '');
+      const found = list.find(s => s.id === saved) || list.find(s => s.active !== false) || list[0];
+      id = found ? found.id : '';
+    }
+    if (DB.active !== (id || null)) DB.setSchool(id);
+  }
+
   let loadedAt = 0;
   async function loadAll(user) {
-    const names = S.ORDER.slice();
-    const parts = await Promise.all(names.map(t => fetchAll(table(t), since(t))));
-    DB.cache = { audit_log: [] };
-    names.forEach((t, i) => { DB.cache[t] = parts[i]; });
+    const schools = await fetchAll('school');
+    pickSchool(user, schools);
+    const names = S.ORDER.filter(t => t !== 'school');
+    const parts = await Promise.all(names.map(t => fetchAll(table(t), only(t))));
+    const cache = { audit_log: [], school: schools };
+    names.forEach((t, i) => { cache[t] = parts[i]; });
     /* parents and children may see teachers' names, not their private details */
-    if (user.role === 'parent' || user.role === 'student') DB.cache.staff = await fetchAll('staff_names');
-    if (user.role === 'admin' || user.role === 'super_admin') DB.cache.audit_log = (await call('/rest/v1/audit_log?select=*&order=at.desc&limit=200')).reverse();
+    if (user.role === 'parent' || user.role === 'student') cache.staff = await fetchAll('staff_names', only('staff'));
+    if (user.role === 'admin' || user.role === 'super_admin') cache.audit_log = (await call('/rest/v1/audit_log?select=*&order=at.desc&limit=200' + only('audit_log'))).reverse();
+    DB.cache = cache;
     loadedAt = Date.now();
   }
 
@@ -113,6 +139,11 @@
     }
     DB.remote = Remote;
     await loadAll(profile);
+    /* a login without a school, or of a school that is switched off, sees nothing */
+    if (profile.role !== 'super_admin' && !DB.cache.school.some(s => s.id === profile.school_id)) {
+      await Remote.signOut();
+      const err = new Error('waiting'); err.code = 'waiting'; throw err;
+    }
     const user = DB.get('users', profile.id) || profile;
     g.Auth.user = user; DB.actor = user;
     return user;
@@ -135,7 +166,14 @@
   }
 
   const Remote = {
-    configured: () => !!(base() && cfg().SUPABASE_KEY),
+    configured: () => !DB.demo && !!(base() && cfg().SUPABASE_KEY),
+    /* how many schools there are, as the front page may know before anyone signs in */
+    schoolCount: () => (publicInfo && publicInfo.schools) || 0,
+    /* the public profile of the school with this code, or null */
+    findSchool: async code => {
+      const found = await call('/rest/v1/rpc/school_public', { method: 'POST', body: { p_code: code }, anon: true });
+      return found && found.name && String(found.code || '').toLowerCase() === String(code).trim().toLowerCase() ? found : null;
+    },
     wrongKey: () => isSecret(cfg().SUPABASE_KEY || ''),
     get session() { return session; },
 
@@ -157,8 +195,11 @@
         g.history.replaceState(null, '', g.location.pathname + g.location.search);
         afterPaint = () => g.UI.oops(g.I18N.t('oops'), why);
       }
-      publicSchool = await call('/rest/v1/rpc/school_public', { method: 'POST', body: {}, anon: true });
-      if (publicSchool && publicSchool.name) DB.cache.school = [Object.assign({ id: 'school' }, publicSchool)];
+      /* ?school=CODE in the link shows that school's front page */
+      let code = '';
+      try { code = new URLSearchParams(g.location.search).get('school') || ''; } catch (e) { /* no address bar */ }
+      publicInfo = await call('/rest/v1/rpc/school_public', { method: 'POST', body: code ? { p_code: code } : {}, anon: true });
+      if (publicInfo && publicInfo.name) DB.cache.school = [Object.assign({}, publicInfo, { id: publicInfo.id || 'school' })];
     },
 
     async resume(saved) {
@@ -197,21 +238,23 @@
     async signOut() {
       try { if (session) await call('/auth/v1/logout', { method: 'POST' }); } catch (e) { /* already signed out */ }
       keepSession(null);
-      const school = DB.cache.school || [];
+      const school = (DB.cache.school || []).filter(s => s.id === DB.sid());
       DB.remote = null;
       DB.cache = {};
       for (const t of S.ORDER.concat(['audit_log'])) DB.cache[t] = [];
       DB.cache.school = school;
+      /* schools may have been added meanwhile: the sign-up page must know whether to ask for a code */
+      try { publicInfo = await call('/rest/v1/rpc/school_public', { method: 'POST', body: {}, anon: true }); } catch (e) { /* offline: keep what we knew */ }
     },
 
     reload: () => loadAll(g.Auth.user),
     /* a pop-up asked for by an e-mail link: it must open after the first screen is drawn, or the screen would close it */
     greet() { const show = afterPaint; afterPaint = null; if (show) show(); },
-    reloadTable: async t => { DB.cache[t] = await fetchAll(table(t), since(t)); },
+    reloadTable: async t => { DB.cache[t] = await fetchAll(table(t), only(t)); },
     age: () => Date.now() - loadedAt,
 
     async insert(t, rec) {
-      const out = await call('/rest/v1/' + table(t), { method: 'POST', body: row(t, rec), headers: { Prefer: 'return=representation' } });
+      const out = await call('/rest/v1/' + table(t), { method: 'POST', body: row(t, stamped(t, rec)), headers: { Prefer: 'return=representation' } });
       return out && out[0] ? out[0] : {};
     },
     async update(t, id, patch) {
@@ -225,7 +268,7 @@
     async upsert(t, list) {
       /* one request can only hold records with the same set of boxes */
       const groups = new Map();
-      for (const r of list.map(x => row(t, x))) {
+      for (const r of list.map(x => row(t, stamped(t, x)))) {
         const shape = Object.keys(r).sort().join(',');
         if (!groups.has(shape)) groups.set(shape, []);
         groups.get(shape).push(r);

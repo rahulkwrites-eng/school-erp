@@ -1,7 +1,11 @@
 /* store.js
-   All records live here. Without a database they are kept in this browser
-   (localStorage). With Supabase set up in config.js the same calls also write
-   to the database. Screens never talk to storage directly. */
+   All records live here. A switch on the front page picks one of two sides:
+   - Demo: made-up schools, built on this device and kept in their own box (IndexedDB).
+   - Real: the school's own records, kept in this browser (localStorage) or, when
+     config.js has a Supabase project, in the online database.
+   One installation can hold many schools. The screens see one school at a time
+   (the one on screen); the logins and the list of schools are shared.
+   Screens never talk to storage directly. */
 (function (g) {
   'use strict';
 
@@ -28,24 +32,115 @@
   const today = () => ymd(new Date());
   const nowTime = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 
+  /* ?mode=demo or ?mode=real in a link picks the side; after that it is remembered */
+  function startMode() {
+    let wanted = '';
+    try { wanted = new URLSearchParams(g.location.search).get('mode') || ''; } catch (e) { /* no address bar */ }
+    if (wanted === 'demo' || wanted === 'real') write('appmode', wanted);
+    return read('appmode') === 'demo';
+  }
+
+  /* look and feel choices are the same on both sides; everything else is kept apart */
+  const PREFS = ['skin', 'lang', 'big', 'mute', 'idle'];
+
+  /* ---------- the demo's own box: IndexedDB holds far more than localStorage ---------- */
+  const shelf = {
+    db: null,
+    open() {
+      if (this.db) return Promise.resolve(this.db);
+      return new Promise(res => {
+        let req;
+        try { req = g.indexedDB.open('erp1-demo', 1); } catch (e) { return res(null); }
+        req.onupgradeneeded = () => req.result.createObjectStore('t');
+        req.onsuccess = () => res((this.db = req.result));
+        req.onerror = req.onblocked = () => res(null);
+      });
+    },
+    async all() {
+      const db = await this.open();
+      if (!db) return null;
+      return new Promise(res => {
+        const out = {};
+        const cursor = db.transaction('t').objectStore('t').openCursor();
+        cursor.onsuccess = () => { const c = cursor.result; if (c) { out[c.key] = c.value; c.continue(); } else res(out); };
+        cursor.onerror = () => res(null);
+      });
+    },
+    async put(key, value) {
+      const db = await this.open();
+      if (!db) return;
+      try { db.transaction('t', 'readwrite').objectStore('t').put(value, key); } catch (e) { /* full or closing */ }
+    },
+    async replace(entries) {
+      const db = await this.open();
+      if (!db) return;
+      await new Promise(res => {
+        const tx = db.transaction('t', 'readwrite'), box = tx.objectStore('t');
+        box.clear();
+        for (const [k, v] of Object.entries(entries)) box.put(v, k);
+        tx.oncomplete = tx.onerror = tx.onabort = () => res();
+      });
+    }
+  };
+
   const DB = {
+    demo: startMode(),
     cache: {},
     remote: null,
     actor: null,
+    active: null,    /* id of the school on screen */
+    viewYear: null,  /* a school year picked on screen, per school */
     onStorageFull: null,
 
-    meta(key, fallback) { return json(read('m:' + key), fallback); },
-    setMeta(key, value) { write('m:' + key, JSON.stringify(value)); },
+    setMode(mode) { write('appmode', mode === 'demo' ? 'demo' : 'real'); },
+    /* is this the online database? */
+    cloud() { return !this.demo && !!(this.remote || (g.Remote && g.Remote.configured())); },
+
+    metaKey(key) { return 'm:' + (this.demo && !PREFS.includes(key) ? 'demo:' : '') + key; },
+    meta(key, fallback) { return json(read(this.metaKey(key)), fallback); },
+    setMeta(key, value) { write(this.metaKey(key), JSON.stringify(value)); },
+
+    /* ---------- which school ---------- */
+    sid() {
+      if (this.active) return this.active;
+      const list = this.rows('school');
+      const saved = this.meta('sid', '');
+      const found = list.find(s => s.id === saved) || list.find(s => s.active !== false) || list[0];
+      if (found) this.active = found.id;
+      return found ? found.id : 'school';
+    },
+    setSchool(id) { this.active = id || null; this.viewYear = null; this.setMeta('sid', id || ''); },
+    schools() { return this.rows('school'); },
+
+    /* each school's records sit in their own place; the first school keeps the plain names.
+       Online, only the school on screen is in memory, so the plain name is used. */
+    keyOf(t) {
+      if (this.cloud() || g.SCHEMA.SHARED.includes(t)) return t;
+      const s = this.sid();
+      return s === 'school' ? t : s + '/' + t;
+    },
 
     rows(t) {
-      if (!this.cache[t]) this.cache[t] = this.remote ? [] : json(read('t:' + t), []);
-      return this.cache[t];
+      const k = this.keyOf(t);
+      if (!this.cache[k]) this.cache[k] = this.demo || this.cloud() ? [] : json(read('t:' + k), []);
+      return this.cache[k];
     },
+
     pending: null,
     save(t) {
-      if (this.remote) return;
-      if (this.pending) { this.pending.add(t); return; }
-      if (!write('t:' + t, JSON.stringify(this.rows(t))) && this.onStorageFull) this.onStorageFull();
+      if (this.cloud()) return;
+      const k = this.keyOf(t);
+      if (this.pending) this.pending.add(k); else this.persist(k);
+    },
+    persist(k) {
+      const list = this.cache[k] || [];
+      if (this.demo) {
+        shelf.put(k, list);
+        /* once something is changed by hand, keep it: see loadDemo */
+        if (this.demoInfo && !this.demoInfo.touched && !k.endsWith('audit_log')) { this.demoInfo.touched = true; shelf.put('_info', this.demoInfo); }
+        return;
+      }
+      if (!write('t:' + k, JSON.stringify(list)) && this.onStorageFull) this.onStorageFull();
     },
     /* many changes, one write to storage */
     async batch(work) {
@@ -53,15 +148,29 @@
       this.pending = outer || new Set();
       try { return await work(); }
       finally {
-        if (!outer) { const touched = this.pending; this.pending = null; touched.forEach(t => this.save(t)); }
+        if (!outer) { const touched = this.pending; this.pending = null; touched.forEach(k => this.persist(k)); }
       }
     },
 
-    all(t) { return this.rows(t); },
-    live(t) { return this.rows(t).filter(r => r.active !== false); },
+    /* logins of all schools are kept together: show this school's (an owner also sees owners) */
+    all(t) {
+      const list = this.rows(t);
+      if (t !== 'users') return list;
+      const s = this.sid(), boss = !!this.actor && this.actor.role === 'super_admin';
+      return list.filter(u => u.school_id === s || (!u.school_id && boss));
+    },
+    live(t) { return this.all(t).filter(r => r.active !== false); },
     get(t, id) { if (!id) return null; return this.rows(t).find(r => r.id === id) || null; },
-    where(t, q) { return this.rows(t).filter(r => Object.keys(q).every(k => r[k] === q[k])); },
+    where(t, q) { return this.all(t).filter(r => Object.keys(q).every(k => r[k] === q[k])); },
     one(t, q) { return this.where(t, q)[0] || null; },
+
+    /* ---------- which year ---------- */
+    year() {
+      const list = this.live('sessions');
+      const picked = this.viewYear && this.viewYear[this.sid()];
+      return list.find(s => s.id === picked) || list.find(s => s.is_current) || list[0] || null;
+    },
+    setYear(id) { this.viewYear = Object.assign({}, this.viewYear, { [this.sid()]: id }); },
 
     /* Returns the name of the field that clashes with another record, or null. */
     clash(t, row, id) {
@@ -80,8 +189,19 @@
       return null;
     },
 
+    /* what a new record also needs: a login's school; the year and class of marks */
+    complete(t, rec) {
+      if (t === 'users') {
+        if (!rec.school_id) rec.school_id = rec.role === 'super_admin' ? null : this.sid();
+      } else if (t === 'marks' || t === 'exam_schedule') {
+        if (!rec.session_id) { const y = this.year(); if (y) rec.session_id = y.id; }
+        if (t === 'marks' && !rec.section_id) { const s = this.get('students', rec.student_id); if (s) rec.section_id = s.section_id; }
+      }
+      return rec;
+    },
+
     async insert(t, row, opt) {
-      const rec = Object.assign({ id: uid(), active: true, created_at: new Date().toISOString() }, row);
+      const rec = this.complete(t, Object.assign({ id: uid(), active: true, created_at: new Date().toISOString() }, row));
       if (this.remote) Object.assign(rec, await this.remote.insert(t, rec));
       this.rows(t).push(rec);
       this.save(t);
@@ -103,6 +223,9 @@
     async update(t, id, patch, opt) {
       const rec = this.get(t, id);
       if (!rec) return null;
+      if (t === 'users' && 'school_id' in patch && !patch.school_id) {
+        patch = Object.assign({}, patch, { school_id: (patch.role || rec.role) === 'super_admin' ? null : rec.school_id || this.sid() });
+      }
       if (this.remote) await this.remote.update(t, id, patch);
       Object.assign(rec, patch);
       this.save(t);
@@ -121,8 +244,9 @@
     },
 
     async remove(t, id, opt) {
-      const used = this.refs(t, id);
-      if (used.length) { const e = new Error('in_use'); e.code = 'in_use'; e.refs = used; throw e; }
+      /* a school is switched off, never deleted: all its records hang on it */
+      const used = t === 'school' ? [] : this.refs(t, id);
+      if (t === 'school' || used.length) { const e = new Error('in_use'); e.code = 'in_use'; e.refs = used; throw e; }
       if (this.remote) await this.remote.remove(t, id);
       const list = this.rows(t);
       const i = list.findIndex(r => r.id === id);
@@ -136,23 +260,82 @@
     setActive(t, id, on) { return this.update(t, id, { active: !!on }); },
 
     log(action, entity, recordId) {
-      if (this.remote || entity === 'audit_log') return; /* the database writes its own log */
+      if (this.cloud() || entity === 'audit_log') return; /* the database writes its own log */
       const list = this.rows('audit_log');
       list.push({ id: uid(), at: new Date().toISOString(), by_user: this.actor ? this.actor.username : '', action, entity, record_id: recordId || '' });
       if (list.length > 400) list.splice(0, list.length - 400);
       this.save('audit_log');
     },
 
-    school() { return this.get('school', 'school') || { id: 'school', name: 'Gyanodaya Public School' }; },
+    /* ---------- the school on screen ---------- */
+    school() { const s = this.sid(); return this.get('school', s) || { id: s, name: 'Gyanodaya Public School' }; },
     async saveSchool(patch) {
-      if (this.get('school', 'school')) return this.update('school', 'school', patch);
-      return this.insert('school', Object.assign({ id: 'school' }, patch));
+      const s = this.sid();
+      if (this.get('school', s)) return this.update('school', s, patch);
+      const row = Object.assign({ id: s }, patch);
+      if (!row.code && !this.cloud()) row.code = this.newCode(row.name); /* online the database makes it */
+      return this.insert('school', row);
+    },
+    /* a short school code from the initials, like GV01 */
+    newCode(name) {
+      const initials = (String(name || '').toUpperCase().match(/\b[A-Z0-9]/g) || []).join('').slice(0, 3) || 'SCH';
+      const taken = new Set(this.rows('school').map(s => String(s.code || '').toUpperCase()));
+      for (let i = 1; ; i++) { const code = initials + pad(i); if (!taken.has(code)) return code; }
     },
 
-    /* One JSON file with everything, to move data from this phone to a computer or database. */
+    /* records kept in this browser by the one-school version get a school, a code and a year */
+    upgrade() {
+      if (this.demo || this.cloud()) return;
+      const schools = this.rows('school');
+      if (!schools.length) return;
+      let n = 0;
+      for (const u of this.rows('users')) if (u.school_id === undefined) { u.school_id = u.role === 'super_admin' ? null : schools[0].id; n++; }
+      if (n) this.save('users');
+      n = 0;
+      for (const s of schools) if (!s.code) { s.code = this.newCode(s.name); n++; }
+      if (n) this.save('school');
+      const year = this.year();
+      if (!year) return;
+      for (const t of ['marks', 'exam_schedule']) {
+        n = 0;
+        for (const r of this.rows(t)) {
+          if (!r.session_id) { r.session_id = year.id; n++; }
+          if (t === 'marks' && !r.section_id) { const s = this.get('students', r.student_id); if (s) { r.section_id = s.section_id; n++; } }
+        }
+        if (n) this.save(t);
+      }
+    },
+
+    /* ---------- demo schools ---------- */
+    /* Built on this device the first time. An untouched demo is made again each day, so that today's
+       attendance and this month's fees look current; a changed one is kept for a week. */
+    async loadDemo(make, version) {
+      const saved = await shelf.all();
+      const info = saved && saved._info;
+      if (info && info.version === version && Date.now() - info.made < 7 * 864e5 && (info.touched || info.day === today())) {
+        delete saved._info;
+        this.cache = saved;
+        this.demoInfo = info;
+      } else {
+        const built = await make();
+        this.cache = { school: built.schools, users: built.users };
+        for (const [s, tables] of Object.entries(built.data)) for (const [t, list] of Object.entries(tables)) this.cache[s === 'school' ? t : s + '/' + t] = list;
+        this.demoInfo = { version, made: Date.now(), day: today() };
+        await shelf.replace(Object.assign({ _info: this.demoInfo }, this.cache));
+      }
+      this.active = null;
+    },
+    resetDemo() { return shelf.replace({}); },
+
+    /* ---------- backup ---------- */
+    /* One JSON file with everything of the school on screen, to move it to a computer or database. */
     backup() {
       const tables = {};
-      for (const t of g.SCHEMA.ORDER) if (this.rows(t).length) tables[t] = this.rows(t);
+      const sid = this.sid();
+      for (const t of g.SCHEMA.ORDER) {
+        const list = t === 'school' ? this.rows(t).filter(r => r.id === sid) : this.all(t);
+        if (list.length) tables[t] = list;
+      }
       return { app: 'gyanodaya-erp', version: 1, at: new Date().toISOString(), tables };
     },
 
@@ -160,37 +343,95 @@
       return !!(data && data.app === 'gyanodaya-erp' && data.tables && typeof data.tables === 'object');
     },
 
+    /* everything of every school kept in this browser */
     wipe() {
-      for (const t of g.SCHEMA.ORDER.concat(['audit_log'])) drop('t:' + t);
+      if (this.demo || this.cloud()) return;
+      try { for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIX + 't:')) localStorage.removeItem(k); } catch (e) { /* storage blocked */ }
+      for (const k of Object.keys(memory)) if (k.startsWith('t:')) delete memory[k];
       this.cache = {};
+      this.setSchool(null);
+    },
+    /* the records of the school on screen (its profile and logins stay) */
+    clearSchool() {
+      for (const t of g.SCHEMA.ORDER.concat(['audit_log'])) {
+        if (g.SCHEMA.SHARED.includes(t)) continue;
+        this.cache[this.keyOf(t)] = [];
+        this.save(t);
+      }
     },
 
+    /* puts a backup into the school on screen */
     async restore(data) {
       if (!this.check(data)) throw new Error('bad_file');
-      if (!this.remote) this.wipe();
+      const S = g.SCHEMA, sid = this.sid();
+      const from = Array.isArray(data.tables.school) && data.tables.school[0];
+      /* online, another school's file gets new record ids, so that school is never touched */
+      const prefix = this.cloud() && from && from.id !== sid ? sid + '_' : '';
+      const clean = (t, list) => {
+        const fields = S.E[t].fields;
+        const allowed = new Set(fields.map(f => f.n).concat(['id', 'active', 'created_at', 'salt', 'hash', 'by_user']));
+        return list.filter(r => r && typeof r.id === 'string').map(r => {
+          const o = {};
+          for (const k of Object.keys(r)) if (allowed.has(k)) o[k] = r[k];
+          if (prefix && !S.SHARED.includes(t)) {
+            o.id = prefix + o.id;
+            for (const f of fields) if (f.type === 'ref' && !S.SHARED.includes(f.ref) && o[f.n]) o[f.n] = prefix + o[f.n];
+          }
+          return o;
+        });
+      };
+      const tables = {};
+      for (const t of IMPORT_ORDER) if (Array.isArray(data.tables[t])) tables[t] = clean(t, data.tables[t]);
+      const profile = tables.school && tables.school[0];
+      if (profile) {
+        profile.id = sid;
+        if (profile.code && this.rows('school').some(x => x.id !== sid && String(x.code || '').toLowerCase() === String(profile.code).toLowerCase())) delete profile.code;
+        const here = this.get('school', sid);
+        if (!profile.code && here && here.code) profile.code = here.code;
+        else if (!profile.code && !this.cloud()) profile.code = this.newCode(profile.name);
+      }
       /* online nothing is wiped, so a file whose names clash with what is already there cannot go in */
-      else if (IMPORT_ORDER.some(t => t !== 'users' && Array.isArray(data.tables[t]) && data.tables[t].some(r => r && typeof r.id === 'string' && this.clash(t, r, r.id)))) throw new Error('not_empty');
+      if (this.cloud() && IMPORT_ORDER.some(t => t !== 'users' && t !== 'school' && tables[t] && tables[t].some(r => this.clash(t, r, r.id)))) throw new Error('not_empty');
+      if (!this.cloud()) this.clearSchool();
       let count = 0;
       /* parents before children, so the database accepts every link */
       for (const t of IMPORT_ORDER) {
-        const list = data.tables[t];
-        if (!Array.isArray(list)) continue;
-        const allowed = new Set(g.SCHEMA.E[t].fields.map(f => f.n).concat(['id', 'active', 'created_at', 'salt', 'hash', 'by_user']));
-        const clean = list.filter(r => r && typeof r.id === 'string').map(r => {
-          const o = {};
-          for (const k of Object.keys(r)) if (allowed.has(k)) o[k] = r[k];
-          return o;
-        });
-        if (this.remote) {
-          if (t === 'users') continue; /* logins are made in Supabase itself */
-          await this.remote.upsert(t, clean);
+        const list = tables[t];
+        if (!list) continue;
+        if (t === 'users') {
+          if (!this.cloud()) count += this.restoreUsers(list, sid); /* online, logins are made in Supabase itself */
+        } else if (t === 'school') {
+          if (!profile) continue;
+          if (!this.cloud()) {
+            const schools = this.rows('school'), i = schools.findIndex(x => x.id === sid);
+            if (i < 0) schools.push(profile); else schools[i] = profile;
+            this.save('school');
+          } else if (this.get('school', sid)) {
+            const patch = Object.assign({}, profile);
+            delete patch.id;
+            await this.remote.update('school', sid, patch); /* a school's office may change its profile, not add one */
+          } else await this.remote.upsert('school', [profile]);
+          count++;
         } else {
-          this.cache[t] = clean;
-          this.save(t);
+          if (this.cloud()) await this.remote.upsert(t, list);
+          else { this.cache[this.keyOf(t)] = list; this.save(t); }
+          count += list.length;
         }
-        count += clean.length;
       }
+      this.upgrade();
       return count;
+    },
+    /* the file's logins replace this school's, if the file has logins that can sign in */
+    restoreUsers(list, sid) {
+      const incoming = list.filter(u => u.hash);
+      if (!incoming.length) return 0;
+      const keep = this.rows('users').filter(u => u.school_id !== sid);
+      const names = new Set(keep.map(u => String(u.username).toLowerCase()));
+      const added = incoming.filter(u => !names.has(String(u.username).toLowerCase()) && !keep.some(k => k.id === u.id))
+        .map(u => Object.assign(u, { school_id: u.role === 'super_admin' ? null : sid }));
+      this.cache.users = keep.concat(added);
+      this.save('users');
+      return added.length;
     }
   };
 

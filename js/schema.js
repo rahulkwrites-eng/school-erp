@@ -1,7 +1,9 @@
 /* schema.js
    One place that describes every record in the school ERP.
    Screens, validation, delete rules, WhatsApp commands and the database SQL
-   are all made from this file, so change a field here and nowhere else. */
+   are all made from this file, so change a field here and nowhere else.
+   One database can hold many schools. Every record except a school itself belongs to
+   one school (school_id). That is added by the store and the database, not listed here. */
 (function (g) {
   'use strict';
 
@@ -40,11 +42,13 @@
      super_admin can always do everything. */
   const MASTER = { admin: 'crud', teacher: 'r', staff: 'r', other: 'r', parent: 'r', student: 'r' };
 
+  /* only the owner adds schools; each school's office edits its own */
   def('school', {
     icon: '🏫', group: 'system', label: 'school', single: true,
-    acl: { admin: 'cru', teacher: 'r', staff: 'r', other: 'r', parent: 'r', student: 'r' },
+    acl: { admin: 'ru', teacher: 'r', staff: 'r', other: 'r', parent: 'r', student: 'r' },
     fields: [
       F('name', 'text', { l: 'schoolName', r: 1, max: 60 }),
+      F('code', 'code', { l: 'schoolCode', u: 1, max: 12 }),
       F('tagline', 'text', { max: 80, l: 'motto' }),
       F('logo_emoji', 'text', { l: 'logoEmoji', max: 4, hidden: 1 }),
       F('logo', 'image'),
@@ -58,7 +62,8 @@
       F('address', 'area'),
       F('pincode', 'pin'),
       F('whatsapp', 'mobile', { l: 'whatsappNo' })
-    ]
+    ],
+    title: ['name']
   });
 
   def('sessions', {
@@ -272,28 +277,32 @@
 
   def('exam_schedule', {
     icon: '🗒️', group: 'study', label: 'dateSheet', one: 'exam', own: 'class_id',
-    uniq: [['exam_type_id', 'class_id', 'subject_id']],
+    uniq: [['exam_type_id', 'class_id', 'subject_id', 'session_id']],
     acl: { admin: 'crud', teacher: 'r', staff: 'r', parent: 'ro', student: 'ro' },
     fields: [
       F('exam_type_id', 'ref', { ref: 'exam_types', l: 'exam', r: 1 }),
       F('class_id', 'ref', { ref: 'classes', r: 1 }),
       F('subject_id', 'ref', { ref: 'subjects', r: 1 }),
       F('date', 'date', { r: 1 }),
-      F('time', 'time')
+      F('time', 'time'),
+      F('session_id', 'ref', { ref: 'sessions', l: 'session', hidden: 1 })
     ],
     title: ['exam_type_id', 'subject_id'], sub: ['class_id', 'date'], sort: 'date'
   });
 
   def('marks', {
     icon: '💯', group: 'study', label: 'marks', one: 'marks', own: 'student_id', custom: true,
-    uniq: [['student_id', 'exam_type_id', 'subject_id']],
+    /* one mark per child, exam, subject and year; section_id remembers the class they were in that year */
+    uniq: [['student_id', 'exam_type_id', 'subject_id', 'session_id']],
     acl: { admin: 'crud', teacher: 'crud', staff: 'r', parent: 'ro', student: 'ro' },
     fields: [
       F('student_id', 'ref', { ref: 'students', r: 1 }),
       F('exam_type_id', 'ref', { ref: 'exam_types', l: 'exam', r: 1 }),
       F('subject_id', 'ref', { ref: 'subjects', r: 1 }),
       F('score', 'num', { r: 1, min: 0, max: 1000 }),
-      F('max_marks', 'int', { r: 1, min: 1, max: 1000 })
+      F('max_marks', 'int', { r: 1, min: 1, max: 1000 }),
+      F('session_id', 'ref', { ref: 'sessions', l: 'session', hidden: 1 }),
+      F('section_id', 'ref', { ref: 'sections', l: 'section', hidden: 1 })
     ],
     title: ['student_id'], sub: ['exam_type_id', 'subject_id', 'score']
   });
@@ -610,6 +619,7 @@
       F('username', 'username', { r: 1, u: 1, max: 20 }),
       F('name', 'name', { r: 1 }),
       F('role', 'select', { opts: OPT.role, r: 1 }),
+      F('school_id', 'ref', { ref: 'school', l: 'school', owner: 1 }),
       F('mobile', 'mobile', { r: 1 }),
       F('email', 'email'),
       F('status', 'select', { opts: OPT.userStatus, r: 1, d: 'active' }),
@@ -656,5 +666,8 @@
   }
   const ownOnly = (role, entity) => role !== 'super_admin' && ((E[entity].acl || {})[role] || '').includes('o');
 
-  g.SCHEMA = { E, ORDER, REFS, OPT, PATTERN, MAXLEN, can, ownOnly };
+  /* records that are not split by school: the schools themselves, and logins (which carry school_id) */
+  const SHARED = ['school', 'users'];
+
+  g.SCHEMA = { E, ORDER, REFS, OPT, PATTERN, MAXLEN, SHARED, can, ownOnly };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

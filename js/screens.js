@@ -67,6 +67,7 @@
     act('library', 'services', '🔖', 'bookIssues', () => can('issues', 'r')),
     ent('vehicles'), ent('routes'), ent('rooms'), ent('allocations'), ent('items'), ent('stock_moves'),
     act('wizard', 'masters', '🪄', 'setupWizard', () => isBoss() && !DB.live('classes').length),
+    act('schools', 'masters', '🏘️', 'schools', () => role() === 'super_admin'),
     act('school', 'masters', '🏫', 'school', isBoss),
     ...['sessions', 'classes', 'sections', 'subjects', 'departments', 'designations', 'periods', 'exam_types', 'grades', 'fee_heads', 'fee_structure', 'expense_heads', 'leave_types']
       .map(n => Object.assign(ent(n, 'masters'), { show: () => isBoss() && can(n, 'r') })),
@@ -83,17 +84,48 @@
   const tile = (m, big) => h('button', { type: 'button', class: 'tile' + (big ? ' big' : ''), 'data-go': m.route, onclick: () => { beep('click'); g.App.go(m.route); } },
     h('span', { class: 'tic', 'aria-hidden': 'true' }, m.icon), h('span', null, t(m.label)));
 
+  /* ---------- which school is on screen (only the owner may change it) ---------- */
+  const manySchools = () => role() === 'super_admin' && DB.rows('school').length > 1;
+  function chooseSchool() {
+    const now = DB.sid();
+    const m = modal({ icon: '🏘️', title: t('changeSchool'), body: h('div', { class: 'rows' }, DB.rows('school').map(s =>
+      h('button', { type: 'button', class: 'row' + (s.active === false ? ' dim' : ''), 'data-school': s.id, onclick: () => { m.close(); if (s.id !== now) openSchool(s.id); } },
+        h('span', { class: 'avatar', 'aria-hidden': 'true' }, s.id === now ? '✅' : s.logo_emoji || '🏫'), h('span', { class: 'grow' }, h('strong', null, s.name), h('small', null, s.code || ''))))) });
+  }
+  /* put another school on screen; online its records are fetched now */
+  async function openSchool(id, then) {
+    DB.setSchool(id);
+    if (DB.cloud()) {
+      const wait = modal({ icon: '⏳', title: t('loading'), noX: true });
+      try { await g.Remote.reload(); } finally { wait.close(); }
+    }
+    for (const k of Object.keys(listState)) delete listState[k]; /* search and class filters belong to the school left behind */
+    g.App.stack = [];
+    const to = then || 'home';
+    if (location.hash.slice(1) === to) g.App.route(); else location.hash = to;
+    toast(DB.school().name, DB.school().logo_emoji || '🏫');
+  }
+
   /* ---------- page frame ---------- */
   function shell(root, o) {
     const school = DB.school();
+    const name = manySchools()
+      ? h('button', { type: 'button', class: 'schoolpick', id: 'schoolPick', title: t('changeSchool'), onclick: () => { beep('click'); chooseSchool(); } }, h('strong', null, school.name), icon('🔽'))
+      : h('strong', null, school.name);
     const top = h('header', { class: 'top' },
       o.home ? g.App.logo(school, 'small') : ibtn('⬅️', t('back'), () => { beep('click'); g.App.back('home'); }, 'back'),
-      h('div', { class: 'ttl' }, o.home ? h('strong', null, school.name) : h('h1', null, o.icon ? icon(o.icon) : null, ' ', o.title)),
+      h('div', { class: 'ttl' }, o.home ? name : h('h1', null, o.icon ? icon(o.icon) : null, ' ', o.title)),
       ibtn('🎨', t('look'), () => modal({ icon: '🎨', title: t('look'), body: g.App.controls() }), 'look'),
       ibtn('🚪', t('signOut'), () => g.App.logout(), 'out'));
-    const nav = h('nav', { class: 'bottom', 'aria-label': t('menu') }, [['home', '🏠', 'home'], ['search', '🔍', 'search'], ['do-whatsapp', '💬', 'whatsapp'], ['me', '👤', 'me']].map(([r, ic, k]) =>
-      h('button', { type: 'button', class: (location.hash.slice(1) || 'home') === r ? 'on' : '', 'data-nav': r, onclick: () => { beep('click'); g.App.go(r); } }, icon(ic), h('span', null, t(k)))));
-    const main = h('main', { class: 'page' }, o.hint ? guide(o.hint) : null, o.body);
+    const here = location.hash.slice(1) || 'home';
+    const tab = (r, ic, k) => h('button', { type: 'button', class: here === r ? 'on' : '', 'data-nav': r, onclick: () => { beep('click'); g.App.go(r); } }, icon(ic), h('span', null, t(k)));
+    const nav = h('nav', { class: 'bottom', 'aria-label': t('menu') }, tab('home', '🏠', 'home'), tab('search', '🔍', 'search'), tab('do-whatsapp', '💬', 'whatsapp'), tab('me', '👤', 'me'),
+      /* wide screens show the groups of work in the side bar too */
+      GROUPS.filter(([id]) => visible(id).length).map(([id, ic]) =>
+        h('button', { type: 'button', class: 'side' + (here === 'cat-' + id ? ' on' : ''), 'data-nav': 'cat-' + id, onclick: () => { beep('click'); g.App.go('cat-' + id); } }, icon(ic), h('span', null, t('g_' + id)))));
+    const demo = DB.demo ? h('div', { class: 'demobar' }, h('span', null, icon('🎭'), ' ' + t('demoBar')), btn('🏫', t('modeReal'), () => g.App.switchMode('real'), 'link')) : null;
+    const main = h('main', { class: 'page' }, demo, o.hint ? guide(o.hint) : null, o.body);
+    root.classList.add('inapp'); /* wide screens put the menu at the side */
     clear(root).append(top, main, nav);
     return main;
   }
@@ -116,7 +148,8 @@
   const stat = (ic, value, label, route) => h('button', { type: 'button', class: 'stat', onclick: () => route && g.App.go(route) }, icon(ic), h('strong', null, value), h('span', null, label));
 
   function greeting() {
-    return h('section', { class: 'hello' }, h('div', null, h('h2', null, t('namaste') + ' ' + Auth.user.name.split(' ')[0] + ' 🙏'), h('p', null, t('o_' + role()) + ' · ' + g.I18N.date(U.today()))),
+    const year = DB.year();
+    return h('section', { class: 'hello' }, h('div', null, h('h2', null, t('namaste') + ' ' + Auth.user.name.split(' ')[0] + ' 🙏'), h('p', null, t('o_' + role()) + ' · ' + g.I18N.date(U.today()) + (year ? ' · 📅 ' + year.name : ''))),
       h('span', { class: 'monkey wave', 'aria-hidden': 'true' }, '🐵'));
   }
 
@@ -215,11 +248,15 @@
     const box = h('div', { class: 'rows' });
     const counter = h('p', { class: 'count', 'aria-live': 'polite' });
     const hasSection = def.fields.some(f => f.n === 'section_id') && !['parent', 'student'].includes(role());
+    /* date sheets are kept for every school year: show one year at a time */
+    const hasYear = entity === 'exam_schedule' && !!DB.year();
+    if (hasYear && !DB.get('sessions', state.year)) state.year = DB.year().id;
 
     function data() {
       let rows = scoped(entity, DB.all(entity));
       if (!state.off) rows = rows.filter(r => r.active !== false);
       if (hasSection && state.section) rows = rows.filter(r => r.section_id === state.section);
+      if (hasYear) rows = rows.filter(r => !r.session_id || r.session_id === state.year);
       const q = state.q.trim().toLowerCase();
       if (q) rows = rows.filter(r => (title(entity, r) + ' ' + subLine(entity, r) + ' ' + (r.mobile || '') + ' ' + (r.name || '') + ' ' + (r.adm_no || '') + ' ' + (r.receipt_no || '')).toLowerCase().includes(q));
       return sortRows(entity, rows);
@@ -241,6 +278,7 @@
       sel.value = state.section;
       tools.append(sel);
     }
+    if (hasYear && DB.live('sessions').length > 1) tools.append(g.Modules.yearPicker('listYear', state.year, v => { state.year = v; state.limit = 30; paint(); }));
     const bar = h('div', { class: 'actions start' },
       can(entity, 'c') && entity !== 'payments' && !(entity === 'users' && DB.remote) ? btn('➕', t('addNew', { what: t(def.one) }), () => { beep('click'); edit(entity, null, paint); }, 'primary big', { id: 'addBtn' }) : null,
       entity === 'users' && DB.remote ? h('p', { class: 'note' }, '📝 ' + t('usersLive')) : null,
@@ -453,6 +491,7 @@
       if (r === 'other' || r === 'staff') { if (!rec) { fixed.person = 'staff'; fixed.staff_id = Auth.user.staff_id; hide.push('person', 'staff_id', 'student_id', 'status'); } }
     }
     if (entity === 'complaints' && !can('complaints', 'u')) hide.push('status', 'reply');
+    if (entity === 'users') hide.push('school_id'); /* a login belongs to the school on screen */
     return { hide, fixed };
   }
   const optionFilter = entity => (f, v) => !(entity === 'users' && f.n === 'role' && v === 'super_admin' && role() !== 'super_admin');
@@ -471,6 +510,10 @@
       f.refresh();
       if (!f.ok) { beep('err'); return false; }
       const values = Object.assign({}, isNew ? rules.fixed : {}, f.values());
+      /* a date sheet belongs to a school year */
+      if (entity === 'exam_schedule') values.session_id = (rec && rec.session_id) || (DB.year() || {}).id || null;
+      /* approving a sign-up that named no school takes the person into this one */
+      if (entity === 'users' && !isNew && !rec.school_id && (values.role || rec.role) !== 'super_admin') values.school_id = DB.sid();
       const clash = DB.clash(entity, values, rec && rec.id);
       if (clash) { f.setError(clash, t('errUnique')); beep('err'); return false; }
       const problem = hook.check && hook.check(values, rec);
@@ -535,6 +578,7 @@
       h('div', { class: 'actions' },
         btn('🔑', t('changePassword'), () => passwordFor(u), 'soft big'),
         btn('🛠️', t('settings'), () => g.App.go('do-settings'), 'soft big'),
+        g.App.canInstall() ? btn('📲', t('installApp'), () => g.App.install(), 'soft big install') : null,
         btn('🚪', t('signOut'), () => g.App.logout(), 'danger big', { id: 'logoutBtn' })));
     shell(root, { title: t('me'), icon: '👤', body });
   }
@@ -560,5 +604,5 @@
     return home(root);
   }
 
-  g.Screens = { show: showScreen, shell, list, edit, detail, details, rowCard, sortRows, scoped, mine, can, isBoss, role, empty, ticker, welcome, removeFlow, toggleActive, markLeave, HOOKS, MODULES, visible, tile, nextNo, mayReveal };
+  g.Screens = { show: showScreen, shell, list, edit, detail, details, rowCard, sortRows, scoped, mine, can, isBoss, role, empty, ticker, welcome, removeFlow, toggleActive, markLeave, openSchool, chooseSchool, HOOKS, MODULES, visible, tile, nextNo, mayReveal };
 })(window);

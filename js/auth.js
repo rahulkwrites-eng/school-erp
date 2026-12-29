@@ -2,7 +2,7 @@
 (function (g) {
   'use strict';
   const { h, btn, ibtn, clear, beep, modal, tell, oops, celebrate, toast, guide, form, icon } = g.UI;
-  const { t } = g.I18N;
+  const { t, tv } = g.I18N;
   const DB = g.DB, U = g.U;
 
   const MAX_TRIES = 3;
@@ -77,12 +77,48 @@
     return l;
   }
 
+  /* ---------- demo: one tap to sign in as anyone ---------- */
+  const DEMO_ROLES = [['👑', 'super', 'super_admin'], ['🛠️', 'admin', 'admin'], ['👩‍🏫', 'teacher', 'teacher'], ['🧑‍💼', 'staff', 'staff'], ['🧒', 'demo', 'student'], ['👪', 'parent', 'parent'], ['🚌', 'driver', 'other']];
+  /* every demo school has its own set of logins: admin, admin2, admin3 */
+  const demoUser = base => DB.rows('users').find(u => (base === 'super' ? u.role === 'super_admin' : u.school_id === DB.sid() && String(u.username).replace(/\d+$/, '') === base));
+
+  function demoPanel() {
+    const sid = DB.sid();
+    return h('div', { class: 'demo-box' },
+      h('div', { class: 'chips', role: 'group', 'aria-label': t('school') }, DB.rows('school').map(s => h('button', { type: 'button', class: 'pickchip' + (s.id === sid ? ' on' : ''), 'data-school': s.id, 'aria-pressed': String(s.id === sid),
+        onclick: () => { beep('pop'); DB.setSchool(s.id); g.App.route(true); } }, (s.logo_emoji || '🏫') + ' ' + s.name))),
+      h('p', null, '👇 ' + t('tapToEnter')),
+      h('div', { class: 'logins' }, DEMO_ROLES.map(([i, base, role]) => {
+        const u = demoUser(base);
+        return u ? h('button', { type: 'button', class: 'login', 'data-login': base, onclick: () => oneTap(u) }, icon(i), h('strong', null, t('o_' + role)), h('small', null, '@' + u.username)) : null;
+      })),
+      h('p', { class: 'note' }, t('demoAccounts') + ' · Demo@1234'));
+  }
+  /* the same locks and switches as a typed sign-in, so the demo shows how they work */
+  function oneTap(u) {
+    const l = lockState(u.username);
+    if (l.until > Date.now()) { beep('lock'); return tell('🔒', t('lockedTitle'), t('lockedText', { n: Math.max(1, Math.ceil((l.until - Date.now()) / 60000)) }), 'shake'); }
+    if (u.status !== 'active' || u.active === false) return tell('⏳', t('waitTitle'), t('waitText'));
+    if (schoolOff(u)) return tell('🏫', t('schoolOff'), t('schoolOffText'));
+    Auth.remember(u);
+    DB.log('login', 'users', u.id);
+    beep('ok');
+    g.App.enter();
+  }
+
+  /* ---------- which school a login belongs to ---------- */
+  const isOwner = u => u.role === 'super_admin';
+  const schoolOff = u => !isOwner(u) && !!u.school_id && (DB.get('school', u.school_id) || {}).active === false;
+  /* a school's own people always see their own school; the owner keeps the one on screen */
+  const toOwnSchool = u => { if (!isOwner(u) && u.school_id) DB.setSchool(u.school_id); };
+
   /* ---------- session ---------- */
-  const SESSION = 'erp1:session';
+  const SESSION = 'erp1:session' + (DB.demo ? ':demo' : '');
   const Auth = {
     user: null,
     remember(user) {
       this.user = user; DB.actor = user;
+      toOwnSchool(user);
       try { sessionStorage.setItem(SESSION, JSON.stringify({ id: user.id, remote: DB.remote ? DB.remote.session : null })); } catch (e) { /* private window */ }
     },
     async resume() {
@@ -94,7 +130,7 @@
         return this.user;
       }
       const u = DB.get('users', s.id);
-      if (u && u.status === 'active' && u.active !== false) { this.user = u; DB.actor = u; }
+      if (u && u.status === 'active' && u.active !== false && !schoolOff(u)) { this.user = u; DB.actor = u; toOwnSchool(u); }
       return this.user;
     },
     async logout() {
@@ -114,14 +150,15 @@
 
     /* ---------- screens ---------- */
     landing(root) {
-      const school = DB.school();
-      const hasData = DB.rows('school').length > 0 || !!(g.Remote && g.Remote.configured());
-      const demo = DB.meta('mode', '') === 'demo';
+      const school = g.App.brand();
+      const hasData = DB.rows('school').length > 0 || DB.cloud();
+      /* demo records that an earlier version put among the real ones */
+      const oldDemo = !DB.demo && DB.meta('mode', '') === 'demo';
       const actions = h('div', { class: 'hero-actions' });
       if (!hasData) {
         actions.append(
           btn('🌱', t('setupMySchool'), () => { beep('click'); g.App.go('wizard'); }, 'primary big'),
-          btn('🎭', t('seeDemo'), async () => { beep('click'); await g.App.loadDemo(); }, 'soft big'));
+          btn('🎭', t('seeDemo'), () => g.App.loadDemo(), 'soft big'));
       } else {
         actions.append(
           btn('🔑', t('signIn'), () => { beep('click'); g.App.go('signin'); }, 'primary big'),
@@ -129,21 +166,24 @@
       }
       clear(root).append(
         g.App.controls(),
-        h('section', { class: 'hero' },
-          h('div', { class: 'sky', svg: g.App.SCENE }),
+        g.App.modes(),
+        h('section', { class: 'hero' + (DB.demo ? ' demo' : '') },
+          DB.demo ? null : h('div', { class: 'sky', svg: g.App.SCENE }), /* the demo's buttons need the room */
           school.photo ? h('img', { class: 'school-photo', src: school.photo, alt: t('schoolPhoto') }) : null,
           g.App.logo(school, 'big'),
           h('h1', null, school.name),
-          h('p', { class: 'tag' }, school.tagline || t('tagline')),
-          actions,
-          demo ? h('div', { class: 'demo-note' }, h('span', { class: 'chip warn' }, '🎭 ' + t('demoSchool')),
+          h('p', { class: 'tag' }, school.tagline ? tv(school.tagline) : t('tagline')),
+          DB.demo ? [demoPanel(), h('div', { class: 'links' },
+            btn('🔑', t('signInPassword'), () => { beep('click'); g.App.go('signin'); }, 'link'),
+            btn('📝', t('signUp'), () => { beep('click'); g.App.go('signup'); }, 'link'),
+            btn('♻️', t('resetDemo'), () => g.App.resetDemo(), 'link'))] : actions,
+          oldDemo ? h('div', { class: 'demo-note' }, h('span', { class: 'chip warn' }, '🎭 ' + t('demoSchool')),
             btn('🌱', t('setupMySchool'), () => g.App.startFresh(), 'link')) : null),
         g.App.footer());
     },
 
     signin(root) {
-      const live = !!(g.Remote && g.Remote.configured());
-      const demo = DB.meta('mode', '') === 'demo';
+      const live = DB.cloud();
       const fields = [
         { n: 'username', type: live ? 'email' : 'username', l: live ? 'email' : 'username', r: 1 },
         { n: 'password', type: 'password', r: 1 },
@@ -167,9 +207,11 @@
           if (live) {
             user = await g.Remote.signIn(name, v.password);
           } else {
-            const u = DB.all('users').find(x => x.username.toLowerCase() === name.toLowerCase());
+            const u = DB.rows('users').find(x => x.username.toLowerCase() === name.toLowerCase());
             if (u && await matches(u, v.password)) {
-              if (u.status === 'active' && u.active !== false) user = u; else why = 'waiting';
+              if (u.status !== 'active' || u.active === false) why = 'waiting';
+              else if (schoolOff(u)) why = 'schoolOff';
+              else user = u;
             }
           }
         } catch (e) { why = e.code || 'wrong'; }
@@ -182,6 +224,7 @@
         }
         f.captcha.draw(); f.refresh();
         if (why === 'waiting') return tell('⏳', t('waitTitle'), t('waitText'));
+        if (why === 'schoolOff') return tell('🏫', t('schoolOff'), t('schoolOffText'));
         if (why === 'network') return oops(t('oops'), t('errNetwork'));
         if (why === 'unconfirmed') return tell('📬', t('checkEmail'), t('confirmEmail'));
         const after = fail(name);
@@ -197,26 +240,21 @@
         tell('🔒', t('lockedTitle'), t('lockedText', { n: mins }), 'shake');
       }
 
-      const chips = demo && !live ? h('div', { class: 'demo-box' }, h('p', null, t('demoAccounts') + ' · Demo@1234'),
-        h('div', { class: 'chips' }, [['👑', 'super', 'super_admin'], ['🛠️', 'admin', 'admin'], ['👩‍🏫', 'teacher', 'teacher'], ['🧑‍💼', 'staff', 'staff'], ['🧒', 'demo', 'student'], ['👪', 'parent', 'parent'], ['🚌', 'driver', 'other']]
-          .map(([i, u, role]) => btn(i, t('o_' + role), () => {
-            beep('pop');
-            const set = (n, val) => { const el = f.el.querySelector(`[data-field="${n}"]`); el.disabled = false; el.value = val; el.dispatchEvent(new Event('input', { bubbles: true })); };
-            set('username', u); set('password', 'Demo@1234');
-            f.el.querySelector('[data-field="captcha"]').focus();
-          }, 'chipbtn')))) : null;
-
-      clear(root).append(g.App.controls(), g.App.authCard(t('signIn'), '🔑',
-        guide(t('guideSignin'), '🐵'), f.el, hearts, h('div', { class: 'actions' }, go), chips,
+      clear(root).append(g.App.controls(), g.App.modes(), g.App.authCard(t('signIn'), '🔑',
+        guide(t('guideSignin'), '🐵'), f.el, hearts, h('div', { class: 'actions' }, go), DB.demo ? demoPanel() : null,
         h('div', { class: 'links' },
           btn('🆘', t('forgot'), () => g.App.go('forgot'), 'link'),
           btn('📝', t('signUp'), () => g.App.go('signup'), 'link'))));
-      setTimeout(() => f.first() && f.first().focus(), 50);
+      if (!DB.demo) setTimeout(() => f.first() && f.first().focus(), 50); /* in the demo the keyboard would cover the one-tap buttons */
     },
 
     signup(root) {
-      const live = !!(g.Remote && g.Remote.configured());
+      const live = DB.cloud();
+      /* with several schools the new person says which one, by its code */
+      const many = live ? g.Remote.schoolCount() > 1 : DB.rows('school').length > 1;
+      const linked = g.App.linkedSchool;
       const fields = [
+        many ? { n: 'code', type: 'code', l: 'schoolCode', r: 1, max: 12 } : null,
         { n: 'name', type: 'name', r: 1 },
         { n: 'role', type: 'select', l: 'iAm', opts: ['parent', 'student', 'teacher', 'staff'], r: 1 },
         { n: 'mobile', type: 'mobile', r: 1 },
@@ -226,7 +264,7 @@
         { n: 'password2', type: 'password', l: 'confirmPassword', r: 1, same: 'password' },
         { n: 'captcha', type: 'captcha', l: 'captcha', r: 1 }
       ].filter(Boolean);
-      const f = form(fields, {}, { isNew: true });
+      const f = form(fields, { code: linked || (DB.demo ? DB.school().code : '') }, { isNew: true });
       const go = btn('🎈', t('createAccount'), () => submit(), 'primary big', { id: 'signupBtn' });
       f.onchange = ok => { go.disabled = !ok; };
       f.onenter = () => submit();
@@ -235,27 +273,33 @@
         if (!f.captcha.check()) { f.captcha.draw(); f.refresh(); f.setError('captcha', t('errCaptcha')); beep('err'); return; }
         go.disabled = true;
         let ready = false;
+        const code = String(v.code || linked || '').trim();
+        const wrongCode = () => { go.disabled = false; f.setError('code', t('errSchoolCode')); beep('err'); };
         try {
           if (live) {
-            ready = await g.Remote.signUp(v.email, v.password, { name: v.name, mobile: v.mobile, wanted: v.role });
+            if (many && !(await g.Remote.findSchool(code))) return wrongCode();
+            ready = await g.Remote.signUp(v.email, v.password, Object.assign({ name: v.name, mobile: v.mobile, wanted: v.role }, code ? { school: code } : {}));
           } else {
-            if (DB.all('users').some(u => u.username.toLowerCase() === v.username.toLowerCase())) { go.disabled = false; return f.setError('username', t('errUnique')); }
-            await Auth.createUser({ username: v.username, name: v.name, role: v.role, mobile: v.mobile, email: v.email, status: 'pending' }, v.password);
+            const school = many ? DB.rows('school').find(s => s.active !== false && String(s.code || '').toLowerCase() === code.toLowerCase()) : DB.rows('school')[0];
+            if (many && !school) return wrongCode();
+            if (DB.rows('users').some(u => u.username.toLowerCase() === v.username.toLowerCase())) { go.disabled = false; return f.setError('username', t('errUnique')); }
+            await Auth.createUser({ username: v.username, name: v.name, role: v.role, mobile: v.mobile, email: v.email, status: 'pending', school_id: school ? school.id : null }, v.password);
+            if (school) DB.setSchool(school.id);
           }
           await celebrate(t('accountMade'), live && !ready ? t('confirmEmail') : t('waitText'));
           g.App.go('signin');
         } catch (e) { go.disabled = false; oops(t('oops'), e.code === 'network' ? t('errNetwork') : (e.message || t('errInvalid'))); }
       }
-      clear(root).append(g.App.controls(), g.App.authCard(t('signUp'), '📝', guide(t('guideSignup'), '🐵'), f.el, h('div', { class: 'actions' }, go)));
+      clear(root).append(g.App.controls(), g.App.modes(), g.App.authCard(t('signUp'), '📝', guide(t('guideSignup'), '🐵'), f.el, h('div', { class: 'actions' }, go)));
       setTimeout(() => f.first() && f.first().focus(), 50);
     },
 
     /* Forgot username or password. Without a database the code is shown on screen. */
     forgot(root) {
-      const live = !!(g.Remote && g.Remote.configured());
+      const live = DB.cloud();
       const body = h('div');
       const card = g.App.authCard(t('forgot'), '🆘', guide(t('guideForgot'), '🙈'), body);
-      clear(root).append(g.App.controls(), card);
+      clear(root).append(g.App.controls(), g.App.modes(), card);
       if (live) {
         const f = form([{ n: 'email', type: 'email', r: 1 }, { n: 'captcha', type: 'captcha', l: 'captcha', r: 1 }], {}, { isNew: true });
         const go = btn('📨', t('sendLink'), async () => {
@@ -280,7 +324,7 @@
         const go = btn('📨', t('sendCode'), () => {
           if (!f.captcha.check()) { f.captcha.draw(); f.refresh(); return f.setError('captcha', t('errCaptcha')); }
           const v = f.values();
-          const user = DB.all('users').find(u => u.mobile === v.mobile && (mode === 'user' || u.username.toLowerCase() === v.username.toLowerCase()));
+          const user = DB.rows('users').find(u => u.mobile === v.mobile && (mode === 'user' || u.username.toLowerCase() === v.username.toLowerCase()));
           otpStep(user);
         }, 'primary');
         f.onchange = ok => { go.disabled = !ok; };

@@ -15,7 +15,7 @@ import { fileURLToPath } from 'url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const jsDir = path.join(root, 'js'), i18nDir = path.join(root, 'i18n');
 const LANGS = 13;
-const ORDER = ['config', 'schema', 'i18n-data', 'i18n', 'calc', 'store', 'remote', 'ui', 'auth', 'screens', 'modules', 'modules2', 'setup', 'seed', 'print', 'bot', 'app', 'start'];
+const ORDER = ['config', 'schema', 'i18n-data', 'i18n', 'calc', 'store', 'remote', 'ui', 'auth', 'screens', 'modules', 'modules2', 'setup', 'seed', 'demo', 'print', 'bot', 'app', 'start'];
 const problems = [];
 const read = f => fs.readFileSync(f, 'utf8');
 
@@ -96,7 +96,7 @@ fs.rmSync(dist, { recursive: true, force: true });
 fs.mkdirSync(dist, { recursive: true });
 const inlineJs = ORDER.map(n => '<script>\n' + read(path.join(jsDir, n + '.js')).replace(/<\/(script)/gi, '<\\/$1') + '\n</script>').join('\n');
 const inline = page => page
-  .replace(/<link rel="manifest"[^>]*>\s*/, '')
+  .replace(/<link rel="(manifest|apple-touch-icon)"[^>]*>\s*/g, '')
   .replace(/<link rel="stylesheet" href="css\/app\.css">/, () => '<style>\n' + css + '\n</style>')
   .replace(/<!-- scripts -->[\s\S]*<!-- \/scripts -->/, () => inlineJs);
 fs.writeFileSync(path.join(dist, 'standalone.html'), inline(html));

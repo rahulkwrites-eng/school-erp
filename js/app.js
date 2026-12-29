@@ -21,8 +21,26 @@
 
   const LOGO = '<svg viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="35" style="fill:var(--pri)"/><path d="M19 39a17 17 0 0 1 34 0z" style="fill:var(--sun)"/><path d="M36 12v6M18 20l4 4M54 20l-4 4" style="stroke:var(--sun)" stroke-width="3" stroke-linecap="round"/><path d="M13 43q12-5 23 3 11-8 23-3v13q-12-4-23 3-11-7-23-3z" style="fill:var(--on)"/></svg>';
 
+  /* phones and computers can keep the app like any other one; some browsers hand us their own prompt for it */
+  let installer = null;
+  g.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; });
+  g.addEventListener('appinstalled', () => { installer = null; document.querySelectorAll('.install').forEach(el => el.remove()); });
+
   const App = {
-    SCENE, stack: [], idle: null, warned: false,
+    SCENE, stack: [], idle: null, warned: false, linkedSchool: '',
+
+    canInstall() {
+      const inside = (g.matchMedia && g.matchMedia('(display-mode: standalone)').matches) || g.navigator.standalone === true;
+      return !inside && /^https?:$/.test(location.protocol);
+    },
+    async install() {
+      beep('click');
+      if (!installer) return tell('📲', t('installApp'), t('installHelp'));
+      const asked = installer;
+      installer = null; /* a prompt can be shown once */
+      asked.prompt();
+      try { await asked.userChoice; } catch (e) { /* closed without choosing */ }
+    },
 
     logo(school, size) {
       const cls = 'logo ' + (size || '');
@@ -62,19 +80,31 @@
         ibtn(mute ? '🔇' : '🔊', t('sound'), () => { this.setPref('mute', !mute); beep('pop'); }));
     },
 
+    /* the name and logo shown before anyone signs in */
+    brand() { return DB.rows('school').length ? DB.school() : { name: 'Gyanodaya ERP' }; },
+
+    /* the Demo | Real switch on the pages before sign-in */
+    modes() {
+      const now = DB.demo ? 'demo' : 'real';
+      return h('div', { class: 'modes', role: 'group', 'aria-label': t('modeSwitch') },
+        [['demo', '🎭', t('modeDemo')], ['real', '🏫', t('modeReal')]].map(([v, i, label]) =>
+          h('button', { type: 'button', class: v === now ? 'on' : '', 'data-mode': v, 'aria-pressed': String(v === now), onclick: () => this.switchMode(v) }, icon(i), h('span', null, label))));
+    },
+
     footer() {
       const page = (ic, key, text) => btn(ic, t(key), () => { beep('click'); tell(ic, t(key), t(text)); }, 'link');
       return h('footer', { class: 'footlinks' },
+        this.canInstall() ? btn('📲', t('installApp'), () => this.install(), 'link install') : null,
         page('ℹ️', 'about', 'aboutText'), page('🔒', 'privacy', 'privacyText'), page('❓', 'help', 'helpText'),
         btn('📞', t('contact'), () => {
-          const s = DB.school();
+          const s = this.brand();
           modal({ icon: '📞', title: t('contact'), body: h('div', { class: 'kv' },
             [[t('mobile'), s.phone], [t('email'), s.email], [t('address'), s.address]].map(([k, v]) => h('p', null, h('b', null, k + ': '), v || '—'))) });
         }, 'link'));
     },
 
     authCard(title, ic, ...kids) {
-      const school = DB.school();
+      const school = this.brand();
       return h('main', { class: 'auth' },
         h('div', { class: 'card' },
           h('div', { class: 'cardtop' }, btn('⬅️', t('back'), () => { beep('click'); this.back('landing'); }, 'soft'), h('div', { class: 'brand' }, this.logo(school, 'small'), h('span', null, school.name))),
@@ -106,11 +136,12 @@
       const [page, a, ...rest] = route.split('-');
       const user = Auth.user;
       g.UI.closeAll();
+      root.classList.remove('inapp'); /* pages with a menu add this again */
       if (!user) {
         const pages = { signin: 1, signup: 1, forgot: 1, wizard: 1 };
         const hasSchool = DB.rows('school').length > 0;
-        if (hasSchool && !DB.remote && !(g.Remote && g.Remote.configured()) && !DB.rows('users').length) return Auth.firstAdmin(root);
-        if (page === 'wizard' && !hasSchool) return g.Setup.open(root);
+        if (hasSchool && !DB.demo && !DB.cloud() && !DB.rows('users').length) return Auth.firstAdmin(root);
+        if (page === 'wizard' && !hasSchool && !DB.demo && !DB.cloud()) return g.Setup.open(root);
         if (pages[page] && page !== 'wizard') Auth[page](root); else Auth.landing(root);
       } else {
         g.Screens.show(root, page || 'home', a, rest.join('-'));
@@ -130,7 +161,8 @@
       await Auth.logout();
       if (!silent) { beep('pop'); toast(t('signedOut'), '👋'); }
       this.stack = [];
-      if (location.hash.slice(1) === 'signin') this.route(); else location.hash = 'signin';
+      const to = DB.demo ? 'landing' : 'signin'; /* the demo front page has the one-tap logins */
+      if (location.hash.slice(1) === to) this.route(); else location.hash = to;
     },
     watchIdle() {
       const minutes = Number(DB.meta('idle', 10)) || 10;
@@ -151,19 +183,39 @@
       }, 15000);
     },
 
-    /* ---------- demo / fresh start ---------- */
-    async loadDemo() {
-      const wait = modal({ icon: '⏳', title: t('loading'), noX: true });
-      await g.Seed.demo();
-      wait.close();
-      await g.UI.celebrate(t('demoReady'), t('demoAccounts') + ' · Demo@1234', '🎭');
-      this.go('signin');
+    /* ---------- demo / real / fresh start ---------- */
+    /* the two sides never share records: switching starts the app again on the other side */
+    async switchMode(mode) {
+      beep('pop');
+      if ((mode === 'demo') === DB.demo) return;
+      if (Auth.user) await this.logout(true);
+      DB.setMode(mode);
+      this.reload();
+    },
+    /* start again from the front page, without ?mode or ?school in the address */
+    reload() {
+      try {
+        const url = new URL(location.href);
+        url.searchParams.delete('mode');
+        url.searchParams.delete('school');
+        url.hash = '';
+        history.replaceState(null, '', url.href);
+      } catch (e) { /* an address that cannot be changed */ }
+      location.reload();
+    },
+    loadDemo() { return this.switchMode('demo'); },
+    async resetDemo() {
+      if (!(await confirm(t('resetDemo'), t('resetDemoText'), { icon: '♻️', danger: true }))) return;
+      if (Auth.user) await this.logout(true);
+      await DB.resetDemo();
+      DB.setMeta('locks', {});
+      this.reload();
     },
     async startFresh() {
       if (!(await confirm(t('startFresh'), t('startFreshText'), { icon: '🌱', danger: true }))) return;
       if (Auth.user) await this.logout(true);
       DB.wipe();
-      DB.setMeta('mode', 'real');
+      DB.setMeta('mode', '');
       DB.setMeta('locks', {});
       DB.setMeta('wizard', {});
       this.stack = [];
@@ -180,9 +232,19 @@
         clear(root).append(h('main', { class: 'auth' }, h('div', { class: 'card' }, h('h1', null, icon('🛑'), ' ', t('oops')), h('p', { class: 'note warn' }, t('secretKey')))));
         return;
       }
-      if (g.Remote && g.Remote.configured()) {
+      if (DB.demo) {
+        clear(root).append(h('p', { class: 'boot' }, '⏳ ' + t('loading')));
+        await new Promise(r => setTimeout(r, 30)); /* let the words show before the work starts */
+        await DB.loadDemo(g.Demo.make, g.Demo.VERSION);
+      } else if (g.Remote && g.Remote.configured()) {
         clear(root).append(h('p', { class: 'boot' }, '⏳ ' + t('loading')));
         try { await g.Remote.start(); } catch (e) { oops(t('oops'), t('errNetwork')); }
+      } else DB.upgrade();
+      /* ?school=CODE in a link picks that school (online, Remote.start has done it) */
+      try { this.linkedSchool = new URLSearchParams(location.search).get('school') || ''; } catch (e) { this.linkedSchool = ''; }
+      if (this.linkedSchool && !DB.cloud()) {
+        const found = DB.rows('school').find(s => String(s.code || '').toLowerCase() === this.linkedSchool.toLowerCase());
+        if (found) DB.setSchool(found.id);
       }
       await Auth.resume();
       if (Auth.user) this.watchIdle();

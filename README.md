@@ -1,8 +1,13 @@
 # School ERP — chalu karne ka tareeka
 
-Ek simple school app: students, parents, staff, attendance, marks, fees, library, transport, notices, aur WhatsApp se entry. 13 bhashayein.
+Ek simple school app: students, parents, staff, attendance, marks, fees, library, transport, notices, aur WhatsApp se entry. 13 bhashayein. Ek hi app mein **kai school** aur har school ke **kai session** (saal). Phone, tablet aur computer, sab par.
 
-Do tarike se chalta hai:
+Pehle page par **🎭 Demo | 🏫 Real** switch hai:
+
+- **Demo:** 3 banaavati school, har role (Owner, Admin, Teacher, Staff, Student, Parent, Driver) ek tap se. Ye data usi phone/computer mein rehta hai aur asli database ko chhoota bhi nahi.
+- **Real:** tumhara apna school.
+
+Real side do tarike se chalta hai:
 
 | Mode | Data kahan rehta hai | Kab use karein |
 |---|---|---|
@@ -11,7 +16,11 @@ Do tarike se chalta hai:
 
 `js/config.js` khaali hai to browser mode. Usme 2 values daalte hi database mode.
 
-Computer par turant dekhna ho to zip kholo aur `index.html` par double-click karo. Demo ke liye **See demo school** dabao (password `Demo@1234`). Demo ke login sirf browser mode mein hote hain.
+Computer par turant dekhna ho to zip kholo aur `index.html` par double-click karo, phir upar **Demo** dabao (password se sign in karna ho to `Demo@1234`).
+
+## Phone ya computer par app ki tarah lagana
+
+Page ke neeche **📲 Install app** dabao. iPhone par Safari ka **Share** button → **Add to Home Screen**. Internet kamzor ho tab bhi app khul jaata hai; database wala data dekhne/badalne ke liye internet chahiye.
 
 ---
 
@@ -28,7 +37,7 @@ Abhi ye browser mode mein chalegi. Agla step database ka hai.
 ## Step 2. Database banao (Supabase)
 
 1. [supabase.com](https://supabase.com) par account banao, **New project**. Database password kahin likh lo. Region mein Mumbai (South Asia) chuno.
-2. Left mein **SQL Editor → New query**. File `supabase/schema.sql` ka **poora** text paste karo, **Run**. "Success" aana chahiye. (Dobara chalane se kuch kharab nahi hota.)
+2. Left mein **SQL Editor → New query**. File `supabase/schema.sql` ka **poora** text paste karo, **Run**. "Success" aana chahiye. (Dobara chalane se kuch kharab nahi hota.) Agar database pehle se is app ke purane version se bana hai, to uski jagah `supabase/migrate-multischool.sql` chalao.
 3. **Authentication → Sign In / Providers → Email**: **Confirm email** ko **band** karo. Kyun: Supabase ka default email sirf tumhari Supabase team ko mail bhejta hai aur bahut kam bhejta hai ([detail](https://supabase.com/docs/guides/auth/auth-smtp)). Naye log fir bhi "waiting" mein rahenge jab tak school approve na kare.
 4. **Authentication → URL Configuration**: **Site URL** mein apni website ka pata daalo, aur **Redirect URLs** mein bhi wahi jodo.
 5. Project mein **Connect** button dabao aur **Project URL** (`https://xxxx.supabase.co`) aur **Publishable key** (`sb_publishable_...`) copy karo. Saari keys **Settings → API Keys** mein bhi milti hain ([detail](https://supabase.com/docs/guides/getting-started/api-keys)).
@@ -59,7 +68,7 @@ where email = 'tumhara@email.com';
 
 **Do mein se ek hi rasta chuno.**
 
-- **Naye sire se:** home par **Easy school setup** dabao. Ek-ek aasaan sawaal: school ka naam, classes, sections, subjects, fees, teachers, bachche.
+- **Naye sire se:** home par **Aage ke kaam → Easy school setup** dabao. Ek-ek aasaan sawaal: school ka naam, classes, sections, subjects, fees, teachers, bachche.
 - **Phone wala data laana ho:** pehle phone wali app mein **All work → System → Backup → Download backup** dabao. Computer par database wali app mein wahi **Backup → Restore from backup** karo. **Easy school setup pehle mat chalana**, restore sirf khaali database mein hota hai.
 
 Restore logins ko chhod deta hai: har insaan ko database mode mein ek baar Sign up karna hota hai.
@@ -70,6 +79,12 @@ Restore logins ko chhod deta hai: har insaan ko database mode mein ek baar Sign 
 2. Tum **Logins** mein jao, naam kholo, **Edit**: **Role** chuno, **Student / Parent / Staff** record se jodo, **Status: Active**, **Save**.
 
 Parent ko sirf apne bachche aur student ko sirf apna data dikhta hai. Teacher, office staff aur admin ko apne role ke hisaab se. Ye niyam database ke andar lage hain, sirf screen par nahi.
+
+## Ek se zyada school
+
+Owner: **All work → Masters → Schools → Add school**, naam likho, phir wahi aasaan setup. Upar school ke naam par tap karke ek school se doosre mein jao. Har school ka data alag rehta hai; ek school ka admin doosre school ka kuch nahi dekh sakta.
+
+Har school ka ek **school code** hota hai (Schools page par dikhta hai). Do ya zyada school hon to naye log Sign up karte waqt ye code daalte hain. Ya unhe school ka link bhejo: `https://TUMHARA-USERNAME.github.io/school-erp/?school=CODE`.
 
 ---
 

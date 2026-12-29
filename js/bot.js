@@ -224,15 +224,26 @@
   };
 
   /* ---------- numbers about one child ---------- */
+  async function sessionNow(ctx) {
+    const list = (await ctx.db.list('sessions', {})).filter(x => x.active !== false);
+    return list.find(x => x.is_current) || list[0] || null;
+  }
+  /* marks of the running year; a child with none yet shows the latest year that has some */
+  function ofYear(marks, year) {
+    const now = marks.filter(m => !year || !m.session_id || m.session_id === year.id);
+    if (now.length || !marks.length) return now;
+    const last = marks.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+    return marks.filter(m => m.session_id === last.session_id);
+  }
   async function ledger(ctx, s) {
     const section = await ctx.db.get('sections', s.section_id);
-    const sessions = (await ctx.db.list('sessions', {})).filter(x => x.active !== false);
-    return C.ledger({ student: s, classId: section ? section.class_id : '', session: sessions.find(x => x.is_current) || sessions[0], heads: await ctx.db.list('fee_heads', {}),
+    return C.ledger({ student: s, classId: section ? section.class_id : '', session: await sessionNow(ctx), heads: await ctx.db.list('fee_heads', {}),
       structure: await ctx.db.list('fee_structure', {}), payments: await ctx.db.list('payments', { student_id: s.id }),
       concessions: await ctx.db.list('concessions', { student_id: s.id }), certificates: await ctx.db.list('certificates', { student_id: s.id }), route: s.route_id ? await ctx.db.get('routes', s.route_id) : null, today: ctx.today });
   }
   async function attText(ctx, s) {
-    const rows = await ctx.db.list('student_attendance', { student_id: s.id });
+    const year = await sessionNow(ctx);
+    const rows = (await ctx.db.list('student_attendance', { student_id: s.id })).filter(r => !year || (r.date >= year.start_date && r.date <= year.end_date));
     const month = C.attendance(rows.filter(r => r.date.startsWith(ctx.today.slice(0, 7))));
     return '🙋 ' + ctx.say('att', { name: s.name, percent: C.attendance(rows).percent, p: month.present, a: month.absent, l: month.leave });
   }
@@ -241,7 +252,7 @@
     return '💰 ' + ctx.say('balance', { name: s.name, balance: I.money(l.balance), due: I.money(l.due), paid: I.money(l.paid) }) + (l.concession ? ' · ' + ctx.tl('concession') + ': ' + I.money(l.concession) : '');
   }
   async function resultText(ctx, s) {
-    const marks = await ctx.db.list('marks', { student_id: s.id });
+    const marks = ofYear(await ctx.db.list('marks', { student_id: s.id }), await sessionNow(ctx));
     const exams = (await ctx.db.list('exam_types', {})).filter(e => marks.some(m => m.exam_type_id === e.id)).sort((a, b) => b.order_no - a.order_no);
     if (!exams.length) return ctx.say('noresult', { name: s.name });
     const mine1 = marks.filter(m => m.exam_type_id === exams[0].id);
@@ -411,16 +422,18 @@
     const examWord = norm(args.slice(at + 1).join(' '));
     let exam = examWord ? exams.find(e => norm(e.name).includes(examWord)) : null;
     if (examWord && !exam) return no(ctx, 'notfound', { what: examWord });
+    const year = await sessionNow(ctx);
+    const inYear = m => !year || !m.session_id || m.session_id === year.id;
     if (!exam) {
-      const all = await ctx.db.list('marks', { student_id: found.rec.id });
+      const all = (await ctx.db.list('marks', { student_id: found.rec.id })).filter(inYear);
       exam = exams.slice().reverse().find(e => all.some(m => m.exam_type_id === e.id)) || exams[0];
     }
     if (!exam) return no(ctx, 'notfound', { what: ctx.tl('exam') });
     const score = Number(args[at]), max = Number(exam.max_marks) || 100;
     if (score > max) return no(ctx, 'badvalue', { value: score + ' / ' + max });
-    const old = (await ctx.db.list('marks', { student_id: found.rec.id, exam_type_id: exam.id, subject_id: subject.id }))[0];
+    const old = (await ctx.db.list('marks', { student_id: found.rec.id, exam_type_id: exam.id, subject_id: subject.id })).filter(inYear)[0];
     if (old) await ctx.db.update('marks', old.id, { score, max_marks: max });
-    else await add(ctx, 'marks', { student_id: found.rec.id, exam_type_id: exam.id, subject_id: subject.id, score, max_marks: max });
+    else await add(ctx, 'marks', Object.assign({ student_id: found.rec.id, exam_type_id: exam.id, subject_id: subject.id, score, max_marks: max, section_id: found.rec.section_id }, year ? { session_id: year.id } : {}));
     return yes('💯 ' + ctx.say('markssaved', { name: found.rec.name, subject: ctx.tv(subject.name), score, max, exam: ctx.tv(exam.name) }));
   }
 
@@ -450,7 +463,7 @@
     const students = (await ctx.db.list('students', {})).filter(s => s.active !== false);
     /* read the money tables once, not once per child */
     const [sessions, heads, structure, payments, concessions, certificates, routes, sections] = await Promise.all(['sessions', 'fee_heads', 'fee_structure', 'payments', 'concessions', 'certificates', 'routes', 'sections'].map(t => ctx.db.list(t, {})));
-    const session = sessions.find(x => x.is_current) || sessions[0];
+    const session = sessions.find(x => x.is_current && x.active !== false) || sessions.find(x => x.active !== false);
     const rows = students.map(s => ({ s, l: C.ledger({ student: s, classId: (sections.find(x => x.id === s.section_id) || {}).class_id, session, heads, structure, payments, concessions, certificates, route: routes.find(r => r.id === s.route_id), today: ctx.today }) }))
       .filter(x => x.l.balance > 0).sort((a, b) => b.l.balance - a.l.balance);
     if (!rows.length) return yes('🎉 ' + ctx.say('nodues'));

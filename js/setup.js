@@ -44,15 +44,20 @@
 
   function open(root, opt) {
     const inside = !!(opt && opt.inside);
-    const state = Object.assign(blank(), DB.meta('wizard', {}));
+    /* half-filled answers are kept for this school only */
+    const KEY = inside ? 'wizard:' + DB.sid() : 'wizard';
+    const state = Object.assign(blank(), DB.meta(KEY, {}));
     state.admin = Object.assign(blank().admin, state.admin);
-    const steps = ['lang', 'school', 'classes', 'sections', 'subjects', 'fees', 'teachers', 'students'].concat(inside ? [] : ['admin'], ['review']);
+    /* a school added by the owner already has a name */
+    const here = inside ? DB.get('school', DB.sid()) : null;
+    if (here && !state.name) Object.assign(state, { name: here.name, emoji: here.logo_emoji || state.emoji, logo: here.logo || '' });
+    const steps = (inside ? [] : ['lang']).concat(['school', 'classes', 'sections', 'subjects', 'fees', 'teachers', 'students'], inside ? [] : ['admin'], ['review']);
     let i = Math.min(Math.max(0, state.step || 0), steps.length - 1);
     if (!inside && i > steps.indexOf('admin') && !state.admin.password) i = steps.indexOf('admin');
     let view = null, okBtn = null;
 
     /* the password is never written to storage */
-    const keep = () => DB.setMeta('wizard', Object.assign({}, state, { step: i, admin: Object.assign({}, state.admin, { password: '' }) }));
+    const keep = () => DB.setMeta(KEY, Object.assign({}, state, { step: i, admin: Object.assign({}, state.admin, { password: '' }) }));
     const changed = () => { if (okBtn && view) okBtn.disabled = view.ok ? !view.ok() : false; keep(); };
     const go = n => { i = n; keep(); render(); };
 
@@ -241,9 +246,8 @@
           }
           if (!inside) user = await Auth.createUser({ username: state.admin.username, name: state.admin.name, mobile: state.admin.mobile, role: 'super_admin', status: 'active' }, state.admin.password);
         });
-        DB.setMeta('mode', 'real');
-        DB.setMeta('wizard', {});
-        DB.setMeta('locks', {});
+        DB.setMeta(KEY, {});
+        if (!inside) DB.setMeta('locks', {});
         wait.close();
         if (user) Auth.remember(user);
         await celebrate(t('schoolReady'), t('schoolReadyText'), '🏫');
