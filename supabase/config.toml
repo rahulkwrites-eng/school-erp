@@ -1,0 +1,4 @@
+# Only needed if you deploy with the Supabase command line tool.
+# Meta calls the WhatsApp function without a login, so the function checks Meta's signature itself.
+[functions.whatsapp]
+verify_jwt = false

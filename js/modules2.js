@@ -1,0 +1,280 @@
+/* modules2.js - calendar, ID cards, library, school profile, reports, WhatsApp practice, settings, backup, help. */
+(function (g) {
+  'use strict';
+  const { h, btn, ibtn, clear, beep, speak, modal, tell, oops, celebrate, confirm, toast, saved, guide, form, title, show, avatar, icon } = g.UI;
+  const { t, tv, money } = g.I18N;
+  const S = g.SCHEMA, DB = g.DB, U = g.U, Auth = g.Auth, C = g.Calc;
+  const Sc = g.Screens, M = g.Modules;
+  const { can, isBoss, role, shell, empty } = Sc;
+
+  /* ---------- calendar ---------- */
+  M.calendar = function (root) {
+    const session = M.currentSession();
+    const start = session ? session.start_date.slice(0, 7) : U.today().slice(0, 4) + '-04';
+    const months = [];
+    let [y, m] = start.split('-').map(Number);
+    for (let i = 0; i < 12; i++) { months.push(y + '-' + U.pad(m)); if (++m > 12) { m = 1; y++; } }
+    let month = months.includes(U.today().slice(0, 7)) ? U.today().slice(0, 7) : months[0];
+    const box = h('div', { class: 'stack' });
+    function draw() {
+      const [yy, mm] = month.split('-').map(Number);
+      const first = new Date(yy, mm - 1, 1).getDay(), days = new Date(yy, mm, 0).getDate();
+      const events = DB.live('events');
+      const on = d => events.filter(e => d >= e.date && d <= (e.end_date || e.date));
+      const cells = [0, 1, 2, 3, 4, 5, 6].map(d => h('b', { class: 'cal-head' }, g.I18N.weekdayShort(d)));
+      for (let i = 0; i < first; i++) cells.push(h('span'));
+      for (let d = 1; d <= days; d++) {
+        const date = month + '-' + U.pad(d), list = on(date);
+        const holiday = list.some(e => e.kind === 'holiday') || new Date(date + 'T00:00').getDay() === 0;
+        cells.push(h('button', { type: 'button', class: 'cal ' + (holiday ? 'hol ' : '') + (date === U.today() ? 'now' : ''), 'aria-label': g.I18N.date(date) + (list.length ? ' ' + list.map(e => tv(e.title)).join(', ') : ''), onclick: () => {
+          if (list.length) tell('🎉', g.I18N.date(date), list.map(e => tv(e.title)).join(' · '));
+          else if (can('events', 'c')) Sc.edit('events', null, draw, { preset: { date } });
+        } }, h('i', null, d), list.length ? h('em', null, list[0].kind === 'holiday' ? '🏖️' : list[0].kind === 'exam' ? '📝' : '🎉') : null));
+      }
+      const inMonth = events.filter(e => e.date.slice(0, 7) <= month && (e.end_date || e.date).slice(0, 7) >= month).sort((a, b) => a.date.localeCompare(b.date));
+      clear(box).append(h('div', { class: 'calgrid' }, cells), h('div', { class: 'rows' }, inMonth.map(e => Sc.rowCard('events', e, () => Sc.detail('events', e, draw)))));
+      if (!inMonth.length) box.append(empty(t('empty')));
+    }
+    draw();
+    shell(root, { title: t('calendar'), icon: '📆', body: h('div', { class: 'stack' },
+      h('div', { class: 'tools' }, M.picker('calMonth', t('month'), months.map(x => [x, g.I18N.monthName(x)]), month, v => { month = v; draw(); }),
+        can('events', 'c') ? btn('➕', t('addNew', { what: t('event') }), () => Sc.edit('events', null, draw), 'primary') : null), box) });
+  };
+
+  /* ---------- ID cards ---------- */
+  M.idcards = function (root) {
+    const options = M.sections().map(s => [s.id, title('sections', s)]).concat([['staff', t('staffAll')]]);
+    let pick = (options[0] || [''])[0];
+    const box = h('div', { class: 'rows' });
+    const people = () => pick === 'staff' ? DB.live('staff') : M.studentsIn(pick);
+    function draw() {
+      clear(box);
+      for (const p of people()) box.append(h('button', { type: 'button', class: 'row', onclick: () => g.Print.idCards([p], pick === 'staff') }, avatar(p, '🪪'), h('span', { class: 'grow' }, h('strong', null, p.name), h('small', null, pick === 'staff' ? p.emp_code : p.adm_no)), h('span', { class: 'go' }, '›')));
+      if (!box.children.length) box.append(empty(t('empty')));
+    }
+    draw();
+    shell(root, { title: t('idCard'), icon: '🪪', body: h('div', { class: 'stack' },
+      h('div', { class: 'tools' }, M.picker('idPick', t('class'), options, pick, v => { pick = v; draw(); })),
+      btn('🖨️', t('printAll'), () => g.Print.idCards(people(), pick === 'staff'), 'primary big'), box) });
+  };
+
+  /* ---------- library ---------- */
+  M.library = function (root) {
+    const family = ['parent', 'student'].includes(role());
+    const box = h('div', { class: 'stack' });
+    function draw() {
+      const open = Sc.scoped('issues', DB.all('issues')).filter(x => !x.return_date).sort((a, b) => a.due_date.localeCompare(b.due_date));
+      const books = DB.live('books');
+      clear(box).append(h('h3', null, '🔖 ' + t('givenBooks') + ' (' + open.length + ')'));
+      if (!open.length) box.append(empty(t('empty')));
+      box.append(h('div', { class: 'rows' }, open.map(x => {
+        const late = x.due_date < U.today();
+        const s = DB.get('students', x.student_id);
+        return h('div', { class: 'row static', 'data-id': x.id }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, '📖'),
+          h('span', { class: 'grow' }, h('strong', null, title('books', DB.get('books', x.book_id))), h('small', null, (s ? s.name : '') + ' · ' + t('dueDate') + ' ' + g.I18N.date(x.due_date))),
+          late ? h('span', { class: 'chip warn' }, '⏰ ' + t('late')) : null,
+          can('issues', 'u') ? btn('↩️', t('returnBook'), () => giveBack(x), 'soft') : null);
+      })));
+      if (!family) box.append(h('h3', null, '📚 ' + t('books')), h('div', { class: 'rows' }, books.map(b => {
+        const out = DB.all('issues').filter(x => x.book_id === b.id && !x.return_date).length;
+        return h('button', { type: 'button', class: 'row', onclick: () => Sc.detail('books', b, draw) }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, '📗'),
+          h('span', { class: 'grow' }, h('strong', null, b.title), h('small', null, b.author || '')), h('span', { class: 'chip ' + (out < b.copies ? 'ok' : 'warn') }, t('left', { n: Math.max(0, b.copies - out) })));
+      })));
+    }
+    async function giveBack(x) {
+      const days = Math.max(0, Math.round((new Date(U.today()) - new Date(x.due_date)) / 864e5));
+      const fine = days;
+      if (!(await confirm(t('returnBook'), fine ? t('fineText', { amount: money(fine), n: days }) : '', { icon: '📚' }))) return;
+      await DB.update('issues', x.id, { return_date: U.today(), fine });
+      saved(); draw();
+    }
+    draw();
+    const soon = new Date(); soon.setDate(soon.getDate() + 14);
+    shell(root, { title: t('bookIssues'), icon: '🔖', body: h('div', { class: 'stack' },
+      can('issues', 'c') ? btn('➕', t('giveBook'), () => Sc.edit('issues', null, draw, { preset: { due_date: U.ymd(soon) } }), 'primary big', { id: 'giveBook' }) : null, box) });
+  };
+
+  /* ---------- school profile ---------- */
+  const LOGOS = ['🌅', '📚', '🦉', '⭐', '🌳', '🏫', '🪔', '🚀'];
+  M.school = function (root) {
+    const school = DB.school();
+    let emoji = school.logo_emoji || '';
+    const f = form(S.E.school.fields, school, { isNew: false });
+    const chips = h('div', { class: 'chips', role: 'group', 'aria-label': t('logoEmoji') }, LOGOS.map(e => h('button', { type: 'button', class: 'pickchip' + (e === emoji ? ' on' : ''), onclick: ev => {
+      emoji = emoji === e ? '' : e; beep('pop');
+      chips.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === ev.currentTarget && !!emoji));
+    } }, e)));
+    const save = btn('💾', t('save'), async () => {
+      if (!f.ok) return oops(t('oops'), t('errFix'));
+      await DB.saveSchool(Object.assign(f.values(), { logo_emoji: emoji }));
+      celebrate(t('saved'), '', '🏫');
+    }, 'primary big sticky', { id: 'saveSchool' });
+    f.onchange = ok => { save.disabled = !ok; };
+    save.disabled = !f.ok;
+    shell(root, { title: t('school'), icon: '🏫', body: h('div', { class: 'stack' }, h('p', null, t('logoEmoji')), chips, f.el, save) });
+  };
+
+  /* ---------- reports ---------- */
+  function bars(items, fmt) {
+    const max = Math.max(1, ...items.map(i => i.value));
+    return h('div', { class: 'bars' }, items.map(i => h('div', { class: 'bar' }, h('span', { class: 'lbl' }, i.label), h('span', { class: 'track' }, (() => { const fill = h('i'); fill.style.width = Math.round(i.value * 100 / max) + '%'; return fill; })()), h('b', null, fmt ? fmt(i.value) : i.value))));
+  }
+  M.reports = function (root) {
+    const month = U.today().slice(0, 7);
+    const students = DB.live('students');
+    const sections = M.sections();
+    const card = (ic, label, body) => h('section', { class: 'panel report' }, h('h3', null, icon(ic), ' ', label), body);
+    const body = h('div', { class: 'stack' });
+    body.append(card('🧒', t('classStrength'), bars(sections.map(s => ({ label: title('sections', s), value: students.filter(x => x.section_id === s.id).length })))));
+    const ids = new Map(students.map(s => [s.id, s.section_id]));
+    const att = DB.all('student_attendance').filter(r => r.date.startsWith(month));
+    const lastMonth = att.length ? month : [...new Set(DB.all('student_attendance').map(r => r.date.slice(0, 7)))].sort().pop();
+    if (lastMonth) {
+      const rows = DB.all('student_attendance').filter(r => r.date.startsWith(lastMonth));
+      body.append(card('🙋', t('attendanceByClass') + ' · ' + g.I18N.monthName(lastMonth), bars(sections.map(s => ({ label: title('sections', s), value: C.attendance(rows.filter(r => ids.get(r.student_id) === s.id)).percent })), v => v + '%')));
+    }
+    if (isBoss() || role() === 'staff') {
+      const pays = DB.all('payments').filter(p => !p.cancelled);
+      const months = [...new Set(pays.map(p => p.date.slice(0, 7)))].sort().slice(-9);
+      body.append(card('💰', t('collection'), months.length ? bars(months.map(m => ({ label: g.I18N.monthName(m), value: pays.filter(p => p.date.startsWith(m)).reduce((n, p) => n + Number(p.amount), 0) })), money) : empty(t('empty'))));
+      const due = students.map(s => ({ s, b: M.ledgerOf(s).balance })).filter(x => x.b > 0).sort((a, b) => b.b - a.b);
+      body.append(card('📋', t('dueList') + ' (' + due.length + ')', h('div', null, bars(due.slice(0, 5).map(x => ({ label: x.s.name, value: x.b })), money), btn('🖨️', t('printList'), () => g.Print.dues(), 'soft'))));
+      const heads = DB.all('expense_heads').map(e => ({ label: tv(e.name), value: DB.all('expenses').filter(x => x.expense_head_id === e.id).reduce((n, x) => n + Number(x.amount), 0) })).filter(x => x.value);
+      if (heads.length) body.append(card('💸', t('expenses'), bars(heads, money)));
+    }
+    const exams = Sc.sortRows('exam_types', DB.all('exam_types').filter(e => DB.all('marks').some(m => m.exam_type_id === e.id)));
+    if (exams.length) {
+      const exam = exams[exams.length - 1];
+      const top = students.map(s => ({ s, r: C.result(DB.where('marks', { student_id: s.id, exam_type_id: exam.id }), DB.all('grades')) })).filter(x => x.r.max).sort((a, b) => b.r.percent - a.r.percent).slice(0, 5);
+      body.append(card('🏆', t('toppers') + ' · ' + tv(exam.name), bars(top.map(x => ({ label: x.s.name + ' (' + M.sectionName(x.s.section_id) + ')', value: x.r.percent })), v => v + '%')));
+    }
+    shell(root, { title: t('reports'), icon: '📊', body });
+  };
+
+  /* ---------- WhatsApp practice chat (same command reader as the server) ---------- */
+  const browserData = {
+    list: async (table, query) => DB.all(table).filter(r => Object.keys(query || {}).every(k => r[k] === query[k])),
+    get: async (table, id) => DB.get(table, id),
+    insert: (table, row) => DB.insert(table, row),
+    update: (table, id, patch) => DB.update(table, id, patch),
+    remove: async (table, id) => { try { await DB.remove(table, id); return { ok: true }; } catch (e) { if (e.code === 'in_use') return { ok: false, refs: e.refs }; throw e; } }
+  };
+  const chats = {};
+  M.whatsapp = function (root) {
+    const u = Auth.user;
+    const chat = chats[u.id] || (chats[u.id] = { log: [], state: {} });
+    const feed = h('div', { class: 'feed', 'aria-live': 'polite' });
+    const input = h('input', { id: 'botInput', type: 'text', placeholder: t('typeMessage'), maxLength: 200, autocomplete: 'off', 'aria-label': t('typeMessage') });
+    const bubble = (who, text) => h('div', { class: 'msg ' + who }, text.split('\n').map((line, i) => [i ? h('br') : null, line.replace(/\*(.+?)\*/g, '$1')]));
+    const paint = () => {
+      clear(feed).append(bubble('bot', g.SchoolBot.text(g.I18N.lang, 'hello', { school: DB.school().name })), ...chat.log.map(m => bubble(m.who, m.text)));
+      feed.scrollTop = feed.scrollHeight;
+    };
+    let busy = false;
+    async function send(text) {
+      text = text.trim();
+      if (!text || busy) return;
+      busy = true;
+      chat.log.push({ who: 'me', text });
+      input.value = '';
+      beep('click'); paint();
+      try {
+        const out = await g.SchoolBot.handle({ text, user: u, db: browserData, state: chat.state, lang: g.I18N.lang, today: U.today() });
+        chat.state = out.state || {};
+        chat.log.push({ who: 'bot', text: out.reply });
+        beep(out.ok === false ? 'err' : 'pop');
+      } catch (e) {
+        console.error(e);
+        chat.log.push({ who: 'bot', text: t('errInvalid') });
+      }
+      if (chat.log.length > 60) chat.log.splice(0, chat.log.length - 60);
+      busy = false;
+      paint();
+    }
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') send(input.value); });
+    const samples = g.SchoolBot.samples(u.role, DB, chat.state.lang || g.I18N.lang);
+    paint();
+    shell(root, { title: t('whatsapp'), icon: '💬', body: h('div', { class: 'stack chat' },
+      h('p', { class: 'note' }, '🧪 ' + t('practiceChat')),
+      feed,
+      h('div', { class: 'chips scroller' }, samples.map(s => h('button', { type: 'button', class: 'pickchip', onclick: () => send(s) }, s))),
+      h('div', { class: 'sendrow' }, input, ibtn('➤', t('send'), () => send(input.value), 'send'))) });
+  };
+
+  /* ---------- settings ---------- */
+  M.settings = function (root) {
+    const live = !!DB.remote;
+    const idle = M.picker('idleMin', t('autoSignOut'), [5, 10, 20, 30].map(n => [String(n), t('minutes', { n })]), String(DB.meta('idle', 10)), v => { DB.setMeta('idle', Number(v)); g.App.watchIdle(); saved(); });
+    const body = h('div', { class: 'stack' },
+      h('section', { class: 'panel' }, h('h3', null, '🎨 ' + t('look')), g.App.controls()),
+      h('section', { class: 'panel' }, h('h3', null, '🔐 ' + t('security')), idle, h('p', null, t('securityText'))),
+      isBoss() ? h('section', { class: 'panel' }, h('h3', null, '🗄️ ' + t('database')), h('p', null, live ? '✅ ' + t('dbLive') : '📱 ' + t('dbLocal')),
+        h('div', { class: 'actions start' }, btn('💾', t('backup'), () => g.App.go('do-backup'), 'soft'),
+          !live ? btn('🎭', t('seeDemo'), async () => { if (await confirm(t('seeDemo'), t('startFreshText'), { danger: true, icon: '🎭' })) { await g.App.logout(true); await g.App.loadDemo(); } }, 'soft') : null,
+          !live && role() === 'super_admin' ? btn('🌱', t('startFresh'), () => g.App.startFresh(), 'danger') : null)) : null,
+      h('p', { class: 'note' }, '📲 ' + t('addHome')));
+    shell(root, { title: t('settings'), icon: '🛠️', body });
+  };
+
+  /* ---------- backup ---------- */
+  M.backup = function (root) {
+    const live = !!DB.remote;
+    const file = h('input', { type: 'file', id: 'restoreFile', class: 'hide', accept: '.json,application/json' });
+    file.addEventListener('change', async () => {
+      const f = file.files[0];
+      file.value = '';
+      if (!f) return;
+      let data = null;
+      try { data = JSON.parse(await f.text()); } catch (e) { /* not a JSON file */ }
+      if (!DB.check(data)) return oops(t('oops'), t('badFile'));
+      if (!(await confirm(t('restore'), live ? t('restoreLive') : t('restoreText'), { icon: '⚠️', danger: true }))) return;
+      const wait = modal({ icon: '⏳', title: t('loading'), noX: true });
+      try {
+        const n = await DB.restore(data);
+        wait.close();
+        await celebrate(t('restored', { n }), '', '💾');
+        if (live) await g.Remote.reload(); else { DB.setMeta('mode', 'real'); await g.App.logout(true); }
+      } catch (e) { wait.close(); oops(t('oops'), e.message === 'not_empty' ? t('restoreNotEmpty') : String(e.message || e)); }
+    });
+    const counts = Object.entries(DB.backup().tables).map(([k, v]) => h('li', null, icon(S.E[k].icon), ' ', t(S.E[k].label) + ': ' + v.length));
+    shell(root, { title: t('backup'), icon: '💾', hint: t('hintBackup'), body: h('div', { class: 'stack' },
+      btn('⬇️', t('downloadBackup'), () => g.Print.download('school-backup-' + U.today() + '.json', JSON.stringify(DB.backup())), 'primary big', { id: 'backupBtn' }),
+      h('label', { class: 'btn soft big up', for: 'restoreFile' }, icon('⬆️'), h('span', null, t('restore'))), file,
+      h('p', { class: 'note warn' }, '🔒 ' + t('backupPrivate')),
+      h('ul', { class: 'refs' }, counts)) });
+  };
+
+  /* ---------- activity log ---------- */
+  M.audit = function (root) {
+    const list = DB.all('audit_log').slice(-200).reverse();
+    const what = e => { const def = S.E[e.entity]; const rec = def && DB.get(e.entity, e.record_id); return (def ? t(def.label) : e.entity) + (rec ? ' · ' + title(e.entity, rec) : ''); };
+    shell(root, { title: t('auditLog'), icon: '🕵️', body: list.length ? h('div', { class: 'rows' }, list.map(e => {
+      const d = new Date(e.at);
+      return h('div', { class: 'row static' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, { create: '➕', update: '✏️', delete: '🗑️', login: '🔑', logout: '🚪' }[e.action] || '📝'),
+        h('span', { class: 'grow' }, h('strong', null, (e.by_user || '—') + ' · ' + t('log_' + e.action)), h('small', null, what(e))),
+        h('small', null, g.I18N.date(U.ymd(d), true) + ' ' + U.pad(d.getHours()) + ':' + U.pad(d.getMinutes())));
+    })) : empty(t('empty')) });
+  };
+
+  /* ---------- help ---------- */
+  M.help = function (root) {
+    const items = [['🌱', 'q_setup', 'a_setup'], ['➕', 'q_add', 'a_add'], ['🗑️', 'q_delete', 'a_delete'], ['💰', 'q_fee', 'a_fee'], ['💬', 'q_wa', 'a_wa'], ['💻', 'q_db', 'a_db'], ['🔑', 'q_pass', 'a_pass']];
+    shell(root, { title: t('help'), icon: '❓', body: h('div', { class: 'stack' }, items.map(([i, q, a]) => h('details', { class: 'panel' },
+      h('summary', null, icon(i), ' ', t(q)), h('p', null, t(a)), ibtn('🔊', t('readAloud'), () => speak(t(q) + '. ' + t(a)))))) });
+  };
+
+  /* ---------- admission enquiry -> student ---------- */
+  M.admit = function (enquiry, after) {
+    const sections = M.sections().filter(s => s.class_id === enquiry.class_id);
+    if (!sections.length) return oops(t('oops'), t('addFirst', { what: t('sections') }));
+    const known = DB.one('guardians', { mobile: enquiry.mobile });
+    const go = async guardian => {
+      Sc.edit('students', null, async () => { await DB.update('enquiries', enquiry.id, { status: 'admitted' }); celebrate(t('admitted'), enquiry.child_name, '🎒'); if (after) after(); },
+        { preset: { name: enquiry.child_name, guardian_id: guardian.id, section_id: sections[0].id } });
+    };
+    if (known) return go(known);
+    DB.insert('guardians', { name: enquiry.parent_name, relation: 'guardian', mobile: enquiry.mobile }).then(go);
+  };
+
+  M.ledgerOf = s => g.Fees.ledger(s);
+})(window);

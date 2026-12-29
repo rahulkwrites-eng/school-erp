@@ -1,0 +1,242 @@
+/* remote.js - talks to Supabase (sign-in and the database) with plain fetch.
+   It is used only when config.js has a project address and key. */
+(function (g) {
+  'use strict';
+  const DB = g.DB, S = g.SCHEMA, U = g.U;
+  const KEY = 'erp1:supabase';
+  const PAGE = 1000;
+  const cfg = () => g.CONFIG || {};
+  const base = () => String(cfg().SUPABASE_URL || '').replace(/\/+$/, '');
+  const table = t => (t === 'users' ? 'profiles' : t);
+  const here = () => g.location.origin + g.location.pathname;
+
+  let session = null, publicSchool = null, afterPaint = null;
+
+  /* The secret (service role) key opens every record to anyone who views the page source. */
+  function isSecret(key) {
+    if (/^sb_secret_/.test(key)) return true;
+    try { return JSON.parse(atob(String(key).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role === 'service_role'; } catch (e) { return false; }
+  }
+
+  function keepSession(data) {
+    session = data && data.access_token ? {
+      access_token: data.access_token, refresh_token: data.refresh_token,
+      expires_at: data.expires_at || Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600),
+      uid: (data.user && data.user.id) || (session && session.uid) || ''
+    } : null;
+    try { if (session) sessionStorage.setItem(KEY, JSON.stringify(session)); else sessionStorage.removeItem(KEY); } catch (e) { /* private window */ }
+  }
+
+  function failure(status, data) {
+    const code = String((data && (data.error_code || data.code || data.error)) || status);
+    const t = g.I18N.t;
+    const friendly = { 23505: t('errUnique'), 42501: t('errNoAccess'), 23514: t('errInvalid'), 23502: t('errRequired'), 23503: t('inUseText') }[code];
+    const err = new Error(friendly || (data && (data.msg || data.message || data.error_description)) || String(status));
+    err.code = code === '23503' ? 'in_use' : code;
+    err.refs = [];
+    err.status = status;
+    return err;
+  }
+
+  async function send(path, opt) {
+    const headers = Object.assign({ apikey: cfg().SUPABASE_KEY, 'Content-Type': 'application/json' }, opt.headers || {});
+    if (session && !opt.anon) headers.Authorization = 'Bearer ' + session.access_token;
+    let res, body = '';
+    try {
+      res = await fetch(base() + path, { method: opt.method || 'GET', headers, body: opt.body === undefined ? undefined : JSON.stringify(opt.body) });
+      body = await res.text();
+    } catch (e) { const err = new Error(g.I18N.t('errNetwork')); err.code = 'network'; throw err; }
+    let data = null;
+    try { data = body ? JSON.parse(body) : null; } catch (e) { data = { message: body.slice(0, 200) }; }
+    return { res, data };
+  }
+
+  async function refresh() {
+    if (!session || !session.refresh_token) return false;
+    const { res, data } = await send('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: session.refresh_token }, anon: true });
+    if (!res.ok) { keepSession(null); return false; }
+    keepSession(data);
+    return true;
+  }
+
+  async function call(path, opt) {
+    opt = opt || {};
+    if (session && !opt.anon && session.expires_at - 30 < Date.now() / 1000) await refresh();
+    let out = await send(path, opt);
+    if (out.res.status === 401 && session && !opt.anon && await refresh()) out = await send(path, opt);
+    if (!out.res.ok) throw failure(out.res.status, out.data);
+    return out.data;
+  }
+
+  /* only known columns go to the database; empty boxes become NULL */
+  function row(t, data) {
+    const allowed = new Set(S.E[t].fields.map(f => f.n).concat(['id', 'active', 'created_at', 'by_user']));
+    const out = {};
+    for (const [k, v] of Object.entries(data)) if (allowed.has(k)) out[k] = v === '' || v === undefined ? null : v;
+    return out;
+  }
+
+  async function fetchAll(name, filter) {
+    const all = [];
+    for (let from = 0; ; from += PAGE) {
+      const part = await call('/rest/v1/' + name + '?select=*&order=id.asc&limit=' + PAGE + '&offset=' + from + (filter || ''));
+      all.push(...part);
+      if (part.length < PAGE) return all;
+    }
+  }
+
+  /* attendance grows fastest, so only this school year is fetched */
+  function since(t) {
+    if (t !== 'student_attendance' && t !== 'staff_attendance') return '';
+    const year = Number(U.today().slice(0, 4)) - (U.today().slice(5, 7) < '04' ? 1 : 0);
+    return '&date=gte.' + year + '-04-01';
+  }
+
+  let loadedAt = 0;
+  async function loadAll(user) {
+    const names = S.ORDER.slice();
+    const parts = await Promise.all(names.map(t => fetchAll(table(t), since(t))));
+    DB.cache = { audit_log: [] };
+    names.forEach((t, i) => { DB.cache[t] = parts[i]; });
+    /* parents and children may see teachers' names, not their private details */
+    if (user.role === 'parent' || user.role === 'student') DB.cache.staff = await fetchAll('staff_names');
+    if (user.role === 'admin' || user.role === 'super_admin') DB.cache.audit_log = (await call('/rest/v1/audit_log?select=*&order=at.desc&limit=200')).reverse();
+    loadedAt = Date.now();
+  }
+
+  async function open() {
+    const mine = await call('/rest/v1/profiles?select=*&id=eq.' + encodeURIComponent(session.uid));
+    const profile = mine[0];
+    if (!profile || profile.status !== 'active' || profile.active === false) {
+      await Remote.signOut();
+      const err = new Error('waiting'); err.code = 'waiting'; throw err;
+    }
+    DB.remote = Remote;
+    await loadAll(profile);
+    const user = DB.get('users', profile.id) || profile;
+    g.Auth.user = user; DB.actor = user;
+    return user;
+  }
+
+  /* after "forgot password", the e-mail link brings the person back here */
+  function askNewPassword() {
+    const { form, modal, beep, celebrate } = g.UI, t = g.I18N.t;
+    const f = form([{ n: 'password', type: 'password', r: 1, strong: 1, suggest: 1 }, { n: 'password2', type: 'password', l: 'confirmPassword', r: 1, same: 'password' }], {}, { isNew: true });
+    const m = modal({ icon: '🔑', title: t('newPassword'), body: f.el, noX: true, actions: [{ icon: '💾', label: t('save'), kind: 'primary', id: 'pwSave', run: async () => {
+      if (!f.ok) { beep('err'); return false; }
+      await Remote.changePassword(f.values().password);
+      await Remote.signOut();
+      await celebrate(t('passwordChanged'));
+      g.App.go('signin');
+    } }] });
+    const ok = m.box.querySelector('#pwSave');
+    f.onchange = v => { ok.disabled = !v; };
+    ok.disabled = !f.ok;
+  }
+
+  const Remote = {
+    configured: () => !!(base() && cfg().SUPABASE_KEY),
+    wrongKey: () => isSecret(cfg().SUPABASE_KEY || ''),
+    get session() { return session; },
+
+    async start() {
+      DB.cache = {};
+      for (const t of S.ORDER.concat(['audit_log'])) DB.cache[t] = []; /* never show data left in this browser */
+      const hash = g.location.hash.slice(1);
+      if (/(^|&)access_token=/.test(hash)) {
+        const p = new URLSearchParams(hash);
+        g.history.replaceState(null, '', g.location.pathname + g.location.search);
+        keepSession({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token'), expires_in: p.get('expires_in') });
+        const who = await call('/auth/v1/user');
+        session.uid = who.id;
+        keepSession(Object.assign({}, session, { user: who }));
+        if (p.get('type') === 'recovery') afterPaint = askNewPassword;
+        else keepSession(null); /* e-mail confirmed: now sign in normally */
+      } else if (/(^|&)error_description=/.test(hash)) {
+        const why = new URLSearchParams(hash).get('error_description');
+        g.history.replaceState(null, '', g.location.pathname + g.location.search);
+        afterPaint = () => g.UI.oops(g.I18N.t('oops'), why);
+      }
+      publicSchool = await call('/rest/v1/rpc/school_public', { method: 'POST', body: {}, anon: true });
+      if (publicSchool && publicSchool.name) DB.cache.school = [Object.assign({ id: 'school' }, publicSchool)];
+    },
+
+    async resume(saved) {
+      try {
+        let mine = null;
+        try { mine = JSON.parse(sessionStorage.getItem(KEY)); } catch (e) { /* nothing saved */ }
+        session = mine || saved || null;
+        if (!session) return false;
+        await open();
+        return true;
+      } catch (e) { keepSession(null); return false; }
+    },
+
+    async signIn(email, password) {
+      let data;
+      try { data = await call('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password }, anon: true }); }
+      catch (e) { if (e.code === 'email_not_confirmed') e.code = 'unconfirmed'; else if (e.code !== 'network') e.code = 'wrong'; throw e; }
+      keepSession(data);
+      return open();
+    },
+
+    /* true when the project lets people in without opening an e-mail link first */
+    async signUp(email, password, meta) {
+      const out = await call('/auth/v1/signup?redirect_to=' + encodeURIComponent(here()), { method: 'POST', body: { email, password, data: meta }, anon: true });
+      return !!(out && out.access_token);
+    },
+
+    async recover(email) {
+      await call('/auth/v1/recover?redirect_to=' + encodeURIComponent(here()), { method: 'POST', body: { email }, anon: true });
+    },
+
+    async changePassword(password) {
+      await call('/auth/v1/user', { method: 'PUT', body: { password } });
+    },
+
+    async signOut() {
+      try { if (session) await call('/auth/v1/logout', { method: 'POST' }); } catch (e) { /* already signed out */ }
+      keepSession(null);
+      const school = DB.cache.school || [];
+      DB.remote = null;
+      DB.cache = {};
+      for (const t of S.ORDER.concat(['audit_log'])) DB.cache[t] = [];
+      DB.cache.school = school;
+    },
+
+    reload: () => loadAll(g.Auth.user),
+    /* a pop-up asked for by an e-mail link: it must open after the first screen is drawn, or the screen would close it */
+    greet() { const show = afterPaint; afterPaint = null; if (show) show(); },
+    reloadTable: async t => { DB.cache[t] = await fetchAll(table(t), since(t)); },
+    age: () => Date.now() - loadedAt,
+
+    async insert(t, rec) {
+      const out = await call('/rest/v1/' + table(t), { method: 'POST', body: row(t, rec), headers: { Prefer: 'return=representation' } });
+      return out && out[0] ? out[0] : {};
+    },
+    async update(t, id, patch) {
+      const out = await call('/rest/v1/' + table(t) + '?id=eq.' + encodeURIComponent(id), { method: 'PATCH', body: row(t, patch), headers: { Prefer: 'return=representation' } });
+      if (!out || !out.length) throw failure(403, { code: '42501' });
+    },
+    async remove(t, id) {
+      const out = await call('/rest/v1/' + table(t) + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=representation' } });
+      if (!out || !out.length) throw failure(403, { code: '42501' });
+    },
+    async upsert(t, list) {
+      /* one request can only hold records with the same set of boxes */
+      const groups = new Map();
+      for (const r of list.map(x => row(t, x))) {
+        const shape = Object.keys(r).sort().join(',');
+        if (!groups.has(shape)) groups.set(shape, []);
+        groups.get(shape).push(r);
+      }
+      for (const same of groups.values()) {
+        for (let i = 0; i < same.length; i += 500) {
+          await call('/rest/v1/' + table(t) + '?on_conflict=id', { method: 'POST', body: same.slice(i, i + 500), headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } });
+        }
+      }
+    }
+  };
+
+  g.Remote = Remote;
+})(window);
