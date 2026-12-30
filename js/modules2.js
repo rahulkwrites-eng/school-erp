@@ -113,7 +113,7 @@
     }, 'primary big sticky', { id: 'saveSchool' });
     f.onchange = ok => { save.disabled = !ok; };
     save.disabled = !f.ok;
-    shell(root, { title: t('school'), icon: '🏫', body: h('div', { class: 'stack' }, h('p', null, t('logoEmoji')), chips, f.el, save) });
+    shell(root, { title: t('school'), icon: '🏫', body: h('div', { class: 'stack' }, h('p', { class: 'center' }, t('logoEmoji')), chips, f.el, save) });
   };
 
   /* ---------- the schools of this installation (owner only) ---------- */
@@ -172,12 +172,6 @@
     if (g.App.wantNewSchool) { g.App.wantNewSchool = false; add(); }
   };
 
-  /* ---------- reports ---------- */
-  function bars(items, fmt, top) {
-    const max = top || Math.max(1, ...items.map(i => i.value));
-    return h('div', { class: 'bars' }, items.map(i => h('div', { class: 'bar' }, h('span', { class: 'lbl' }, i.label), h('span', { class: 'track' }, (() => { const fill = h('i'); fill.style.width = Math.round(i.value * 100 / max) + '%'; return fill; })()), h('b', null, i.text !== undefined ? i.text : fmt ? fmt(i.value) : i.value))));
-  }
-
   /* ---------- the home screen: what is going on ---------- */
   /* rupees the way they are said here: ₹74.9K, ₹11.9L, ₹1.2Cr */
   function shortMoney(n) {
@@ -197,9 +191,16 @@
     }));
   }
 
-  /* today's attendance, one ring for each class; the colour says how full the class is */
+  /* rings in rows, never more columns than there are rings */
+  function ringBox(cells) {
+    const box = h('div', { class: 'rings' }, cells);
+    for (const n of [4, 6, 8]) box.style.setProperty('--c' + n, Math.max(1, Math.min(n, cells.length)));
+    return box;
+  }
+
+  /* attendance, one ring for each class; the colour says how full the class is */
   function rings(items) {
-    const box = h('div', { class: 'rings' }, items.map(i => {
+    const box = ringBox(items.map(i => {
       const none = i.percent === null;
       const level = none ? 'none' : i.percent >= 95 ? 'full' : i.percent >= 85 ? 'fair' : 'low';
       const text = none ? '—' : i.percent + '%';
@@ -207,8 +208,6 @@
       if (!none) dial.style.setProperty('--p', i.percent);
       return h('div', { class: 'ring ' + level, title: i.label + ': ' + text }, dial, h('small', { dir: 'auto' }, i.label)); /* "2-B" stays "2-B" in Urdu */
     }));
-    /* never more columns than there are classes */
-    for (const n of [4, 6, 8]) box.style.setProperty('--c' + n, Math.max(1, Math.min(n, items.length)));
     const key = h('p', { class: 'ringkey', dir: 'ltr' }, [['full', '95%+'], ['fair', '85–94%'], ['low', '<85%']].map(([c, s]) => h('span', { class: c }, s)));
     return [box, key];
   }
@@ -251,6 +250,7 @@
     return list.sort((a, b) => a.at - b.at || a.person.name.localeCompare(b.person.name));
   }
 
+  M.birthdays = birthdays;
   M.widgets = function () {
     const r = role(), family = r === 'parent' || r === 'student';
     const today = U.today();
@@ -302,44 +302,141 @@
     return cards.length ? h('div', { class: 'widgets' }, cards) : null;
   };
 
+  /* ---------- reports ---------- */
+  const SVG = 'http://www.w3.org/2000/svg';
+  function svg(tag, attrs, ...kids) {
+    const el = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+    el.append(...kids);
+    return el;
+  }
+  const dot = colour => { const i = h('i', { class: 'dot', 'aria-hidden': 'true' }); i.style.setProperty('--c', colour); return i; };
+
+  /* how big each class is: a ring for each one, split into girls, boys and others */
+  function strength(groups) {
+    const kinds = [['female', '👧', t('girls')], ['male', '👦', t('boys')], ['other', '🧒', t('o_other')]].map(([sex, face, name], k) => ({ sex, face, name, colour: 'var(--s' + (k + 1) + ')' }));
+    const count = (list, sex) => list.filter(s => s.gender === sex).length;
+    const box = ringBox(groups.map(gr => {
+      const n = gr.students.length;
+      const parts = kinds.map(k => Object.assign({ n: count(gr.students, k.sex) }, k)).filter(p => p.n);
+      const say = gr.label + ': ' + n + (parts.length ? ' · ' + parts.map(p => p.face + ' ' + p.name + ' ' + p.n).join(' · ') : '');
+      const dial = h('span', { class: 'dial' }, h('b', null, String(n)));
+      if (n) {
+        /* a thin gap between the colours; grey for anyone with no entry */
+        const rest = n - parts.reduce((a, p) => a + p.n, 0);
+        const all = rest ? parts.concat({ colour: 'var(--line)', n: rest }) : parts;
+        const gap = all.length > 1 ? 1.5 : 0;
+        let at = 0;
+        dial.style.background = 'conic-gradient(' + all.map(p => { const from = at; at += p.n * 100 / n; return p.colour + ' ' + from + '% ' + (at - gap) + '%, var(--card) ' + (at - gap) + '% ' + at + '%'; }).join(', ') + ')';
+      }
+      return h('button', { type: 'button', class: 'ring' + (n ? '' : ' none'), title: say, 'aria-label': say, onclick: () => { beep('click'); toast(say, '🧒'); } }, dial, h('small', { dir: 'auto' }, gr.label));
+    }));
+    const everyone = groups.flatMap(gr => gr.students);
+    const key = h('p', { class: 'key' }, kinds.map(k => { const n = count(everyone, k.sex); return n ? h('span', null, dot(k.colour), k.face + ' ' + k.name + ' ' + n) : null; }));
+    return h('div', null, box, key);
+  }
+
+  /* where the money went: a ring cut into kinds of spending, each with its name and figure beside it */
+  function donut(items) {
+    const total = items.reduce((n, i) => n + i.value, 0), R = 40, around = 2 * Math.PI * R;
+    /* whole percents that add up to 100: round them all down, then hand the spare ones to the biggest left-overs */
+    const exact = items.map(i => i.value * 100 / total), whole = exact.map(Math.floor);
+    exact.map((v, n) => [v - whole[n], n]).sort((a, b) => b[0] - a[0]).slice(0, 100 - whole.reduce((a, b) => a + b, 0)).forEach(([, n]) => whole[n]++);
+    const share = i => whole[items.indexOf(i)] + '%';
+    const say = i => i.label + ': ' + money(i.value) + ' (' + share(i) + ')';
+    const show1 = i => { beep('click'); toast(say(i), '💸'); };
+    let at = 0;
+    const arcs = items.map(i => {
+      const long = i.value / total * around, drawn = Math.max(.6, long - (items.length > 1 ? 1.4 : 0));
+      const arc = svg('circle', { cx: 50, cy: 50, r: R, fill: 'none', 'stroke-width': 17, 'stroke-dasharray': drawn.toFixed(2) + ' ' + (around - drawn).toFixed(2), 'stroke-dashoffset': (-at).toFixed(2) }, svg('title', null, say(i)));
+      arc.style.stroke = i.colour;
+      arc.addEventListener('click', () => show1(i));
+      at += long;
+      return arc;
+    });
+    return h('div', { class: 'donutbox' },
+      h('div', { class: 'donut' }, svg('svg', { viewBox: '0 0 100 100', 'aria-hidden': 'true' }, ...arcs), h('div', { class: 'hole' }, h('span', { 'aria-hidden': 'true' }, '💸'), h('strong', null, shortMoney(total)))),
+      h('ul', { class: 'legend' }, items.map(i => h('li', null, h('button', { type: 'button', onclick: () => show1(i) }, dot(i.colour), h('span', { class: 'grow' }, i.label), h('b', null, money(i.value)), h('small', null, share(i)))))));
+  }
+
+  /* who owes the most: the ring round the picture shows how much of the fee has come in */
+  function dueCards(list) {
+    return h('div', { class: 'rows' }, list.map(x => {
+      const net = x.l.due - x.l.concession;
+      const paid = net > 0 ? Math.min(100, Math.max(0, Math.round(x.l.paid * 100 / net))) : 0;
+      const ring = h('span', { class: 'paidring' }, avatar(x.s, '🧒'));
+      ring.style.setProperty('--p', paid);
+      return h('button', { type: 'button', class: 'row', 'data-id': x.s.id, onclick: () => { beep('click'); g.App.go('student-' + x.s.id + '-fees'); } },
+        ring, h('span', { class: 'grow' }, h('strong', null, x.s.name), h('small', null, M.sectionName(x.s.section_id) + ' · ' + t('paid') + ': ' + paid + '%')),
+        h('span', { class: 'chip warn' }, money(x.l.balance)), h('span', { class: 'go', 'aria-hidden': 'true' }, '›'));
+    }));
+  }
+
+  /* the best five: three on a stage (second, first, third), the other two below it */
+  function podium(top) {
+    const open = x => { beep('click'); g.App.go('student-' + x.s.id + '-marks'); };
+    const stand = (x, place) => x && h('button', { type: 'button', class: 'stepup p' + place, 'data-id': x.s.id, onclick: () => open(x) },
+      h('span', { class: 'medal', 'aria-hidden': 'true' }, ['🥇', '🥈', '🥉'][place - 1]), h('strong', null, x.s.name), h('small', { dir: 'auto' }, M.sectionName(x.s.section_id)), h('span', { class: 'block' }, x.r.percent + '%'));
+    const rest = top.slice(3);
+    return h('div', null,
+      h('div', { class: 'podium' }, stand(top[1], 2), stand(top[0], 1), stand(top[2], 3)),
+      rest.length ? h('div', { class: 'rows' }, rest.map((x, i) => h('button', { type: 'button', class: 'row', 'data-id': x.s.id, onclick: () => open(x) },
+        h('span', { class: 'avatar', 'aria-hidden': 'true' }, String(i + 4)), h('span', { class: 'grow' }, h('strong', null, x.s.name), h('small', null, M.sectionName(x.s.section_id))),
+        h('span', { class: 'chip ok' }, x.r.percent + '%'), h('span', { class: 'go', 'aria-hidden': 'true' }, '›')))) : null);
+  }
+
   M.reports = function (root) {
     const years = M.years();
     const running = DB.current();
     let year = DB.year() || { id: undefined, start_date: '0000', end_date: '9999' };
     const box = h('div', { class: 'stack' });
-    const card = (ic, label, body) => h('section', { class: 'panel report' }, h('h3', null, icon(ic), ' ', label), body);
+    const card = (ic, label, ...body) => h('section', { class: 'panel report' }, h('h3', null, icon(ic), ' ', label), body);
     function draw() {
       clear(box);
       const now = !running || year.id === running.id;
       const within = d => d >= year.start_date && d <= year.end_date;
       const students = DB.live('students');
       const sections = M.sections();
-      if (now) box.append(card('🧒', t('classStrength'), bars(sections.map(s => ({ label: title('sections', s), value: students.filter(x => x.section_id === s.id).length })))));
+      if (now && sections.length) box.append(card('🧒', t('classStrength') + ' · ' + students.length, strength(sections.map(s => ({ label: title('sections', s), students: students.filter(x => x.section_id === s.id) })))));
       const ids = new Map(DB.all('students').map(s => [s.id, s.section_id]));
       const att = DB.all('student_attendance').filter(r => within(r.date));
       const month = [...new Set(att.map(r => r.date.slice(0, 7)))].sort().pop();
       if (month) {
         const rows = att.filter(r => r.date.startsWith(month));
-        box.append(card('🙋', t('attendanceByClass') + ' · ' + g.I18N.monthName(month), bars(sections.map(s => ({ label: title('sections', s), value: C.attendance(rows.filter(r => ids.get(r.student_id) === s.id)).percent })), v => v + '%')));
+        box.append(card('🙋', t('attendanceByClass') + ' · ' + g.I18N.monthName(month), rings(sections.map(s => {
+          const a = C.attendance(rows.filter(r => ids.get(r.student_id) === s.id));
+          return { label: title('sections', s), percent: a.total ? a.percent : null };
+        }))));
       }
       if (isBoss() || role() === 'staff') {
         const pays = DB.all('payments').filter(p => !p.cancelled && within(p.date));
         const months = [...new Set(pays.map(p => p.date.slice(0, 7)))].sort().slice(-9);
-        box.append(card('💰', t('collection') + ' · ' + money(pays.reduce((n, p) => n + Number(p.amount), 0)), months.length ? bars(months.map(m => ({ label: g.I18N.monthName(m), value: pays.filter(p => p.date.startsWith(m)).reduce((n, p) => n + Number(p.amount), 0) })), money) : empty(t('empty'))));
+        const chart = months.length ? columns(months.map(m => ({ month: m, value: pays.filter(p => p.date.startsWith(m)).reduce((n, p) => n + Number(p.amount), 0) })), U.today().slice(0, 7)) : empty(t('empty'));
+        if (months.length) chart.classList.add('year');
+        box.append(card('💰', t('collection') + ' · ' + money(pays.reduce((n, p) => n + Number(p.amount), 0)), chart));
         if (now && !DB.pastYear()) {
-          const due = students.map(s => ({ s, b: M.ledgerOf(s).balance })).filter(x => x.b > 0).sort((a, b) => b.b - a.b);
-          box.append(card('📋', t('dueList') + ' (' + due.length + ')', h('div', null, bars(due.slice(0, 5).map(x => ({ label: x.s.name, value: x.b })), money), btn('🖨️', t('printList'), () => g.Print.dues(), 'soft'))));
+          const due = students.map(s => ({ s, l: M.ledgerOf(s) })).filter(x => x.l.balance > 0).sort((a, b) => b.l.balance - a.l.balance);
+          box.append(card('📋', t('dueList') + ' (' + due.length + ')', due.length ? [dueCards(due.slice(0, 5)), h('div', { class: 'actions' }, btn('🖨️', t('printList'), () => g.Print.dues(), 'soft'))] : empty(t('empty'))));
         }
+        /* a kind of spending keeps its own colour; past eight kinds, the smallest are added up */
         const spent = DB.all('expenses').filter(x => within(x.date));
-        const heads = DB.all('expense_heads').map(e => ({ label: tv(e.name), value: spent.filter(x => x.expense_head_id === e.id).reduce((n, x) => n + Number(x.amount), 0) })).filter(x => x.value);
-        if (heads.length) box.append(card('💸', t('expenses'), bars(heads, money)));
+        const all = Sc.sortRows('expense_heads', DB.all('expense_heads').slice());
+        const hue = DB.all('expense_heads').slice().sort((a, b) => String(a.name).localeCompare(String(b.name))).map(e => e.id);
+        let heads = all.map(e => ({ at: hue.indexOf(e.id), label: tv(e.name), value: spent.filter(x => x.expense_head_id === e.id).reduce((n, x) => n + Number(x.amount), 0) })).filter(x => x.value > 0);
+        if (heads.length > 8) {
+          heads.sort((a, b) => b.value - a.value);
+          const rest = heads.splice(7);
+          heads.push({ label: t('o_other'), value: rest.reduce((n, x) => n + x.value, 0), colour: 'var(--mut)' });
+        }
+        heads.forEach((x, k) => { x.colour = x.colour || 'var(--s' + ((all.length > 8 ? k : x.at) + 1) + ')'; });
+        if (heads.length) box.append(card('💸', t('expenses') + ' · ' + money(heads.reduce((n, x) => n + x.value, 0)), donut(heads)));
       }
       const exams = M.markedExams(year.id);
       if (exams.length) {
         const exam = exams[exams.length - 1];
         const grades = DB.all('grades');
         const top = [...M.markBook(year.id, exam.id)].map(([id, list]) => ({ s: DB.get('students', id), r: C.result(list, grades) })).filter(x => x.s && x.r.max).sort((a, b) => b.r.percent - a.r.percent).slice(0, 5);
-        box.append(card('🏆', t('toppers') + ' · ' + tv(exam.name), bars(top.map(x => ({ label: x.s.name + ' (' + M.sectionName(x.s.section_id) + ')', value: x.r.percent })), v => v + '%')));
+        if (top.length) box.append(card('🏆', t('toppers') + ' · ' + tv(exam.name), podium(top)));
       }
     }
     draw();
@@ -403,13 +500,13 @@
     const live = DB.cloud();
     const idle = M.picker('idleMin', t('autoSignOut'), [5, 10, 20, 30].map(n => [String(n), t('minutes', { n })]), String(DB.meta('idle', 10)), v => { DB.setMeta('idle', Number(v)); g.App.watchIdle(); saved(); });
     const body = h('div', { class: 'stack' },
-      h('section', { class: 'panel' }, h('h3', null, '🎨 ' + t('look')), g.App.controls()),
-      h('section', { class: 'panel' }, h('h3', null, '🔐 ' + t('security')), idle, h('p', null, t('securityText'))),
-      g.Remote.configured() ? null : h('section', { class: 'panel' }, h('h3', null, '🎭 ' + t('modeSwitch')),
+      h('section', { class: 'panel center' }, h('h3', null, '🎨 ' + t('look')), g.App.controls()),
+      h('section', { class: 'panel center' }, h('h3', null, '🔐 ' + t('security')), idle, h('p', null, t('securityText'))),
+      g.Remote.configured() ? null : h('section', { class: 'panel center' }, h('h3', null, '🎭 ' + t('modeSwitch')),
         h('div', { class: 'actions start' }, DB.demo
           ? [btn('🏫', t('modeReal'), () => g.App.switchMode('real'), 'primary'), btn('♻️', t('resetDemo'), () => g.App.resetDemo(), 'soft')]
           : btn('🎭', t('seeDemo'), () => g.App.switchMode('demo'), 'soft'))),
-      isBoss() ? h('section', { class: 'panel' }, h('h3', null, '🗄️ ' + t('database')), h('p', null, live ? '✅ ' + t('dbLive') : DB.demo ? '🎭 ' + t('dbDemo') : '📱 ' + t('dbLocal')),
+      isBoss() ? h('section', { class: 'panel center' }, h('h3', null, '🗄️ ' + t('database')), h('p', null, live ? '✅ ' + t('dbLive') : DB.demo ? '🎭 ' + t('dbDemo') : '📱 ' + t('dbLocal')),
         h('div', { class: 'actions start' }, btn('💾', t('backup'), () => g.App.go('do-backup'), 'soft'),
           !live && !DB.demo && role() === 'super_admin' ? btn('🌱', t('startFresh'), () => g.App.startFresh(), 'danger') : null)) : null,
       g.App.canInstall() ? h('div', { class: 'actions' }, btn('📲', t('installApp'), () => g.App.install(), 'soft install')) : null);

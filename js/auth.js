@@ -249,19 +249,27 @@
         { n: 'password', type: 'password', r: 1 },
         { n: 'captcha', type: 'captcha', l: 'captcha', r: 1 }
       ], {}, { isNew: true });
+      let busy = false;
       const go = btn('🚀', t('signIn'), () => submit(), 'primary big', { id: 'signinBtn' });
       f.onchange = ok => { go.disabled = !ok; };
       f.onenter = () => submit();
       async function submit() {
+        if (busy) return;
         const v = f.values();
         if (!f.captcha.check()) { f.captcha.draw(); f.refresh(); f.setError('captcha', t('errCaptcha')); beep('err'); return; }
-        go.disabled = true;
+        busy = true; go.disabled = true;
         g.App.picked = school ? school.id : '';
+        /* checking the password and fetching the records takes a while: the school bus shows that it is going on */
+        const ride = g.Doodles.bus(t('busPass'));
         try {
           Auth.remember(await g.Remote.signIn(v.username, v.password));
+          await ride.arrive(t('busNear'));
           beep('ok');
-          return g.App.enter();
+          g.App.enter();
+          return ride.close();
         } catch (e) {
+          ride.close();
+          busy = false;
           if (school) showSchool(school, paint); /* a half-made sign-in leaves nothing behind */
           f.captcha.draw(); f.refresh();
           signInProblem(e, hearts);
@@ -277,7 +285,6 @@
               btn('📝', t('signUp'), () => g.App.go('signup'), 'link'))));
       clear(root).append(g.App.controls(), front, g.App.footer());
       if (school) { select.value = school.id; showSchool(school, paint); } else paint();
-      if (g.Doodles) g.Doodles.attach(front); /* the background of children's drawings */
       /* a phone's keyboard would hide the school box, so only wide screens start in the first box */
       if (g.matchMedia && g.matchMedia('(min-width: 760px)').matches) setTimeout(() => f.first() && f.first().focus(), 50);
     },
@@ -367,9 +374,11 @@
         let ready = false;
         const code = String((live ? (chosen && chosen.code) : v.code) || linked || '').trim();
         const wrongCode = () => { go.disabled = false; f.setError('code', t('errSchoolCode')); beep('err'); };
+        const ride = live ? g.Doodles.bus(t('loading')) : null;
         try {
           if (live) {
             ready = await g.Remote.signUp(v.email, v.password, Object.assign({ name: v.name, mobile: v.mobile, wanted: v.role }, code ? { school: code } : {}));
+            ride.close();
           } else {
             const school = many ? DB.rows('school').find(s => s.active !== false && String(s.code || '').toLowerCase() === code.toLowerCase()) : DB.rows('school')[0];
             if (many && !school) return wrongCode();
@@ -379,7 +388,7 @@
           }
           await celebrate(t('accountMade'), live && !ready ? t('confirmEmail') : t('waitText'));
           g.App.go('signin');
-        } catch (e) { go.disabled = false; oops(t('oops'), e.code === 'network' ? t('errNetwork') : (e.message || t('errInvalid'))); }
+        } catch (e) { if (ride) ride.close(); go.disabled = false; oops(t('oops'), e.code === 'network' ? t('errNetwork') : (e.message || t('errInvalid'))); }
       }
       if (chosen) showSchool(chosen, () => {});
       clear(root).append(g.App.controls(), g.App.modes(), g.App.authCard(t('signUp'), '📝', guide(t('guideSignup'), '🐵'),
@@ -398,7 +407,8 @@
         const f = form([{ n: 'email', type: 'email', r: 1 }, { n: 'captcha', type: 'captcha', l: 'captcha', r: 1 }], {}, { isNew: true });
         const go = btn('📨', t('sendLink'), async () => {
           if (!f.captcha.check()) { f.captcha.draw(); f.refresh(); return f.setError('captcha', t('errCaptcha')); }
-          try { await g.Remote.recover(f.values().email); await tell('📬', t('checkEmail')); g.App.go('signin'); } catch (e) { oops(t('oops'), t('errNetwork')); }
+          const ride = g.Doodles.bus(t('loading'));
+          try { await g.Remote.recover(f.values().email); ride.close(); await tell('📬', t('checkEmail')); g.App.go('signin'); } catch (e) { ride.close(); oops(t('oops'), t('errNetwork')); }
         }, 'primary');
         f.onchange = ok => { go.disabled = !ok; };
         body.append(h('p', { class: 'note' }, '💡 ' + t('forgotNote')), f.el, h('div', { class: 'actions' }, go));

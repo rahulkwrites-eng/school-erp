@@ -124,11 +124,14 @@
 
     /* with a database, other people and WhatsApp change data too: fetch it again between screens */
     async arrive() {
+      /* the old screen stays for a moment; the bus shows only if fetching takes a while */
+      let ride = null;
       if (DB.remote && Auth.user && g.Remote.age() > 90000) {
-        clear(document.getElementById('app')).append(h('p', { class: 'boot' }, '⏳ ' + t('loading')));
+        ride = g.Doodles.bus(t('busBooks'), { later: true });
         try { await g.Remote.reload(); } catch (e) { toast(t('errNetwork'), '📡'); }
       }
       this.route();
+      if (ride) ride.close();
     },
 
     route(keepScroll) {
@@ -137,7 +140,8 @@
       const [page, a, ...rest] = route.split('-');
       const user = Auth.user;
       g.UI.closeAll();
-      root.classList.remove('inapp', 'athome'); /* pages with a menu add these again */
+      root.classList.remove('inapp'); /* pages with a menu add this again */
+      document.body.classList.toggle('working', !!user); /* the drawings are fainter behind the work pages */
       if (!user && DB.cloud()) {
         /* online there is one front page: choose the school, then sign in */
         if (page === 'signup' || page === 'forgot') Auth[page](root); else Auth.front(root);
@@ -234,6 +238,8 @@
 
     async boot() {
       this.applyPrefs();
+      g.Doodles.wall(); /* the children's drawings, behind every page */
+      let ride = null;
       DB.onStorageFull = () => oops(t('storageFull'), t('storageFullText'));
       g.addEventListener('hashchange', () => this.arrive());
       g.addEventListener('unhandledrejection', e => { console.error(e.reason); oops(t('oops'), e.reason && e.reason.code === 'network' ? t('errNetwork') : String((e.reason && e.reason.message) || e.reason)); });
@@ -247,7 +253,7 @@
         await new Promise(r => setTimeout(r, 30)); /* let the words show before the work starts */
         await DB.loadDemo(g.Demo.make, g.Demo.VERSION);
       } else if (g.Remote && g.Remote.configured()) {
-        clear(root).append(h('p', { class: 'boot' }, '⏳ ' + t('loading')));
+        ride = g.Doodles.bus(t('busGate'), { later: true });
         try { await g.Remote.start(); } catch (e) { oops(t('oops'), t('errNetwork')); }
       } else DB.upgrade();
       /* ?school=CODE in a link picks that school (online, Remote.start has done it) */
@@ -259,7 +265,9 @@
       }
       await Auth.resume();
       if (Auth.user) this.watchIdle();
+      if (ride) await ride.arrive();
       this.route();
+      if (ride) ride.close();
       if (g.Remote && g.Remote.configured()) g.Remote.greet();
     }
   };

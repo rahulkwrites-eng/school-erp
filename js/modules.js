@@ -110,7 +110,7 @@
         const room = DB.all('allocations').find(a => a.student_id === id && !a.to_date);
         return h('div', { class: 'stack' }, Sc.details('students', s),
           guardian ? h('section', null, h('h3', null, icon('👨‍👩‍👧'), ' ', t('parent')), Sc.details('guardians', guardian),
-            can('guardians', 'r') && role() !== 'parent' ? waButton(guardian.mobile, DB.school().name + ': ' + s.name) : null) : null,
+            can('guardians', 'r') && role() !== 'parent' ? h('div', { class: 'actions' }, waButton(guardian.mobile, DB.school().name + ': ' + s.name)) : null) : null,
           room ? h('p', null, icon('🛏️'), ' ' + t('hostelStay') + ': ' + title('rooms', DB.get('rooms', room.room_id))) : null,
           h('div', { class: 'actions' },
             can('students', 'u') ? btn('✏️', t('edit'), () => Sc.edit('students', s, () => student(root, id, current)), 'soft') : null,

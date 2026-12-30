@@ -118,11 +118,15 @@
   }
 
   let loadedAt = 0;
+  let watcher = null; /* told how much has arrived, so the waiting screen can show it */
   async function loadAll(user) {
     const schools = await fetchAll('school');
     pickSchool(user, schools);
     const names = S.ORDER.filter(t => t !== 'school');
-    const parts = await Promise.all(names.map(t => fetchAll(table(t), only(t))));
+    let done = 0;
+    const step = () => { done++; if (watcher) watcher(done, names.length + 1); };
+    step();
+    const parts = await Promise.all(names.map(async t => { const rows = await fetchAll(table(t), only(t)); step(); return rows; }));
     const cache = { audit_log: [], school: schools };
     names.forEach((t, i) => { cache[t] = parts[i]; });
     /* parents and children may see teachers' names, not their private details */
@@ -176,6 +180,7 @@
 
   const Remote = {
     configured: () => !DB.demo && !!(base() && cfg().SUPABASE_KEY),
+    watch: fn => { watcher = fn; },
     /* how many schools there are, as the front page may know before anyone signs in */
     schoolCount: () => (publicInfo && publicInfo.schools) || 0,
     /* the public profile of the school with this code, or null */

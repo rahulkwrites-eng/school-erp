@@ -31,7 +31,7 @@
 
   /* ---------- sound ---------- */
   let actx = null;
-  const NOTES = { click: [520], pop: [660, 880], ok: [523, 659, 784], win: [523, 659, 784, 1047], err: [220, 180], lock: [160, 150, 140], del: [440, 330, 220] };
+  const NOTES = { click: [520], pop: [660, 880], ok: [523, 659, 784], win: [523, 659, 784, 1047], err: [220, 180], lock: [160, 150, 140], del: [440, 330, 220], horn: [392, 392] };
   function beep(kind) {
     if (DB.meta('mute', false)) return;
     try {
@@ -39,7 +39,7 @@
       if (actx.state === 'suspended') actx.resume();
       (NOTES[kind] || NOTES.click).forEach((f, i) => {
         const o = actx.createOscillator(), v = actx.createGain(), at = actx.currentTime + i * 0.085;
-        o.type = kind === 'err' || kind === 'lock' ? 'square' : 'sine';
+        o.type = kind === 'err' || kind === 'lock' ? 'square' : kind === 'horn' ? 'triangle' : 'sine';
         o.frequency.value = f;
         v.gain.setValueAtTime(0.07, at);
         v.gain.exponentialRampToValueAtTime(0.001, at + 0.12);

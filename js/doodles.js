@@ -1,6 +1,6 @@
-/* doodles.js - the background of the sign-in and home pages: a soft wallpaper of crayon drawings, the way
-   children draw them. All of them are original and written here. It is decoration only: it stays behind the page,
-   cannot be tapped, is not read aloud, and never moves anything. */
+/* doodles.js - crayon drawings, the way children draw them, all original and written here:
+   the soft wallpaper behind every page (decoration only: it stays behind, cannot be tapped and is not read aloud)
+   and the school bus that drives while something is being fetched. */
 (function (g) {
   'use strict';
 
@@ -106,20 +106,100 @@
   }
 
   let image = '';
+
+  /* ---------- waiting: a school bus drives to school ---------- */
+  const reduce = () => g.matchMedia && g.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wheel = x => '<g transform="translate(' + x + ' 57)"><g class="wheel"><circle r="10.5" fill="#4a4668" stroke="' + INK + '"/>' +
+    '<circle r="3.6" fill="#ffd34d" stroke="none"/><path d="M-8 0H8M0-8V8" stroke="#fff" stroke-width="1.8"/></g></g>';
+  /* a head in a window of the bus */
+  const rider = (x, hair) => '<circle cx="' + x + '" cy="27" r="7" fill="' + SKIN + '" stroke="' + BROWN + '" stroke-width="2"/>' +
+    p('M' + (x - 7) + ' 25q2-9 7-8t7 8', hair, ' stroke-width="3"') +
+    '<path d="M' + (x - 3) + ' 26v1M' + (x + 3) + ' 26v1" stroke="#3b2b20" stroke-width="2.4"/><path d="M' + (x - 3) + ' 30q3 3 6 0" stroke="#8a2f2f" stroke-width="1.5"/>';
+  const BUS = '<path d="M7 57V16q0-9 10-9h78q9 0 13 10l8 20v15q0 5-5 5z"' + filled('yellow') + ' stroke="' + ORANGE + '"/>' +
+    '<g fill="#e3f3ff" stroke="' + BLUE + '" stroke-width="2.4"><path d="M14 17h18v19H14zM37 17h18v19H37zM60 17h18v19H60zM84 17h13l9 19H84z"/></g>' +
+    rider(23, BROWN) + rider(46, ORANGE) + rider(69, PURPLE) + '<text x="92" y="34" font-size="15" text-anchor="middle" stroke="none" fill="#000">🐵</text>' +
+    p('M9 43h103', RED, ' stroke-width="4"') + p('M112 49h6', ORANGE, ' stroke-width="4"') + wheel(30) + wheel(94);
+  const cloud = (x, y, k) => '<g transform="translate(' + x + ' ' + y + ')"><g class="cloud c' + k + '">' +
+    '<path d="M4 16q-7-9 6-10q4-9 15-5q12-4 13 7q10 6-1 10H9q-7 0-5-2z" fill="#e3f3ff" stroke="' + SKY + '"/></g></g>';
+  const scene = () => '<svg viewBox="0 0 360 150" aria-hidden="true" focusable="false">' +
+    '<g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' + cloud(30, 14, 1) + cloud(150, 30, 2) +
+    '<g transform="translate(232 0) scale(.62)"><g class="shine">' + ART.sun + '</g></g>' +
+    '<g transform="translate(262 40) scale(.95)">' + ART.house + p('M50 17V1', INK) + p('M50 2h15l-4 5l4 5H50', RED, filled('red')) + '</g>' +
+    '<path class="road" d="M2 134H358" stroke="' + INK + '" stroke-width="5"/>' +
+    '<path class="gone" d="M2 134H358" stroke="' + ORANGE + '" stroke-width="5"/>' +
+    '<path d="M8 143h344" stroke="' + INK + '" stroke-width="2.4" stroke-dasharray="10 14"/>' +
+    '<g class="drive"><g class="bob"><g transform="translate(0 66)">' + BUS + '</g></g></g></g></svg>';
+
+  let ride = null; /* one bus at a time: a second request only changes what it says */
+  function bus(words, o) {
+    if (ride) { ride.say(words); return ride; }
+    o = o || {};
+    if (!o.later && g.UI) g.UI.beep('horn');
+    const before = document.activeElement;
+    const box = document.createElement('div');
+    box.className = 'busload' + (o.later ? ' later' : '');
+    box.tabIndex = -1;
+    box.innerHTML = '<svg width="0" height="0" aria-hidden="true" style="position:absolute">' + hatching() + '</svg>' +
+      '<div class="ride">' + scene() + '<p class="say" role="status" aria-live="polite"></p></div>';
+    const said = box.querySelector('.say');
+    let text = words, at = 0, shown = 0, over = false;
+    const born = Date.now();
+    const to = (where, seconds) => {
+      at = Math.max(at, where);
+      box.style.setProperty('--t', (seconds || .5) + 's');
+      box.style.setProperty('--p', at);
+    };
+    const write = () => { said.textContent = text + (shown ? ' ' + shown + '%' : ''); };
+    ride = {
+      say(next) { if (next) text = next; write(); },
+      /* so much of the records is here */
+      load(done, total) {
+        shown = Math.round(done * 100 / total);
+        text = g.I18N.t('busBooks');
+        write();
+        to(.3 + .65 * done / total);
+      },
+      /* drive up to the school; a very quick job still shows the ride for a moment */
+      async arrive(words) {
+        if (o.later && Date.now() - born < 300) return; /* it has not been seen yet */
+        if (words) { text = words; shown = 0; write(); }
+        const wait = reduce() ? 0 : Math.max(0, 600 - (Date.now() - born));
+        if (wait) await new Promise(r => setTimeout(r, wait));
+        to(1, .35);
+        if (!reduce()) await new Promise(r => setTimeout(r, 380));
+      },
+      close() {
+        if (over) return;
+        over = true; ride = null;
+        if (g.Remote && g.Remote.watch) g.Remote.watch(null);
+        box.classList.add('leaving');
+        setTimeout(() => box.remove(), reduce() ? 0 : 220);
+        if (before && before.focus && document.contains(before)) before.focus();
+      }
+    };
+    write();
+    document.body.append(box);
+    box.focus({ preventScroll: true }); /* so that Enter does not press the button again */
+    to(0);
+    /* nobody knows how long the first part takes: the bus slows down as it goes, and does not arrive */
+    setTimeout(() => ride && to(.28, 9), 30);
+    if (g.Remote && g.Remote.watch) g.Remote.watch((done, total) => ride && ride.load(done, total));
+    return ride;
+  }
+
   g.Doodles = {
     tile,
-    /* box is the page's own box (sign in, home): the wallpaper goes away with it.
-       The picture is also named --doodles, for the style sheet to use in an empty corner. */
-    attach(box) {
-      if (!image) {
-        image = 'url("data:image/svg+xml,' + encodeURIComponent(tile()) + '")';
-        document.documentElement.style.setProperty('--doodles', image);
-      }
+    bus,
+    /* put behind the whole app, once. The picture is also named --doodles, for the style sheet. */
+    wall() {
+      if (image) return;
+      image = 'url("data:image/svg+xml,' + encodeURIComponent(tile()) + '")';
+      document.documentElement.style.setProperty('--doodles', image);
       const wall = document.createElement('div');
       wall.className = 'wallpaper';
       wall.setAttribute('aria-hidden', 'true');
       wall.style.backgroundImage = image;
-      box.append(wall);
+      document.body.prepend(wall);
     }
   };
 })(globalThis);

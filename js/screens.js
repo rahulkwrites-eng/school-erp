@@ -108,8 +108,8 @@
   async function openSchool(id, then) {
     DB.setSchool(id);
     if (DB.cloud()) {
-      const wait = modal({ icon: '⏳', title: t('loading'), noX: true });
-      try { await g.Remote.reload(); } finally { wait.close(); }
+      const ride = g.Doodles.bus(t('busGate'));
+      try { await g.Remote.reload(); } finally { ride.close(); }
     }
     for (const k of Object.keys(listState)) delete listState[k]; /* search and class filters belong to the school left behind */
     g.App.stack = [];
@@ -124,10 +124,10 @@
   async function openYear(id) {
     DB.setYear(id);
     if (DB.cloud()) {
-      const wait = modal({ icon: '⏳', title: t('loading'), noX: true });
+      const ride = g.Doodles.bus(t('busBooks'));
       try { await g.Remote.reloadTable('student_attendance'); await g.Remote.reloadTable('staff_attendance'); }
       catch (e) { toast(t('errNetwork'), '📡'); }
-      wait.close();
+      ride.close();
     }
     for (const k of Object.keys(listState)) delete listState[k];
     g.App.route();
@@ -167,8 +167,7 @@
     const banner = past ? h('div', { class: 'pastbar' }, h('span', null, icon('🕰️'), ' ' + t('pastYear', { name: past.name })), btn('↩️', t('backToNow'), () => openYear(null), 'link', { id: 'backToNow' })) : null;
     const main = h('main', { class: 'page' }, demo, banner, o.hint ? guide(o.hint) : null, o.body);
     root.classList.add('inapp'); /* wide screens put the menu at the side */
-    root.classList.toggle('athome', !!o.home);
-    if (o.home && g.Doodles) { nav.classList.add('art'); g.Doodles.attach(main); } /* the children's drawings behind the home page */
+    nav.classList.add('art'); /* and the empty part under it has the drawings too */
     clear(root).append(top, main, nav);
     return main;
   }
@@ -196,15 +195,14 @@
       h('span', { class: 'monkey wave', 'aria-hidden': 'true' }, '🐵'));
   }
 
-  /* a row of tiles that never ends in an empty cell: on a wide screen all in one line,
-     on a narrow one in threes (or two by two), the last one stretching over what is left */
+  /* on a wide screen all in one line, on a narrow one in threes (or two by two);
+     whatever is left over sits in the middle of its line */
   function tileRow(cls, tiles) {
     const n = tiles.length;
     const cols = n <= 4 ? (n === 4 ? 2 : Math.max(1, n)) : 3;
     const box = h('div', { class: 'tiles even' + (cls ? ' ' + cls : '') }, tiles);
     box.style.setProperty('--n', Math.max(1, n));
     box.style.setProperty('--cols', cols);
-    if (n % cols) tiles[n - 1].classList.add('span' + (cols - (n % cols) + 1));
     return h('div', { class: 'tilebox' }, box);
   }
 
@@ -236,7 +234,7 @@
           past ? h('span', { class: 'chip' }, '💰 ' + g.I18N.money(g.Fees.paidIn(s.id, past))) : h('span', { class: 'chip ' + (f.balance > 0 ? 'warn' : 'ok') }, f.balance > 0 ? '💰 ' + g.I18N.money(f.balance) : '✅ ' + t('paid')));
       })));
       if (!m.students.length) body.append(empty(t('noChild')));
-      body.append(h('div', { class: 'tiles flow' }, visible().filter(x => !['students', 'guardians', 'settings', 'help', 'whatsapp'].includes(x.id)).map(x => tile(x))));
+      body.append(h('div', { class: 'tiles' }, visible().filter(x => !['students', 'guardians', 'settings', 'help', 'whatsapp'].includes(x.id)).map(x => tile(x))));
     } else {
       const stats = h('div', { class: 'stats' });
       const money = rows => g.I18N.money(rows.reduce((n, p) => n + Number(p.amount), 0));
@@ -281,7 +279,7 @@
   function category(root, id) {
     const group = GROUPS.find(x => x[0] === id);
     if (!group) return home(root);
-    shell(root, { title: t('g_' + id), icon: group[1], hint: t('hint_' + id), body: h('div', { class: 'tiles' }, visible(id).map(x => tile(x))) });
+    shell(root, { title: t('g_' + id), icon: group[1], hint: t('hint_' + id), body: h('div', { class: 'tiles menu' }, visible(id).map(x => tile(x))) });
   }
 
   const empty = (text, face) => h('div', { class: 'empty' }, h('span', { class: 'monkey', 'aria-hidden': 'true' }, face || '🙉'), h('p', null, text));
@@ -406,7 +404,7 @@
       e.currentTarget.lastChild.textContent = open ? t('hidePrivate') : t('showPrivate');
       paint();
     }, 'soft', { id: 'piiBtn' }) : null;
-    return h('div', null, box, eye);
+    return h('div', null, box, eye ? h('div', { class: 'actions' }, eye) : null);
   }
 
   const EXTRA = {
@@ -620,29 +618,144 @@
     return m;
   }
 
-  /* ---------- search and my page ---------- */
-  function search(root) {
-    const box = h('div', { class: 'rows' });
-    const input = h('input', { id: 'globalSearch', type: 'search', placeholder: t('searchAll'), 'aria-label': t('searchAll'), oninput: () => paint() });
-    function paint() {
-      const q = input.value.trim().toLowerCase();
-      clear(box);
-      if (q.length < 2) return box.append(empty(t('typeTwo'), '🔍'));
-      let n = 0;
-      for (const entity of ['students', 'guardians', 'staff', 'books', 'enquiries']) {
-        const found = scoped(entity, DB.all(entity)).filter(r => [r.name, r.adm_no, r.mobile, r.emp_code, r.title, r.child_name].join(' ').toLowerCase().includes(q)).slice(0, 10);
-        if (!found.length) continue;
-        n += found.length;
-        box.append(h('h3', null, icon(S.E[entity].icon), ' ', t(S.E[entity].label)));
-        found.forEach(r => box.append(rowCard(entity, r, () => entity === 'students' ? g.App.go('student-' + r.id) : detail(entity, r, paint))));
+  /* ---------- search ---------- */
+  /* what can be searched, and the words that say what to type for each */
+  const KINDS = [['students', () => t('sh_students')], ['guardians', () => t('sh_guardians')], ['staff', () => t('sh_staff')], ['books', () => t('sh_books')], ['enquiries', () => t('sh_enquiries')]];
+  const findState = { user: '', q: '', pick: '', limit: 30 }; /* kept, so that coming back from a record shows the same search */
+  const haystack = (entity, r) => [title(entity, r), subLine(entity, r), r.mobile, r.emp_code, r.adm_no, r.isbn, r.parent_name].filter(Boolean).join(' ').toLowerCase();
+
+  /* one tap answers to what an office is asked every day; a list with nothing in it is not offered */
+  function quickFinds() {
+    const r = role(), family = r === 'parent' || r === 'student', today = U.today(), list = [];
+    const add = (id, ic, label, rows) => { if (rows.length) list.push({ id, ic, label, rows }); };
+    if (!DB.pastYear() && !family) {
+      if (can('payments', 'r') && (isBoss() || r === 'staff')) add('fees', '💰', t('qfFees'), scoped('students', DB.live('students')).map(s => ({ s, due: g.Fees.ledger(s).balance })).filter(x => x.due > 0).sort((a, b) => b.due - a.due));
+      if (can('student_attendance', 'r')) {
+        const away = new Set(scoped('student_attendance', DB.where('student_attendance', { date: today })).filter(x => x.status === 'A').map(x => x.student_id));
+        add('absent', '🙋', t('qfAbsent'), sortRows('students', scoped('students', DB.live('students')).filter(s => away.has(s.id))));
       }
-      if (!n) box.append(empty(t('empty')));
+      add('born', '🎂', t('birthdays'), g.Modules.birthdays(today));
     }
-    paint();
-    shell(root, { title: t('search'), icon: '🔍', body: h('div', { class: 'stack' }, h('label', { class: 'pick grow' }, icon('🔍'), input), box) });
-    input.focus();
+    if (can('issues', 'r')) add('books', '📚', t('qfBooks'), scoped('issues', DB.live('issues')).filter(x => !x.return_date).sort((a, b) => String(a.due_date).localeCompare(String(b.due_date))));
+    if (can('leaves', 'r') && (isBoss() || r === 'teacher')) add('leaves', '🏖️', t('qfLeaves'), scoped('leaves', DB.live('leaves')).filter(x => x.status === 'pending'));
+    return list;
   }
 
+  function search(root) {
+    if (findState.user !== Auth.user.id + DB.sid()) Object.assign(findState, { user: Auth.user.id + DB.sid(), q: '', pick: '', limit: 30 });
+    const state = findState, wide = !!(g.matchMedia && g.matchMedia('(min-width: 760px)').matches);
+    const kinds = KINDS.filter(([e]) => can(e, 'r')).map(([e, hint]) => {
+      const rows = scoped(e, DB.all(e));
+      return { e, hint: hint(), rows, live: rows.filter(r => r.active !== false) };
+    }).filter(k => k.rows.length || isBoss());
+    const finds = quickFinds();
+    if (!kinds.some(k => k.e === state.pick) && !finds.some(q => 'q:' + q.id === state.pick)) state.pick = '';
+
+    /* the last few records opened from here, on this device (only their numbers are kept) */
+    const recentKey = 'recent:' + Auth.user.id;
+    const remember = (entity, id) => { const key = entity + ':' + id; DB.setMeta(recentKey, [key].concat(DB.meta(recentKey, []).filter(x => x !== key)).slice(0, 6)); };
+    const recent = () => DB.meta(recentKey, []).map(k => {
+      const [entity, id] = k.split(':');
+      const kind = kinds.find(x => x.e === entity), rec = kind && kind.rows.find(r => r.id === id);
+      return rec ? [entity, rec] : null;
+    }).filter(Boolean);
+
+    const open = (entity, r) => { remember(entity, r.id); if (entity === 'students') g.App.go('student-' + r.id); else detail(entity, r, () => g.App.route(true)); };
+    const card = (entity, r) => rowCard(entity, r, () => open(entity, r));
+    /* how each quick list draws its lines */
+    const LINE = {
+      fees: x => { const el = rowCard('students', x.s, () => g.App.go('student-' + x.s.id + '-fees')); el.insertBefore(h('span', { class: 'chip warn' }, g.I18N.money(x.due)), el.lastChild); return el; },
+      absent: s => card('students', s),
+      born: x => h('button', { type: 'button', class: 'row', 'data-id': x.person.id, onclick: () => { beep('click'); x.open(); } }, avatar(x.person, x.at ? '🎂' : '🥳'),
+        h('span', { class: 'grow' }, h('strong', null, x.person.name), h('small', null, x.sub)), h('span', { class: 'go', 'aria-hidden': 'true' }, '›')),
+      books: x => rowCard('issues', x, () => detail('issues', x, () => g.App.route(true))),
+      leaves: x => rowCard('leaves', x, () => detail('leaves', x, () => g.App.route(true)))
+    };
+    const textOf = { fees: x => haystack('students', x.s), absent: s => haystack('students', s), born: x => (x.person.name + ' ' + x.sub).toLowerCase(), books: x => haystack('issues', x), leaves: x => haystack('leaves', x) };
+
+    const input = h('input', { id: 'globalSearch', type: 'search', autocomplete: 'off', placeholder: t('searchAll'), 'aria-label': t('searchAll'), value: state.q,
+      oninput: () => { state.q = input.value; state.limit = 30; paint(); } });
+    const body = h('div', { class: 'stack' });
+    function choose(pick) {
+      beep('pop');
+      state.pick = state.pick === pick ? '' : pick;
+      if (!state.pick) { state.q = ''; input.value = ''; }
+      state.limit = 30;
+      paint();
+      if (wide) input.focus();
+    }
+
+    /* before anything is typed: what there is to search */
+    function welcome() {
+      const out = [];
+      if (kinds.length) {
+        const box = h('div', { class: 'kinds' }, kinds.map(k => h('button', { type: 'button', class: 'kind ' + k.e, 'data-kind': k.e, onclick: () => choose(k.e) },
+          h('span', { class: 'tic', 'aria-hidden': 'true' }, S.E[k.e].icon), h('span', { class: 'what' }, h('strong', null, t(S.E[k.e].label)), h('small', null, k.hint)),
+          h('span', { class: 'tally' }, String(k.live.length)))));
+        box.style.setProperty('--n', kinds.length);
+        out.push(h('h3', null, t('whatSearch')), h('div', { class: 'kindbox' }, box));
+      }
+      const two = ['fees', 'studentAttendance', 'timetable', 'notices'].filter(k => visible().some(m => m.label === k)).slice(0, 2);
+      if (two.length === 2) out.push(h('p', { class: 'tip' }, icon('💡'), ' ', t('pageTip', { a: t(two[0]), b: t(two[1]) })));
+      if (finds.length) out.push(h('h3', null, icon('⚡'), ' ', t('quickFinds')), h('div', { class: 'chips quick' }, finds.map(q =>
+        h('button', { type: 'button', class: 'pickchip', 'data-quick': q.id, onclick: () => choose('q:' + q.id) }, q.ic + ' ' + q.label, h('b', null, String(q.rows.length))))));
+      const seen = recent();
+      if (seen.length) out.push(h('h3', null, icon('🕘'), ' ', t('recentOpen')), h('div', { class: 'rows' }, seen.map(([e, r]) => card(e, r))));
+      return out;
+    }
+
+    function group(heading, rows, draw, more) {
+      const out = [h('h3', null, heading, ' ', h('span', { class: 'tally' }, String(rows.length))), h('div', { class: 'rows' }, rows.slice(0, more ? 8 : state.limit).map(draw))];
+      if (rows.length > (more ? 8 : state.limit)) out.push(btn('⬇️', t('showMore'), more || (() => { state.limit += 30; paint(); }), 'soft wide'));
+      return out;
+    }
+
+    function results(words) {
+      const has = text => words.every(w => text.includes(w));
+      const find = finds.find(q => 'q:' + q.id === state.pick), one = kinds.find(k => k.e === state.pick);
+      const chip = (id, label, on) => h('button', { type: 'button', class: 'pickchip' + (on ? ' on' : ''), 'data-filter': id, 'aria-pressed': String(on), onclick: () => choose(id) }, label);
+      const out = [h('div', { class: 'chips quick filters' },
+        h('button', { type: 'button', class: 'pickchip', id: 'findBack', 'aria-label': t('close'), title: t('close'), onclick: () => { state.pick = ''; state.q = ''; input.value = ''; beep('pop'); paint(); } }, '✖️'),
+        find ? chip('q:' + find.id, find.ic + ' ' + find.label, true) : kinds.map(k => chip(k.e, S.E[k.e].icon + ' ' + t(S.E[k.e].label), state.pick === k.e)))];
+      let n = 0;
+      if (find) {
+        const rows = find.rows.filter(x => has(textOf[find.id](x)));
+        n = rows.length;
+        if (n) out.push(...group(find.ic + ' ' + find.label, rows, LINE[find.id]));
+      } else {
+        if (!one && words.length) {
+          const pages = visible().filter(m => has((t(m.label) + ' ' + m.id).toLowerCase())).slice(0, 6);
+          n += pages.length;
+          if (pages.length) out.push(h('h3', null, icon('📄'), ' ', t('pages')), h('div', { class: 'rows' }, pages.map(m =>
+            h('button', { type: 'button', class: 'row page-hit', 'data-go': m.route, onclick: () => { beep('click'); g.App.go(m.route); } },
+              h('span', { class: 'avatar', 'aria-hidden': 'true' }, m.icon), h('span', { class: 'grow' }, h('strong', null, t(m.label))), h('span', { class: 'chip' }, t('open')), h('span', { class: 'go', 'aria-hidden': 'true' }, '›')))));
+        }
+        for (const k of one ? [one] : kinds) {
+          const rows = words.length ? k.rows.filter(r => has(haystack(k.e, r))) : sortRows(k.e, k.live.slice());
+          if (!rows.length) continue;
+          n += rows.length;
+          out.push(...group(S.E[k.e].icon + ' ' + t(S.E[k.e].label), rows, r => card(k.e, r), one ? null : () => choose(k.e)));
+        }
+      }
+      if (!n) out.push(state.q.trim() ? empty(t('noneFor', { q: state.q.trim() })) : empty(t('empty')), state.q.trim() ? h('p', { class: 'tip center' }, t('noneTip')) : null);
+      return out;
+    }
+
+    function paint() {
+      const q = state.q.trim().toLowerCase();
+      /* without a list picked, one letter matches nearly everything: wait for two */
+      const searching = !!state.pick || q.length >= 2;
+      input.placeholder = (kinds.find(k => k.e === state.pick) || {}).hint || t('searchAll');
+      clear(body);
+      body.append(...[q.length === 1 && !state.pick ? h('p', { class: 'tip' }, icon('⌨️'), ' ', t('typeTwo')) : null]
+        .concat(searching ? results(q.split(/\s+/).filter(Boolean)) : welcome()).flat().filter(Boolean));
+    }
+    paint();
+    shell(root, { title: t('search'), icon: '🔍', body: h('div', { class: 'stack' }, h('label', { class: 'findbox' }, icon('🔍'), input), body) });
+    if (wide) input.focus(); /* on a phone the keyboard would cover what there is to see */
+  }
+
+  /* ---------- my page ---------- */
   function me(root) {
     const u = Auth.user;
     const link = u.staff_id ? ['staff', u.staff_id] : u.guardian_id ? ['guardians', u.guardian_id] : u.student_id ? ['students', u.student_id] : null;
@@ -674,7 +787,12 @@
     if (page === 'list') return list(root, a);
     if (page === 'search') return search(root);
     if (page === 'me') return me(root);
-    if (page === 'student') return g.Modules.student(root, a, rest || undefined);
+    if (page === 'student') {
+      /* an ID may itself have dashes, so only a tab's name is taken off the end */
+      const parts = (rest ? a + '-' + rest : a || '').split('-');
+      const tab = parts.length > 1 && /^(details|attendance|marks|fees|documents)$/.test(parts[parts.length - 1]) ? parts.pop() : '';
+      return g.Modules.student(root, parts.join('-'), tab || undefined);
+    }
     if (page === 'do') { const m = moduleById(a); if (m && m.show() && g.Modules[a]) return g.Modules[a](root); }
     return home(root);
   }

@@ -215,7 +215,7 @@
 
   function samplesPanel(after) {
     const ready = SAMPLES.filter(there).length;
-    return h('section', { class: 'panel samples' }, h('h3', null, '🧪 ' + t('sampleSchools')), h('p', null, t('sampleSchoolsText')),
+    return h('section', { class: 'panel samples center' }, h('h3', null, '🧪 ' + t('sampleSchools')), h('p', null, t('sampleSchoolsText')),
       h('div', { class: 'actions start' },
         ready < SAMPLES.length ? btn('🏗️', t('makeSamples'), () => makeSamples(after), 'primary', { id: 'makeSamples' }) : null,
         ready ? btn('🔑', t('sampleReset'), () => sampleLogins(), 'soft', { id: 'sampleReset' }) : null));
