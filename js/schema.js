@@ -26,6 +26,7 @@
     mode: ['cash', 'upi', 'bank', 'cheque'],
     person: ['staff', 'student'],
     decision: ['pending', 'approved', 'rejected'],
+    claim: ['pending', 'received', 'rejected'],
     eventKind: ['holiday', 'event', 'exam', 'ptm'],
     audience: ['all', 'parents', 'students', 'teachers', 'staff'],
     ticket: ['open', 'progress', 'closed'],
@@ -33,6 +34,7 @@
     lead: ['new', 'followup', 'admitted', 'closed'],
     certKind: ['tc', 'bonafide', 'character'],
     vehicle: ['bus', 'van', 'auto'],
+    conduct: ['excellent', 'good', 'fair'],
     hostel: ['boys', 'girls'],
     role: ['super_admin', 'admin', 'teacher', 'staff', 'other', 'parent', 'student'],
     userStatus: ['active', 'pending', 'blocked']
@@ -61,7 +63,11 @@
       F('email', 'email'),
       F('address', 'area'),
       F('pincode', 'pin'),
-      F('whatsapp', 'mobile', { l: 'whatsappNo' })
+      F('whatsapp', 'mobile', { l: 'whatsappNo' }),
+      F('fee_due_day', 'int', { l: 'feeDueDay', min: 1, max: 28 }),
+      F('late_fee', 'money', { l: 'lateFee', min: 0, max: 10000 }),
+      F('late_fee_from', 'month', { hidden: 1 }),
+      F('upi_id', 'upi', { l: 'upiId', max: 50 })
     ],
     title: ['name']
   });
@@ -146,8 +152,8 @@
   });
 
   def('guardians', {
-    icon: '👨‍👩‍👧', group: 'people', label: 'parents', one: 'parent', own: 'guardian',
-    acl: { admin: 'crud', staff: 'crud', teacher: 'r', parent: 'ro' },
+    icon: '👨‍👩‍👧', group: 'people', label: 'parents', one: 'parent', own: 'guardian', view: 'guardian_basic', basic: ['student'], ask: ['teacher', 'staff'],
+    acl: { admin: 'crud', staff: 'crud', teacher: 'r', parent: 'ro', student: 'ro' },
     fields: [
       F('name', 'name', { r: 1 }),
       F('relation', 'select', { opts: OPT.relation, r: 1 }),
@@ -162,7 +168,7 @@
   });
 
   def('students', {
-    icon: '🧒', group: 'people', label: 'students', one: 'student', own: 'self_student',
+    icon: '🧒', group: 'people', label: 'students', one: 'student', own: 'self_student', view: 'student_basic', ask: ['teacher', 'staff'],
     acl: { admin: 'crud', staff: 'crud', teacher: 'r', parent: 'ro', student: 'ro' },
     fields: [
       F('name', 'name', { r: 1 }),
@@ -182,13 +188,27 @@
       F('pen', 'pen', { pii: 1 }),
       F('apaar', 'apaar', { pii: 1 }),
       F('join_date', 'date'),
+      F('opening_due', 'money', { l: 'openingDue', min: 0, max: 1000000, office: 1 }),
       F('photo', 'image')
     ],
     title: ['name'], sub: ['section_id', 'adm_no']
   });
 
+  /* the class of a child in a school year (no class = passed out that year) */
+  def('enrolments', {
+    icon: '🎓', group: 'masters', label: 'enrolments', one: 'enrolment', own: 'student_id', custom: true,
+    uniq: [['student_id', 'session_id']],
+    acl: { admin: 'crud', staff: 'r', teacher: 'r', parent: 'ro', student: 'ro' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('session_id', 'ref', { ref: 'sessions', l: 'session', r: 1 }),
+      F('section_id', 'ref', { ref: 'sections', l: 'section' })
+    ],
+    title: ['student_id'], sub: ['session_id', 'section_id']
+  });
+
   def('documents', {
-    icon: '🗂️', group: 'office', label: 'documents', one: 'document', own: 'student_id',
+    icon: '🗂️', group: 'office', label: 'documents', one: 'document', own: 'student_id', ask: ['teacher', 'staff'],
     acl: { admin: 'crud', staff: 'crud', teacher: 'r', parent: 'ro', student: 'ro' },
     fields: [
       F('student_id', 'ref', { ref: 'students', r: 1 }),
@@ -240,7 +260,7 @@
   });
 
   def('student_attendance', {
-    icon: '🙋', group: 'study', label: 'studentAttendance', one: 'attendance', own: 'student_id', custom: true,
+    icon: '🙋', group: 'study', label: 'studentAttendance', one: 'attendance', own: 'student_id', custom: true, teaches: 'attendance',
     uniq: [['student_id', 'date']],
     acl: { admin: 'crud', teacher: 'cru', staff: 'r', parent: 'ro', student: 'ro' },
     fields: [
@@ -291,20 +311,34 @@
   });
 
   def('marks', {
-    icon: '💯', group: 'study', label: 'marks', one: 'marks', own: 'student_id', custom: true,
+    icon: '💯', group: 'study', label: 'marks', one: 'marks', own: 'student_id', custom: true, teaches: 'marks',
     /* one mark per child, exam, subject and year; section_id remembers the class they were in that year */
     uniq: [['student_id', 'exam_type_id', 'subject_id', 'session_id']],
-    acl: { admin: 'crud', teacher: 'crud', staff: 'r', parent: 'ro', student: 'ro' },
+    acl: { admin: 'crud', teacher: 'cru', staff: 'r', parent: 'ro', student: 'ro' },
     fields: [
       F('student_id', 'ref', { ref: 'students', r: 1 }),
       F('exam_type_id', 'ref', { ref: 'exam_types', l: 'exam', r: 1 }),
       F('subject_id', 'ref', { ref: 'subjects', r: 1 }),
-      F('score', 'num', { r: 1, min: 0, max: 1000 }),
+      F('score', 'num', { min: 0, max: 1000 }),
+      F('absent', 'bool', { l: 'wasAbsent' }),
       F('max_marks', 'int', { r: 1, min: 1, max: 1000 }),
       F('session_id', 'ref', { ref: 'sessions', l: 'session', hidden: 1 }),
       F('section_id', 'ref', { ref: 'sections', l: 'section', hidden: 1 })
     ],
     title: ['student_id'], sub: ['exam_type_id', 'subject_id', 'score']
+  });
+
+  /* the teacher's words on the report card, one per child and year */
+  def('remarks', {
+    icon: '🗨️', group: 'study', label: 'remarks', one: 'remark', own: 'student_id', custom: true, teaches: 'student',
+    uniq: [['student_id', 'session_id']],
+    acl: { admin: 'crud', teacher: 'cru', staff: 'r', parent: 'ro', student: 'ro' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('session_id', 'ref', { ref: 'sessions', l: 'session', r: 1 }),
+      F('note', 'text', { l: 'remark', r: 1, max: 200 })
+    ],
+    title: ['student_id'], sub: ['note']
   });
 
   def('grades', {
@@ -328,12 +362,13 @@
 
   def('fee_structure', {
     icon: '🧾', group: 'masters', label: 'feeStructure', one: 'fee', own: 'class_id',
-    uniq: [['class_id', 'fee_head_id']],
+    uniq: [['class_id', 'fee_head_id', 'session_id']],
     acl: { admin: 'crud', staff: 'r', teacher: 'r', parent: 'ro', student: 'ro' },
     fields: [
       F('class_id', 'ref', { ref: 'classes', r: 1 }),
       F('fee_head_id', 'ref', { ref: 'fee_heads', l: 'feeHead', r: 1 }),
-      F('amount', 'money', { r: 1, min: 0, max: 1000000 })
+      F('amount', 'money', { r: 1, min: 0, max: 1000000 }),
+      F('session_id', 'ref', { ref: 'sessions', l: 'session', hidden: 1 })
     ],
     title: ['class_id', 'fee_head_id'], sub: ['amount']
   });
@@ -344,7 +379,8 @@
     fields: [
       F('student_id', 'ref', { ref: 'students', r: 1 }),
       F('amount', 'money', { r: 1, min: 1, max: 1000000 }),
-      F('reason', 'text', { r: 1, max: 80 })
+      F('reason', 'text', { r: 1, max: 80 }),
+      F('session_id', 'ref', { ref: 'sessions', l: 'session', hidden: 1 })
     ],
     title: ['student_id'], sub: ['amount', 'reason']
   });
@@ -356,14 +392,33 @@
     fields: [
       F('receipt_no', 'code', { l: 'receiptNo', r: 1, u: 1, max: 20 }),
       F('student_id', 'ref', { ref: 'students', r: 1 }),
-      F('date', 'date', { r: 1, d: 'today' }),
+      F('date', 'date', { r: 1, d: 'today', past: 1 }),
       F('amount', 'money', { r: 1, min: 1, max: 1000000 }),
       F('mode', 'select', { opts: OPT.mode, r: 1, d: 'cash' }),
       F('fee_head_id', 'ref', { ref: 'fee_heads', l: 'feeHead' }),
       F('note', 'text', { max: 80 }),
-      F('cancelled', 'bool')
+      F('cancelled', 'bool'),
+      F('for_month', 'month', { l: 'forMonth' }),
+      F('cancel_reason', 'text', { l: 'cancelReason', max: 80, hidden: 1 })
     ],
     title: ['student_id'], sub: ['receipt_no', 'date', 'amount'], sort: '-date'
+  });
+
+  /* a parent says "I have paid by UPI": the office looks in the bank, and the receipt makes itself */
+  def('claims', {
+    icon: '📲', group: 'money', label: 'onlinePays', one: 'onlinePay', own: 'student_id', custom: true, keep: true,
+    acl: { admin: 'ru', staff: 'ru', parent: 'cro', student: 'cro' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('amount', 'money', { r: 1, min: 1, max: 1000000 }),
+      F('utr', 'utr', { l: 'utrNo', r: 1 }),
+      F('date', 'date', { l: 'paidOn', r: 1, d: 'today', past: 1 }),
+      F('status', 'select', { opts: OPT.claim, d: 'pending' }),
+      F('reason', 'text', { max: 80 }),
+      F('payment_id', 'ref', { ref: 'payments', hidden: 1 }),
+      F('decided_by', 'text', { hidden: 1, max: 60 })
+    ],
+    title: ['student_id'], sub: ['utr', 'date', 'amount'], sort: '-date'
   });
 
   def('expense_heads', {
@@ -376,7 +431,7 @@
     icon: '💸', group: 'money', label: 'expenses', one: 'expense',
     acl: { admin: 'crud', staff: 'cr' },
     fields: [
-      F('date', 'date', { r: 1, d: 'today' }),
+      F('date', 'date', { r: 1, d: 'today', past: 1 }),
       F('expense_head_id', 'ref', { ref: 'expense_heads', l: 'expenseHead', r: 1 }),
       F('amount', 'money', { r: 1, min: 1, max: 10000000 }),
       F('paid_to', 'text', { max: 60 }),
@@ -443,14 +498,15 @@
   });
 
   def('notices', {
-    icon: '📢', group: 'office', label: 'notices', one: 'notice', own: 'audience',
+    icon: '📢', group: 'office', label: 'notices', one: 'notice', own: 'audience', mineToEdit: ['teacher', 'staff'],
     acl: { admin: 'crud', staff: 'crud', teacher: 'crud', other: 'ro', parent: 'ro', student: 'ro' },
     fields: [
       F('title', 'text', { r: 1, max: 100 }),
       F('body', 'area', { l: 'message' }),
       F('audience', 'select', { opts: OPT.audience, r: 1, d: 'all' }),
       F('date', 'date', { r: 1, d: 'today' }),
-      F('pinned', 'bool')
+      F('pinned', 'bool'),
+      F('class_id', 'ref', { ref: 'classes', l: 'onlyClass' })
     ],
     title: ['title'], sub: ['date', 'audience'], sort: '-date'
   });
@@ -508,7 +564,9 @@
       F('kind', 'select', { l: 'type', opts: OPT.certKind, r: 1 }),
       F('number', 'code', { l: 'certNo', r: 1, u: 1, max: 20 }),
       F('date', 'date', { r: 1, d: 'today' }),
-      F('reason', 'text', { max: 100 })
+      F('reason', 'text', { max: 100 }),
+      F('left_date', 'date', { l: 'leftDate', showIf: ['kind', 'tc'] }),
+      F('conduct', 'select', { opts: OPT.conduct, d: 'good', showIf: ['kind', 'tc'] })
     ],
     title: ['student_id'], sub: ['kind', 'number', 'date'], sort: '-date'
   });
@@ -541,14 +599,15 @@
   });
 
   def('vehicles', {
-    icon: '🚌', group: 'services', label: 'vehicles', one: 'vehicle',
-    acl: { admin: 'crud', staff: 'crud', parent: 'r', student: 'r' },
+    icon: '🚌', group: 'services', label: 'vehicles', one: 'vehicle', own: 'route_vehicle',
+    acl: { admin: 'crud', staff: 'crud', parent: 'ro', student: 'ro' },
     fields: [
       F('number', 'code', { l: 'vehicleNo', r: 1, u: 1, max: 14 }),
       F('kind', 'select', { l: 'type', opts: OPT.vehicle, r: 1 }),
       F('capacity', 'int', { min: 1, max: 100 }),
       F('driver', 'name'),
-      F('driver_mobile', 'mobile')
+      F('driver_mobile', 'mobile'),
+      F('staff_id', 'ref', { ref: 'staff', l: 'driverStaff' })
     ],
     title: ['number'], sub: ['kind', 'driver']
   });
@@ -625,7 +684,9 @@
       F('status', 'select', { opts: OPT.userStatus, r: 1, d: 'active' }),
       F('staff_id', 'ref', { ref: 'staff', showIf: ['role', ['teacher', 'staff', 'other', 'admin', 'super_admin']] }),
       F('student_id', 'ref', { ref: 'students', showIf: ['role', ['student']] }),
-      F('guardian_id', 'ref', { ref: 'guardians', l: 'parent', showIf: ['role', ['parent']] })
+      F('guardian_id', 'ref', { ref: 'guardians', l: 'parent', showIf: ['role', ['parent']] }),
+      /* address, Aadhaar, category and scanned papers: a teacher or office login sees them only when this is on */
+      F('see_private', 'bool', { l: 'seePrivate', showIf: ['role', ['teacher', 'staff']] })
     ],
     title: ['name'], sub: ['role', 'username', 'status']
   });
@@ -654,11 +715,13 @@
     udise: '^[0-9]{11}$',
     pen: '^[0-9]{11}$',
     apaar: '^[0-9]{12}$',
+    utr: '^[0-9]{12}$',
     date: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$',
     time: '^[0-9]{2}:[0-9]{2}$',
-    month: '^[0-9]{4}-[0-9]{2}$'
+    month: '^[0-9]{4}-[0-9]{2}$',
+    upi: '^[A-Za-z0-9._-]{2,40}@[A-Za-z]{2,20}$'
   };
-  const MAXLEN = { name: 60, text: 100, area: 500, code: 20, username: 20, login: 64, mobile: 10, email: 64, int: 7, money: 11, num: 7, aadhaar4: 4, pin: 6, udise: 11, pen: 11, apaar: 12 };
+  const MAXLEN = { name: 60, text: 100, area: 500, code: 20, username: 20, login: 64, mobile: 10, email: 64, int: 7, money: 11, num: 7, aadhaar4: 4, pin: 6, udise: 11, pen: 11, apaar: 12, utr: 12, upi: 50 };
 
   function can(role, entity, action) {
     if (role === 'super_admin') return true;
@@ -666,9 +729,19 @@
     return a.includes(action);
   }
   const ownOnly = (role, entity) => role !== 'super_admin' && ((E[entity].acl || {})[role] || '').includes('o');
+  /* Private details (address, Aadhaar, category, scanned papers). The database keeps them back itself:
+     `basic` roles never get them, `ask` roles only when an admin has switched it on for that login.
+     `who` is the signed-in person, or just a role name (then nobody has switched anything on). */
+  const roleOf = who => (typeof who === 'string' ? who : who.role);
+  const asks = (role, entity) => (E[entity].ask || []).includes(role);
+  const withheld = (who, entity) => (E[entity].basic || []).includes(roleOf(who)) || (asks(roleOf(who), entity) && !who.see_private);
+  /* roles that read this table only through its view, which leaves the private columns out as needed */
+  const viaView = (role, entity) => !!E[entity].view && ((E[entity].basic || []).includes(role) || asks(role, entity));
+  /* last year's dues are a matter for the office, not for teachers */
+  const mayField = (who, entity, f) => !(f.office && roleOf(who) === 'teacher') && !(f.pii && E[entity].view && withheld(who, entity));
 
   /* records that are not split by school: the schools themselves, and logins (which carry school_id) */
   const SHARED = ['school', 'users'];
 
-  g.SCHEMA = { E, ORDER, REFS, OPT, PATTERN, MAXLEN, SHARED, can, ownOnly };
+  g.SCHEMA = { E, ORDER, REFS, OPT, PATTERN, MAXLEN, SHARED, can, ownOnly, asks, withheld, viaView, mayField };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

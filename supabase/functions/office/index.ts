@@ -4,8 +4,8 @@
 const two = n => String(n).padStart(2, "0");
 // days are counted in India, wherever the server is
 globalThis.U = { ymd: d => d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()), today: () => new Date(Date.now() + 19800000).toISOString().slice(0, 10) };
-const COLUMNS = {"school":["id","name","code","tagline","logo_emoji","logo","photo","board","udise","affiliation","principal","phone","email","address","pincode","whatsapp","active","created_at","by_user"],"sessions":["id","name","start_date","end_date","is_current","active","created_at","by_user"],"classes":["id","name","order_no","active","created_at","by_user"],"sections":["id","class_id","name","teacher_id","room","capacity","active","created_at","by_user"],"subjects":["id","name","max_marks","active","created_at","by_user"],"departments":["id","name","active","created_at","by_user"],"designations":["id","name","department_id","active","created_at","by_user"],"staff":["id","emp_code","name","kind","mobile","designation_id","gender","dob","join_date","email","qualification","salary","address","aadhaar4","photo","active","created_at","by_user"],"guardians":["id","name","relation","mobile","email","occupation","address","aadhaar4","photo","active","created_at","by_user"],"students":["id","name","section_id","guardian_id","adm_no","roll_no","gender","dob","mobile","blood","category","route_id","address","pincode","aadhaar4","pen","apaar","join_date","photo","active","created_at","by_user"],"documents":["id","student_id","kind","title","image","active","created_at","by_user"],"periods":["id","name","start_time","end_time","is_break","active","created_at","by_user"],"timetable":["id","section_id","day","period_id","subject_id","teacher_id","active","created_at","by_user"],"homework":["id","section_id","subject_id","title","details","assigned","due","teacher_id","active","created_at","by_user"],"student_attendance":["id","student_id","date","status","note","active","created_at","by_user"],"staff_attendance":["id","staff_id","date","status","note","active","created_at","by_user"],"exam_types":["id","name","max_marks","order_no","active","created_at","by_user"],"exam_schedule":["id","exam_type_id","class_id","subject_id","date","time","session_id","active","created_at","by_user"],"marks":["id","student_id","exam_type_id","subject_id","score","max_marks","session_id","section_id","active","created_at","by_user"],"grades":["id","name","min_pct","remark","active","created_at","by_user"],"fee_heads":["id","name","freq","active","created_at","by_user"],"fee_structure":["id","class_id","fee_head_id","amount","active","created_at","by_user"],"concessions":["id","student_id","amount","reason","active","created_at","by_user"],"payments":["id","receipt_no","student_id","date","amount","mode","fee_head_id","note","cancelled","active","created_at","by_user"],"expense_heads":["id","name","active","created_at","by_user"],"expenses":["id","date","expense_head_id","amount","paid_to","mode","note","active","created_at","by_user"],"salaries":["id","staff_id","month","basic","allowance","deduction","net","paid_date","mode","active","created_at","by_user"],"leave_types":["id","name","days","active","created_at","by_user"],"leaves":["id","person","staff_id","student_id","leave_type_id","from_date","to_date","reason","status","decided_by","active","created_at","by_user"],"events":["id","title","date","end_date","kind","details","active","created_at","by_user"],"notices":["id","title","body","audience","date","pinned","active","created_at","by_user"],"complaints":["id","title","body","student_id","status","reply","active","created_at","by_user"],"enquiries":["id","child_name","parent_name","mobile","class_id","date","source","status","followup","note","active","created_at","by_user"],"visitors":["id","name","mobile","purpose","meet","date","in_time","out_time","active","created_at","by_user"],"certificates":["id","student_id","kind","number","date","reason","active","created_at","by_user"],"books":["id","title","author","copies","isbn","shelf","active","created_at","by_user"],"issues":["id","book_id","student_id","issue_date","due_date","return_date","fine","active","created_at","by_user"],"vehicles":["id","number","kind","capacity","driver","driver_mobile","active","created_at","by_user"],"routes":["id","name","vehicle_id","fee","stops","active","created_at","by_user"],"rooms":["id","name","kind","capacity","active","created_at","by_user"],"allocations":["id","student_id","room_id","from_date","to_date","active","created_at","by_user"],"items":["id","name","unit","qty","min_qty","active","created_at","by_user"],"stock_moves":["id","item_id","date","qty","note","active","created_at","by_user"],"users":["id","username","name","role","school_id","mobile","email","status","staff_id","student_id","guardian_id","active","created_at","by_user"]};
-const ORDER = ["school","sessions","classes","departments","designations","subjects","periods","exam_types","grades","fee_heads","expense_heads","leave_types","staff","sections","guardians","vehicles","routes","students","rooms","books","items","fee_structure","documents","timetable","homework","student_attendance","staff_attendance","exam_schedule","marks","concessions","payments","expenses","salaries","leaves","events","notices","complaints","enquiries","visitors","certificates","issues","allocations","stock_moves","users"];
+const COLUMNS = {"school":["id","name","code","tagline","logo_emoji","logo","photo","board","udise","affiliation","principal","phone","email","address","pincode","whatsapp","fee_due_day","late_fee","late_fee_from","upi_id","active","created_at","by_user"],"sessions":["id","name","start_date","end_date","is_current","active","created_at","by_user"],"classes":["id","name","order_no","active","created_at","by_user"],"sections":["id","class_id","name","teacher_id","room","capacity","active","created_at","by_user"],"subjects":["id","name","max_marks","active","created_at","by_user"],"departments":["id","name","active","created_at","by_user"],"designations":["id","name","department_id","active","created_at","by_user"],"staff":["id","emp_code","name","kind","mobile","designation_id","gender","dob","join_date","email","qualification","salary","address","aadhaar4","photo","active","created_at","by_user"],"guardians":["id","name","relation","mobile","email","occupation","address","aadhaar4","photo","active","created_at","by_user"],"students":["id","name","section_id","guardian_id","adm_no","roll_no","gender","dob","mobile","blood","category","route_id","address","pincode","aadhaar4","pen","apaar","join_date","opening_due","photo","active","created_at","by_user"],"enrolments":["id","student_id","session_id","section_id","active","created_at","by_user"],"documents":["id","student_id","kind","title","image","active","created_at","by_user"],"periods":["id","name","start_time","end_time","is_break","active","created_at","by_user"],"timetable":["id","section_id","day","period_id","subject_id","teacher_id","active","created_at","by_user"],"homework":["id","section_id","subject_id","title","details","assigned","due","teacher_id","active","created_at","by_user"],"student_attendance":["id","student_id","date","status","note","active","created_at","by_user"],"staff_attendance":["id","staff_id","date","status","note","active","created_at","by_user"],"exam_types":["id","name","max_marks","order_no","active","created_at","by_user"],"exam_schedule":["id","exam_type_id","class_id","subject_id","date","time","session_id","active","created_at","by_user"],"marks":["id","student_id","exam_type_id","subject_id","score","absent","max_marks","session_id","section_id","active","created_at","by_user"],"remarks":["id","student_id","session_id","note","active","created_at","by_user"],"grades":["id","name","min_pct","remark","active","created_at","by_user"],"fee_heads":["id","name","freq","active","created_at","by_user"],"fee_structure":["id","class_id","fee_head_id","amount","session_id","active","created_at","by_user"],"concessions":["id","student_id","amount","reason","session_id","active","created_at","by_user"],"payments":["id","receipt_no","student_id","date","amount","mode","fee_head_id","note","cancelled","for_month","cancel_reason","active","created_at","by_user"],"claims":["id","student_id","amount","utr","date","status","reason","payment_id","decided_by","active","created_at","by_user"],"expense_heads":["id","name","active","created_at","by_user"],"expenses":["id","date","expense_head_id","amount","paid_to","mode","note","active","created_at","by_user"],"salaries":["id","staff_id","month","basic","allowance","deduction","net","paid_date","mode","active","created_at","by_user"],"leave_types":["id","name","days","active","created_at","by_user"],"leaves":["id","person","staff_id","student_id","leave_type_id","from_date","to_date","reason","status","decided_by","active","created_at","by_user"],"events":["id","title","date","end_date","kind","details","active","created_at","by_user"],"notices":["id","title","body","audience","date","pinned","class_id","active","created_at","by_user"],"complaints":["id","title","body","student_id","status","reply","active","created_at","by_user"],"enquiries":["id","child_name","parent_name","mobile","class_id","date","source","status","followup","note","active","created_at","by_user"],"visitors":["id","name","mobile","purpose","meet","date","in_time","out_time","active","created_at","by_user"],"certificates":["id","student_id","kind","number","date","reason","left_date","conduct","active","created_at","by_user"],"books":["id","title","author","copies","isbn","shelf","active","created_at","by_user"],"issues":["id","book_id","student_id","issue_date","due_date","return_date","fine","active","created_at","by_user"],"vehicles":["id","number","kind","capacity","driver","driver_mobile","staff_id","active","created_at","by_user"],"routes":["id","name","vehicle_id","fee","stops","active","created_at","by_user"],"rooms":["id","name","kind","capacity","active","created_at","by_user"],"allocations":["id","student_id","room_id","from_date","to_date","active","created_at","by_user"],"items":["id","name","unit","qty","min_qty","active","created_at","by_user"],"stock_moves":["id","item_id","date","qty","note","active","created_at","by_user"],"users":["id","username","name","role","school_id","mobile","email","status","staff_id","student_id","guardian_id","see_private","active","created_at","by_user"]};
+const ORDER = ["school","sessions","classes","departments","designations","subjects","periods","exam_types","grades","fee_heads","expense_heads","leave_types","staff","sections","guardians","vehicles","routes","students","enrolments","rooms","books","items","fee_structure","documents","timetable","homework","student_attendance","staff_attendance","exam_schedule","marks","remarks","concessions","payments","claims","expenses","salaries","leaves","events","notices","complaints","enquiries","visitors","certificates","issues","allocations","stock_moves","users"];
 // ----- js/calc.js -----
 (function (g) {
   'use strict';
@@ -13,32 +13,89 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
     const [y1, m1] = String(from).split('-').map(Number), [y2, m2] = String(to).split('-').map(Number);
     return Math.max(0, (y2 - y1) * 12 + (m2 - m1) + 1);
   }
+  const num = v => Number(v) || 0;
+  const alive = r => r.active !== false;
+  function classIn(x, session) {
+    const e = (x.enrolments || []).find(r => r.student_id === x.student.id && r.session_id === session.id);
+    if (!e) return x.classId;
+    const sec = (x.sections || []).find(c => c.id === e.section_id);
+    return sec ? sec.class_id : '';
+  }
+  function ratesFor(x, classId, session) {
+    const mine = (x.structure || []).filter(r => r.class_id === classId && alive(r));
+    const own = mine.filter(r => r.session_id === session.id);
+    if (own.length) return own;
+    const open = mine.filter(r => !r.session_id);
+    if (open.length) return open;
+    const earlier = (x.sessions || []).filter(y => y.start_date < session.start_date && mine.some(r => r.session_id === y.id))
+      .sort((a, b) => b.start_date.localeCompare(a.start_date))[0];
+    return earlier ? mine.filter(r => r.session_id === earlier.id) : [];
+  }
+  function oneYear(x, session, today) {
+    const classId = classIn(x, session);
+    const joined = x.student.join_date && x.student.join_date > session.start_date ? x.student.join_date : session.start_date;
+    const tc = (x.certificates || []).find(c => c.student_id === x.student.id && c.kind === 'tc' && alive(c));
+    const left = tc && (tc.left_date || tc.date);
+    const upto = [today, session.end_date, left].filter(Boolean).sort()[0];
+    const gone = (x.enrolments || []).some(r => r.student_id === x.student.id && r.session_id === session.id && !r.section_id);
+    const m = gone || joined > upto ? 0 : months(joined, upto);
+    const isNew = !!x.student.join_date && x.student.join_date >= session.start_date;
+    const times = { monthly: m, quarterly: Math.ceil(m / 3), yearly: m ? 1 : 0, once: isNew && m ? 1 : 0 };
+    const lines = [];
+    for (const s of ratesFor(x, classId, session)) {
+      const head = (x.heads || []).find(h => h.id === s.fee_head_id);
+      if (!head) continue;
+      const n = times[head.freq] || 0;
+      if (n) lines.push({ head: head.name, freq: head.freq, amount: num(s.amount), times: n, total: num(s.amount) * n });
+    }
+    if (x.route && num(x.route.fee) && m) lines.push({ head: 'Transport Fee', freq: 'monthly', amount: num(x.route.fee), times: m, total: num(x.route.fee) * m });
+    const inSession = d => d >= session.start_date && d <= session.end_date;
+    const receipts = (x.payments || []).filter(p => p.student_id === x.student.id && !p.cancelled && inSession(p.date));
+    const paid = receipts.reduce((n, p) => n + num(p.amount), 0);
+    const concession = (x.concessions || []).filter(c => c.student_id === x.student.id && alive(c) && (!c.session_id || c.session_id === session.id))
+      .reduce((n, c) => n + num(c.amount), 0);
+    const school = x.school || {};
+    const day = num(school.fee_due_day), fine = num(school.late_fee);
+    let late = 0;
+    if (fine && day && m) {
+      const first = joined.slice(0, 7);
+      const [y0, m0] = first.split('-').map(Number);
+      for (let i = 0; i < m; i++) {
+        const when = new Date(Date.UTC(y0, m0 - 1 + i, day)).toISOString().slice(0, 10);
+        if (when >= today || when < joined || (school.late_fee_from && when.slice(0, 7) < school.late_fee_from)) continue;
+        const owed = lines.reduce((n, l) => n + l.amount * (l.freq === 'monthly' ? i + 1 : l.freq === 'quarterly' ? Math.ceil((i + 1) / 3) : 1), 0) - concession;
+        const given = receipts.filter(p => p.date <= when).reduce((n, p) => n + num(p.amount), 0);
+        if (given < owed) late++;
+      }
+      if (late) lines.push({ head: 'Late Fee', freq: 'once', amount: fine, times: late, total: fine * late });
+    }
+    const due = lines.reduce((n, l) => n + l.total, 0);
+    return { lines, due, paid, concession, late, tc: left, receipts };
+  }
   function ledger(x) {
     const today = x.today;
     const year = new Date(today + 'T00:00').getFullYear() - (today.slice(5, 7) < '04' ? 1 : 0);
     const session = x.session || { start_date: year + '-04-01', end_date: (year + 1) + '-03-31' };
-    const joined = x.student.join_date && x.student.join_date > session.start_date ? x.student.join_date : session.start_date;
-    const tc = (x.certificates || []).find(c => c.student_id === x.student.id && c.kind === 'tc' && c.active !== false);
-    const upto = [today, session.end_date, tc && tc.date].filter(Boolean).sort()[0];
-    const m = joined > upto ? 0 : months(joined, upto);
-    const isNew = !!x.student.join_date && x.student.join_date >= session.start_date;
-    const times = { monthly: m, quarterly: Math.ceil(m / 3), yearly: m ? 1 : 0, once: isNew && m ? 1 : 0 };
-    const lines = [];
-    for (const s of x.structure || []) {
-      if (s.class_id !== x.classId || s.active === false) continue;
-      const head = (x.heads || []).find(h => h.id === s.fee_head_id);
-      if (!head) continue;
-      const n = times[head.freq] || 0;
-      if (n) lines.push({ head: head.name, amount: Number(s.amount), times: n, total: Number(s.amount) * n });
+    const now = oneYear(x, session, today);
+    let carried = num(x.student.opening_due);
+    for (const y of x.sessions || []) {
+      if (!y.start_date || y.start_date >= session.start_date) continue;
+      if (!(x.enrolments || []).some(r => r.student_id === x.student.id && r.session_id === y.id)) continue;
+      const past = oneYear(x, y, today);
+      carried += past.due - past.concession - past.paid;
     }
-    if (x.route && Number(x.route.fee) && m) lines.push({ head: 'Transport Fee', amount: Number(x.route.fee), times: m, total: Number(x.route.fee) * m });
-    const sum = list => list.reduce((n, r) => n + Number(r.amount || 0), 0);
-    const due = lines.reduce((n, l) => n + l.total, 0);
-    const inSession = d => d >= session.start_date && d <= session.end_date;
-    const receipts = (x.payments || []).filter(p => p.student_id === x.student.id && !p.cancelled && inSession(p.date));
-    const paid = sum(receipts);
-    const concession = sum((x.concessions || []).filter(c => c.student_id === x.student.id && c.active !== false));
-    return { lines, due, paid, concession, tc: tc && tc.date, balance: due - concession - paid, receipts: receipts.slice().sort((a, b) => b.date.localeCompare(a.date)) };
+    const balance = carried + now.due - now.concession - now.paid;
+    const previous = carried > 0 ? Math.max(0, carried - now.paid) : carried;
+    return { lines: now.lines, due: now.due, paid: now.paid, concession: now.concession, tc: now.tc, late: now.late,
+      carried, previous, thisYear: balance - previous, balance,
+      receipts: now.receipts.slice().sort((a, b) => b.date.localeCompare(a.date)) };
+  }
+  function teaches(x) {
+    const sections = (x.sections || []).filter(alive), slots = (x.timetable || []).filter(alive);
+    if (!sections.some(c => c.teacher_id) && !slots.some(s => s.teacher_id)) return true;
+    if (!x.staffId) return false;
+    const sec = sections.find(c => c.id === x.sectionId);
+    return !!sec && (sec.teacher_id === x.staffId || slots.some(s => s.section_id === sec.id && s.teacher_id === x.staffId && (!x.subjectId || s.subject_id === x.subjectId)));
   }
   function attendance(rows) {
     const c = { P: 0, A: 0, L: 0, H: 0 };
@@ -51,20 +108,20 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
     return list.find(x => percent >= x.min_pct) || null;
   }
   function result(marks, grades) {
-    const got = marks.reduce((n, m) => n + Number(m.score), 0);
+    const got = marks.reduce((n, m) => n + num(m.score), 0);
     const max = marks.reduce((n, m) => n + Number(m.max_marks), 0);
     const percent = max ? Math.round(got * 1000 / max) / 10 : 0;
     const g1 = marks.length ? grade(percent, grades) : null;
     return { got, max, percent, grade: g1 ? g1.name : '—', remark: g1 ? g1.remark || '' : '' };
   }
-  g.Calc = { months, ledger, attendance, grade, result };
+  g.Calc = { months, ratesFor, ledger, teaches, attendance, grade, result };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 // ----- js/demo.js -----
 (function (g) {
   'use strict';
   const U = g.U;
-  const VERSION = 1; /* change it to rebuild the demo on every device */
+  const VERSION = 2; /* change it to rebuild the demo on every device */
   const BOYS = ['Aarav', 'Vivaan', 'Aditya', 'Vihaan', 'Arjun', 'Reyansh', 'Krishna', 'Ishaan', 'Kabir', 'Ansh', 'Dhruv', 'Atharv', 'Yash', 'Harsh', 'Kunal', 'Manav', 'Parth', 'Rohan', 'Tanmay', 'Utkarsh', 'Lakshya', 'Aryan', 'Shaurya', 'Devansh', 'Pranav'];
   const GIRLS = ['Aadhya', 'Ananya', 'Diya', 'Saanvi', 'Anika', 'Navya', 'Myra', 'Sara', 'Ira', 'Kiara', 'Riya', 'Ishita', 'Kavya', 'Meher', 'Nisha', 'Pooja', 'Sneha', 'Tanvi', 'Vanya', 'Shreya', 'Avni', 'Jiya', 'Mahi', 'Khushi', 'Tara'];
   const MEN = ['Ramesh', 'Suresh', 'Mahesh', 'Rajesh', 'Sanjay', 'Vijay', 'Anil', 'Sunil', 'Deepak', 'Manoj', 'Ashok', 'Vinod', 'Amit', 'Rakesh', 'Mukesh', 'Dinesh', 'Naresh', 'Prakash', 'Ravi', 'Satish', 'Sandeep', 'Harish'];
@@ -211,7 +268,11 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
         });
       });
     }
-    spec.vehicles.forEach(([number, kind, capacity, driver], i) => add('vehicles', { id: P + 'v' + i, number, kind, capacity, driver, driver_mobile: mobile() }));
+    const busDriver = byDesignation('Driver');
+    spec.vehicles.forEach(([number, kind, capacity, driver], i) => {
+      const spare = mobile(), own = i === 0 && busDriver; /* the driver who signs in drives the first bus */
+      add('vehicles', { id: P + 'v' + i, number, kind, capacity, driver: own ? busDriver.row.name : driver, driver_mobile: own ? busDriver.row.mobile : spare, staff_id: own ? busDriver.row.id : '' });
+    });
     spec.routes.forEach(([name, v, fee], i) => add('routes', { id: P + 'r' + i, name, vehicle_id: P + 'v' + v, fee, stops: name + ', ' + spec.areas[0] + ', School' }));
     const pupils = [];
     const newPupil = (ci, sec, lastY, left) => {
@@ -289,8 +350,8 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
         }
       });
     }
-    spec.classes.forEach((c, ci) => spec.fees.forEach(([, , amount], h) => { if (amount(ci)) add('fee_structure', { id: P + 'fs' + ci + '_' + h, class_id: P + 'c' + ci, fee_head_id: P + 'fh' + h, amount: amount(ci) }); }));
-    for (const p of studying) if (p.n % 29 === 5 || p === sibling) add('concessions', { id: P + 'con' + p.n, student_id: p.row.id, amount: 3 * spec.fees[0][2](p.ci), reason: p === sibling ? 'Sibling discount' : 'Merit scholarship' });
+    spec.classes.forEach((c, ci) => spec.fees.forEach(([, , amount], h) => { if (amount(ci)) for (const y of years) add('fee_structure', { id: P + 'fs' + ci + '_' + h + '_' + y, class_id: P + 'c' + ci, fee_head_id: P + 'fh' + h, amount: amount(ci), session_id: sessionId(y) }); }));
+    for (const p of studying) if (p.n % 29 === 5 || p === sibling) add('concessions', { id: P + 'con' + p.n, student_id: p.row.id, amount: 3 * spec.fees[0][2](p.ci), reason: p === sibling ? 'Sibling discount' : 'Merit scholarship', session_id: sessionId(curY) });
     const rate = (ci, freq) => spec.fees.reduce((n, f) => n + (f[1] === freq ? f[2](ci) : 0), 0);
     const paid = [], monthStart = today.slice(0, 8) + '01';
     const quarters = y => [[y, 4], [y, 7], [y, 10], [y + 1, 1]];
@@ -480,7 +541,7 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
         if (!taken.some(p => String(p.username).toLowerCase() === name)) return name;
       }
     }
-    async function makeLogin(me, school, p) {
+    async function makeLogin(me, school, p, keep) {
       const pass = password();
       const address = 'u.' + Array.from(random(3), x => x.toString(36)).join('') + DOMAIN;
       const made = await call('/auth/v1/admin/users', { method: 'POST', body: { email: address, password: pass, email_confirm: true, user_metadata: { name: p.name, school: school.code } } });
@@ -489,6 +550,7 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
         const username = await freeName(p.username || tidy(String(p.name).split(' ')[0]) + '.' + short(school));
         const row = { username, name: String(p.name).slice(0, 60), role: p.role, mobile: /^[6-9][0-9]{9}$/.test(p.mobile || '') ? p.mobile : null, email: null, school_id: school.id, status: 'active', active: true };
         if (p.link) row[LINK[p.role]] = p.link;
+        if (!keep) row.must_change = true;
         const saved = await call('/rest/v1/profiles?id=' + eq(id), { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: row });
         if (!saved || !saved.length) throw fail(500, 'noprofile');
         await log(me, 'create', 'users', id, school.id);
@@ -537,6 +599,7 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
         const pass = password();
         await call('/auth/v1/admin/users/' + id, { method: 'PUT', body: { password: pass } });
         await call('/rest/v1/rpc/clear_login_lock', { method: 'POST', body: { p_user: id } });
+        if (!SAMPLE.some(([start]) => Object.values(SHORT).some(end => p.username === start + '.' + end))) await call('/rest/v1/profiles?id=' + eq(id), { method: 'PATCH', headers: quiet, body: { must_change: true } });
         await log(me, 'update', 'users', id, p.school_id);
         const out = { id, username: p.username, password: pass, name: p.name, role: p.role };
         if (p.email && !p.email.endsWith(DOMAIN)) out.email = p.email;
@@ -601,7 +664,7 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
         const has = await first('profiles', 'select=id,username&' + column + '=' + eq(u[column]));
         if (has) { skipped.push({ username: has.username, why: 'haslogin' }); continue; }
         const username = start + '.' + SHORT[spec.id];
-        made.push(await makeLogin(me, school, { role: u.role, name: u.name, mobile: u.mobile, link: u[column], username }));
+        made.push(await makeLogin(me, school, { role: u.role, name: u.name, mobile: u.mobile, link: u[column], username }, true));
       }
       return { school: { id: school.id, name: school.name }, filled, made, skipped };
     }

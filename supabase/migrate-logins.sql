@@ -15,21 +15,30 @@ revoke all on app.login_locks from public, anon, authenticated;
 create or replace function public.sign_in_check(p_login text, p_password text) returns json language plpgsql volatile security definer set search_path = '' as $$
 declare
   k text := lower(trim(coalesce(p_login, '')));
+  head json := nullif(current_setting('request.headers', true), '')::json;
+  place text := left(trim(coalesce(nullif(head ->> 'cf-connecting-ip', ''), split_part(head ->> 'x-forwarded-for', ',', 1), '')), 60);
+  here text;
+  everywhere text;
   l app.login_locks;
+  a app.login_locks;
   found_email text;
   found_hash text;
   n int;
+  m int;
 begin
   if char_length(k) not between 3 and 120 or char_length(coalesce(p_password, '')) not between 1 and 200 then
     return json_build_object('ok', false);
   end if;
+  here := k || ' | ' || place;
+  everywhere := k || ' *';
   delete from app.login_locks where seen_at < now() - interval '1 day';
   -- a stranger typing endless made-up names must not fill the database
   delete from app.login_locks where login in (select x.login from app.login_locks x where x.locked_until is null order by x.seen_at desc offset 5000);
-  insert into app.login_locks (login) values (k) on conflict (login) do nothing;
-  select * into l from app.login_locks where login = k for update;
-  if l.locked_until > now() then
-    return json_build_object('ok', false, 'wait', ceil(extract(epoch from l.locked_until - now()))::int);
+  insert into app.login_locks (login) values (here), (everywhere) on conflict (login) do nothing;
+  select * into l from app.login_locks where login = here for update;
+  select * into a from app.login_locks where login = everywhere for update;
+  if greatest(l.locked_until, a.locked_until) > now() then
+    return json_build_object('ok', false, 'wait', ceil(extract(epoch from greatest(l.locked_until, a.locked_until) - now()))::int);
   end if;
   if position('@' in k) > 0 then
     select u.email, u.encrypted_password into found_email, found_hash from auth.users u where lower(u.email) = k limit 1;
@@ -41,13 +50,16 @@ begin
   if coalesce(found_hash, '') = '' then
     perform extensions.crypt(p_password, extensions.gen_salt('bf', 10));
   elsif extensions.crypt(p_password, found_hash) = found_hash then
-    delete from app.login_locks where login = k;
+    delete from app.login_locks where login in (here, everywhere);
     return json_build_object('ok', true, 'email', found_email);
   end if;
   n := l.fails + 1;
   update app.login_locks set fails = case when n >= 3 then 0 else n end,
-    locked_until = case when n >= 3 then now() + interval '5 minutes' end, seen_at = now() where login = k;
-  if n >= 3 then return json_build_object('ok', false, 'wait', 300); end if;
+    locked_until = case when n >= 3 then now() + interval '5 minutes' end, seen_at = now() where login = here;
+  m := case when a.seen_at < now() - interval '15 minutes' then 1 else a.fails + 1 end;
+  update app.login_locks set fails = case when m >= 30 then 0 else m end,
+    locked_until = case when m >= 30 then now() + interval '5 minutes' end, seen_at = now() where login = everywhere;
+  if n >= 3 or m >= 30 then return json_build_object('ok', false, 'wait', 300); end if;
   return json_build_object('ok', false, 'left', 3 - n);
 end $$;
 revoke all on function public.sign_in_check(text, text) from public;
@@ -55,7 +67,7 @@ grant execute on function public.sign_in_check(text, text) to anon, authenticate
 
 -- a new password from the school office also opens a locked name
 create or replace function public.clear_login_lock(p_user uuid) returns void language sql security definer set search_path = '' as $$
-  delete from app.login_locks where login in (
+  delete from app.login_locks where split_part(login, ' ', 1) in (
     select lower(u.email) from auth.users u where u.id = p_user
     union select lower(p.username) from public.profiles p where p.id = p_user)
 $$;

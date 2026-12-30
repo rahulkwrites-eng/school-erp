@@ -1015,7 +1015,7 @@
     const columnsFor = () => [['adm_no', 'admNo'], ['name', 'name'], ['marks', 'marks']].map(([key, label]) => ({ key, label: t(label), names: new Set([key, ...everyLang(label), ...(ALSO[key] || [])].map(norm)) }));
     const sheet = () => saveCsv('marks-' + o.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') + '.csv',
       [columnsFor().map(c => c.label)].concat(o.students.map(s => [s.adm_no, s.name, ''])));
-    const fits = text => /^\d{1,4}(\.\d{1,2})?$/.test(text) && Number(text) <= o.max;
+    const fits = text => /^(ab|abs|absent|a\/b)$/i.test(text) || (/^\d{1,4}(\.\d{1,2})?$/.test(text) && Number(text) <= o.max);
     const done = () => { m.close(); toast(t('marksFilled', { n: filled }), '💯'); };
 
     async function read(files) {

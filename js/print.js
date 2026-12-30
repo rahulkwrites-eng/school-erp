@@ -36,9 +36,9 @@
   const SHEET_CSS = 'body{font:14px/1.45 system-ui,"Noto Sans",sans-serif;color:#1b1c2e;margin:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #889;padding:5px 8px;text-align:start}' +
     '.letterhead{display:flex;gap:12px;align-items:center;border-bottom:3px solid #3d3b8e;padding-bottom:8px;margin-bottom:12px}.letterhead h2{margin:0}.letterhead p{margin:0;font-size:12px}.logo{width:54px;height:54px}' +
     'h1{font-size:18px;text-align:center}.kv div{display:flex;gap:8px;border-bottom:1px dotted #aab;padding:3px 0}.kv dt{font-weight:700;min-width:150px}.kv dd{margin:0}.sign{display:flex;justify-content:space-between;margin-top:32px}' +
-    '.page + .page{break-before:page}.sign{break-inside:avoid;break-before:avoid}tbody.keep{break-inside:avoid}tr.signrow td{border:0;padding:0}.twocol{display:flex;gap:10px;align-items:flex-start}.twocol table{flex:1}.twocol td:first-child{white-space:nowrap}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.idcards{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}.idpair{display:flex;gap:8px;break-inside:avoid}.idcard{display:flex;flex-direction:column;align-items:center;width:18.9em;height:29.8em;font-size:8pt;border:.2em solid #3d3b8e;border-radius:1.1em;overflow:hidden;text-align:center}.idcard .band{display:flex;gap:.5em;align-items:center;justify-content:center;width:100%;background:#3d3b8e;color:#fff;padding:.6em}.idcard .band .logo{width:2.6em;height:2.6em}.idcard .band b,.idcard .band small{display:block}.idcard .photo{display:grid;place-items:center;width:7.6em;height:9em;margin:.7em auto;border-radius:.8em;object-fit:cover;object-position:50% 20%;font-size:1em}.idcard dl{width:100%;padding:0 1em;margin:.4em 0}.idcard dl div{display:flex;justify-content:space-between;gap:.5em}.idcard dt{color:#555}.idcard dd{margin:0;font-weight:700}.idcard .foot{margin-top:auto;width:100%;background:#eef0fb;padding:.4em}.cert{font-size:16px;line-height:2;text-align:justify}.avatar img{width:80px}';
+    '.page + .page{break-before:page}.sign{break-inside:avoid;break-before:avoid}.sign.three{gap:12px;flex-wrap:wrap}.remark{border:1px solid #889;border-radius:6px;padding:6px 8px}tbody.keep{break-inside:avoid}tr.signrow td{border:0;padding:0}.twocol{display:flex;gap:10px;align-items:flex-start}.twocol table{flex:1}.twocol td:first-child{white-space:nowrap}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.idcards{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}.idpair{display:flex;gap:8px;break-inside:avoid}.idcard{display:flex;flex-direction:column;align-items:center;width:18.9em;height:29.8em;font-size:8pt;border:.2em solid #3d3b8e;border-radius:1.1em;overflow:hidden;text-align:center}.idcard .band{display:flex;gap:.5em;align-items:center;justify-content:center;width:100%;background:#3d3b8e;color:#fff;padding:.6em}.idcard .band .logo{width:2.6em;height:2.6em}.idcard .band b,.idcard .band small{display:block}.idcard .photo{display:grid;place-items:center;width:7.6em;height:9em;margin:.7em auto;border-radius:.8em;object-fit:cover;object-position:50% 20%;font-size:1em}.idcard dl{width:100%;padding:0 1em;margin:.4em 0}.idcard dl div{display:flex;justify-content:space-between;gap:.5em}.idcard dt{color:#555}.idcard dd{margin:0;font-weight:700}.idcard .foot{margin-top:auto;width:100%;background:#eef0fb;padding:.4em}.cert{font-size:16px;line-height:2;text-align:justify}.avatar img{width:80px}';
 
-  const signLine = () => h('div', { class: 'sign' }, h('span', null, t('date') + ': ' + g.I18N.date(U.today())), h('span', null, t('signature') + ' _______________'));
+  const signLine = date => h('div', { class: 'sign' }, h('span', null, t('date') + ': ' + g.I18N.date(date || U.today())), h('span', null, t('signature') + ' _______________'));
 
   /* a signature must never go to the next page on its own: when a table ends just above it (with at most
      a few short lines under the table), the last two rows, those lines and the signature stay together */
@@ -47,6 +47,7 @@
     if (!sign || !sign.classList.contains('sign')) return;
     const tail = [sign];
     let el = sign.previousElementSibling;
+    while (el && el.tagName === 'P') { tail.unshift(el); el = el.previousElementSibling; }
     while (el && el.tagName !== 'TABLE') { /* a box that holds the table and some lines of text */
       const kids = [...el.children];
       const at = kids.findIndex(k => k.tagName === 'TABLE' || k.classList.contains('scroll'));
@@ -65,7 +66,7 @@
   function sheet(name, body, opt) {
     opt = opt || {};
     const paper = h('div', { class: 'paper' }, opt.noHead ? null : letterhead(), opt.noTitle ? null : h('h1', null, name), body,
-      opt.sign === false ? null : signLine());
+      opt.sign === false ? null : signLine(opt.date));
     const printNow = () => {
       beep('click');
       const copy = paper.cloneNode(true); /* what is on screen stays as it is */
@@ -88,27 +89,71 @@
   const kv = pairs => h('dl', { class: 'kv' }, pairs.filter(p => p[1] !== '' && p[1] !== undefined && p[1] !== null).map(([k, v]) => h('div', null, h('dt', null, k), h('dd', null, v))));
   const table = (head, rows) => h('table', null, h('thead', null, h('tr', null, head.map(x => h('th', null, x)))), h('tbody', null, rows.map(r => h('tr', null, r.map(c => h('td', null, c))))));
 
+  const subjectName = id => tv((DB.get('subjects', id) || {}).name);
+  const resultLine = r => h('p', { class: 'resultline' }, h('b', null, t('total') + ': ' + r.got + ' / ' + r.max), ' · ', h('b', null, t('percent') + ': ' + r.percent + '%'), ' · ', h('b', null, t('grade') + ': ' + r.grade), r.remark ? ' · ' + tv(r.remark) : '');
+  const score = m => (m.absent ? t('absentShort') : m.score);
+
+  /* one exam: every subject of the class is listed; one without marks says so instead of vanishing */
   function resultTable(student, examId, yearId) {
-    const marks = DB.where('marks', { student_id: student.id, exam_type_id: examId, session_id: yearId || (DB.year() || {}).id });
-    const r = C.result(marks, DB.all('grades'));
+    const year = yearId || (DB.year() || {}).id;
+    const marks = DB.where('marks', { student_id: student.id, exam_type_id: examId, session_id: year });
+    const list = M().examSubjects(M().sectionThen(student, year), year, examId).map(x => x.id);
+    for (const m of marks) if (!list.includes(m.subject_id)) list.push(m.subject_id);
+    const of = new Map(marks.map(m => [m.subject_id, m]));
+    const gaps = list.filter(id => !of.has(id)).length;
+    const rows = list.map(id => {
+      const m = of.get(id);
+      return m ? [subjectName(id), score(m), m.max_marks, m.absent ? '—' : C.result([m], DB.all('grades')).grade] : [subjectName(id), '—', '—', '—'];
+    });
     return h('div', null,
-      h('div', { class: 'scroll' }, table([t('subject'), t('score'), t('max_marks'), t('grade')], marks.map(m => [tv((DB.get('subjects', m.subject_id) || {}).name), m.score, m.max_marks, C.result([m], DB.all('grades')).grade]))),
-      h('p', { class: 'resultline' }, h('b', null, t('total') + ': ' + r.got + ' / ' + r.max), ' · ', h('b', null, t('percent') + ': ' + r.percent + '%'), ' · ', h('b', null, t('grade') + ': ' + r.grade), r.remark ? ' · ' + tv(r.remark) : ''));
+      h('div', { class: 'scroll' }, table([t('subject'), t('score'), t('max_marks'), t('grade')], rows)),
+      resultLine(C.result(marks, DB.all('grades'))),
+      gaps ? h('p', { class: 'note warn' }, '⚠️ ' + t('marksMissing', { n: gaps })) : null);
   }
 
-  /* the class and attendance shown are those of the year of the exam */
+  /* the whole year: one row for a subject, one column for each exam */
+  function yearTable(student, yearId) {
+    const year = yearId || (DB.year() || {}).id;
+    const marks = DB.where('marks', { student_id: student.id, session_id: year });
+    const exams = Sc().sortRows('exam_types', DB.all('exam_types').filter(e => marks.some(m => m.exam_type_id === e.id)));
+    const section = M().sectionThen(student, year);
+    const list = [...new Set(exams.flatMap(e => M().examSubjects(section, year, e.id).map(x => x.id)).concat(marks.map(m => m.subject_id)))];
+    const at = new Map(marks.map(m => [m.subject_id + '|' + m.exam_type_id, m]));
+    let gaps = 0;
+    const rows = list.map(id => {
+      const own = exams.map(e => at.get(id + '|' + e.id));
+      gaps += own.filter(m => !m).length;
+      const r = C.result(own.filter(Boolean), DB.all('grades'));
+      return [subjectName(id), ...own.map(m => (m ? score(m) + ' / ' + m.max_marks : '—')), r.max ? r.got + ' / ' + r.max : '—', r.max ? r.grade : '—'];
+    });
+    if (exams.length) rows.push([t('percent'), ...exams.map(e => C.result(marks.filter(m => m.exam_type_id === e.id), DB.all('grades')).percent + '%'), '', '']);
+    return h('div', null,
+      h('div', { class: 'scroll' }, table([t('subject'), ...exams.map(e => tv(e.name)), t('total'), t('grade')], rows)),
+      resultLine(C.result(marks, DB.all('grades'))),
+      gaps ? h('p', { class: 'note warn' }, '⚠️ ' + t('marksMissing', { n: gaps })) : null);
+  }
+
+  /* the class and attendance shown are those of the year of the exam; examId 'year' prints every exam together */
   function reportCards(students, examId, yearId) {
-    const exam = DB.get('exam_types', examId);
+    const full = examId === 'year';
+    const exam = full ? null : DB.get('exam_types', examId);
     const session = (yearId && DB.get('sessions', yearId)) || M().currentSession();
     const pages = students.map(s => {
       const sat = session ? DB.where('student_attendance', { student_id: s.id }).filter(r => r.date >= session.start_date && r.date <= session.end_date) : [];
       const att = C.attendance(sat);
-      const old = session && DB.where('marks', { student_id: s.id, session_id: session.id }).find(m => m.section_id);
+      const section = session ? M().sectionThen(s, session.id) : s.section_id;
+      const remark = session && DB.where('remarks', { student_id: s.id, session_id: session.id })[0];
+      const teacher = DB.get('staff', (DB.get('sections', section) || {}).teacher_id);
+      const principal = DB.school().principal;
       /* every report card carries its own heading and signature line, so nothing is left alone on the next page */
       return h('section', { class: 'page' }, letterhead(),
-        h('h1', null, t('reportCard') + ' · ' + tv(exam ? exam.name : '') + (session ? ' · ' + session.name : '')),
-        kv([[t('name'), s.name], [t('class'), M().sectionName(old ? old.section_id : s.section_id)], [t('rollNo'), s.roll_no], [t('admNo'), s.adm_no], [t('parent'), title('guardians', DB.get('guardians', s.guardian_id))], [t('studentAttendance'), att.total ? att.percent + '%' : '']]),
-        resultTable(s, examId, session && session.id), signLine());
+        h('h1', null, t('reportCard') + ' · ' + (full ? t('fullYear') : tv(exam ? exam.name : '')) + (session ? ' · ' + session.name : '')),
+        kv([[t('name'), s.name], [t('class'), M().sectionName(section)], [t('rollNo'), s.roll_no], [t('admNo'), s.adm_no], [t('parent'), title('guardians', DB.get('guardians', s.guardian_id))], [t('studentAttendance'), att.total ? att.percent + '%' : '']]),
+        full ? yearTable(s, session && session.id) : resultTable(s, examId, session && session.id),
+        remark && remark.note ? h('p', { class: 'remark' }, h('b', null, t('remark') + ': '), remark.note) : null,
+        h('div', { class: 'sign three' }, h('span', null, t('date') + ': ' + g.I18N.date(U.today())),
+          h('span', null, t('classTeacher') + (teacher ? ' (' + teacher.name + ')' : '') + ' ________'),
+          h('span', null, t('principal') + (principal ? ' (' + principal + ')' : '') + ' ________')));
     });
     sheet(t('reportCard'), pages, { noHead: true, noTitle: true, sign: false });
   }
@@ -116,15 +161,15 @@
   function receipt(p) {
     const s = DB.get('students', p.student_id);
     sheet(t('feeReceipt') + ' ' + p.receipt_no, [kv([[t('receiptNo'), p.receipt_no], [t('date'), g.I18N.date(p.date)], [t('name'), s && s.name], [t('class'), s && M().sectionName(s.section_id)], [t('admNo'), s && s.adm_no],
-      [t('amount'), money(p.amount)], [t('mode'), t('o_' + p.mode)], [t('feeHead'), p.fee_head_id ? title('fee_heads', DB.get('fee_heads', p.fee_head_id)) : ''], [t('note'), p.note], [t('balance'), s ? money(g.Fees.ledger(s).balance) : '']]),
-    p.cancelled ? h('h2', { class: 'stamp' }, '❌ ' + t('cancelled')) : null]);
+      [t('amount'), money(p.amount)], [t('mode'), t('o_' + p.mode)], [t('forMonth'), p.for_month ? g.I18N.monthName(p.for_month) : ''], [t('feeHead'), p.fee_head_id ? title('fee_heads', DB.get('fee_heads', p.fee_head_id)) : t('allFees')], [t('note'), p.note], [t('balance'), s ? money(g.Fees.ledger(s).balance) : '']]),
+    p.cancelled ? h('h2', { class: 'stamp' }, '❌ ' + t('cancelled') + (p.cancel_reason ? ' · ' + p.cancel_reason : '')) : null]);
   }
 
   function statement(s) {
     const l = g.Fees.ledger(s);
     sheet(t('feeStatement'), [kv([[t('name'), s.name], [t('class'), M().sectionName(s.section_id)], [t('admNo'), s.adm_no]]),
       table([t('feeHead'), t('amount'), t('total')], l.lines.map(x => [tv(x.head), money(x.amount) + ' × ' + x.times, money(x.total)])),
-      kv([[t('totalDue'), money(l.due)], [t('concession'), money(l.concession)], [t('paid'), money(l.paid)], [t('balance'), money(l.balance)]]),
+      kv((l.carried ? [[t('previousDue'), money(l.carried)]] : []).concat([[t('totalDue'), money(l.due)], [t('concession'), money(l.concession)], [t('paid'), money(l.paid)], [t('balance'), money(l.balance)]])),
       l.receipts.length ? table([t('receiptNo'), t('date'), t('mode'), t('amount')], l.receipts.map(p => [p.receipt_no, g.I18N.date(p.date), t('o_' + p.mode), money(p.amount)])) : null]);
   }
 
@@ -142,7 +187,7 @@
     const holder = () => {
       const lines = [];
       for (const f of S.E.students.fields) {
-        if (f.type === 'image' || !s[f.n]) continue;
+        if (f.type === 'image' || !s[f.n] || !S.mayField(g.Auth.user, 'students', f)) continue;
         lines.push([fieldLabel(f), f.pii && !full ? mask(s[f.n]) : show('students', f.n, s)]);
       }
       if (gd) lines.push([t('parent') + ' ' + t('mobile'), gd.mobile]);
@@ -204,11 +249,16 @@
   function certificate(c) {
     const s = DB.get('students', c.student_id) || {};
     const gd = DB.get('guardians', s.guardian_id) || {};
-    const session = M().currentSession();
-    const vars = { name: s.name || '', parent: gd.name || '', cls: M().sectionName(s.section_id), adm: s.adm_no || '', dob: s.dob ? g.I18N.date(s.dob) : '—', school: DB.school().name, session: session ? session.name : '', reason: c.reason || '—' };
-    const dues1 = g.Fees.ledger(s.id ? s : { id: '', section_id: '' }).balance;
+    /* the school year the certificate was written in, and the class the child was in then */
+    const session = DB.all('sessions').find(y => c.date >= y.start_date && c.date <= y.end_date) || M().currentSession();
+    const section = s.id && session ? M().sectionThen(s, session.id) : s.section_id;
+    const vars = { name: s.name || '', parent: gd.name || '', cls: M().sectionName(section), adm: s.adm_no || '', dob: s.dob ? g.I18N.date(s.dob) : '—', school: DB.school().name, session: session ? session.name : '', reason: c.reason || '—' };
+    const tc = c.kind === 'tc';
+    const dues = tc && s.id ? g.Fees.ledger(s).balance : 0;
     sheet(t('cert_' + c.kind), h('div', { class: 'cert' }, h('p', null, t('certNo') + ': ' + c.number), h('p', null, t('certText_' + c.kind, vars)),
-      c.kind === 'tc' ? kv([[t('dob'), vars.dob], [t('balance'), money(Math.max(0, dues1))], [t('reason'), c.reason]]) : null));
+      tc ? kv([[t('dob'), vars.dob], [t('join_date'), s.join_date ? g.I18N.date(s.join_date) : '—'], [t('leftDate'), g.I18N.date(c.left_date || c.date)],
+        [t('conduct'), c.conduct ? t('o_' + c.conduct) : '—'], [t('balance'), money(Math.max(0, dues))], [t('reason'), c.reason || '—']]) : null),
+    { date: c.date });
   }
 
   function attendance(s, month) {
@@ -238,5 +288,5 @@
     download(entity + '-' + U.today() + '.csv', '﻿' + text, 'text/csv;charset=utf-8');
   }
 
-  g.Print = { sheet, table, kv, download, csv, resultTable, reportCards, receipt, statement, dues, studentSheet, idCards, certificate, attendance, salarySlip, inViewer };
+  g.Print = { sheet, table, kv, download, csv, resultTable, yearTable, reportCards, receipt, statement, dues, studentSheet, idCards, certificate, attendance, salarySlip, inViewer };
 })(window);

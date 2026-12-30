@@ -30,13 +30,22 @@
     if (u.role === 'parent') students = DB.where('students', { guardian_id: u.guardian_id }).filter(s => s.active !== false);
     const sections = students.map(s => s.section_id);
     const classes = sections.map(id => (DB.get('sections', id) || {}).class_id);
-    return { students, studentIds: students.map(s => s.id), sections, classes, staffId: u.staff_id, guardianId: u.guardian_id, userId: u.id };
+    /* the buses of the routes these children ride */
+    const vehicles = students.map(s => (DB.get('routes', s.route_id) || {}).vehicle_id).filter(Boolean);
+    return { students, studentIds: students.map(s => s.id), sections, classes, vehicles, staffId: u.staff_id, guardianId: u.guardian_id, userId: u.id };
   }
   const AUDIENCE = { parent: ['all', 'parents'], student: ['all', 'students'], teacher: ['all', 'teachers', 'staff'], staff: ['all', 'staff'], other: ['all', 'staff'] };
   function scoped(entity, rows) {
     const r = role(), def = S.E[entity];
     if (!can(entity, 'r')) return [];
-    if (def.own === 'audience') return isBoss() || role() === 'staff' ? rows.slice() : rows.filter(x => AUDIENCE[r].includes(x.audience));
+    /* scanned papers without permission: only what this person uploaded (online the database holds to this itself) */
+    if (entity === 'documents' && S.withheld(Auth.user, entity)) return rows.filter(x => x.by_user === Auth.user.id);
+    if (def.own === 'audience') {
+      if (isBoss() || r === 'staff') return rows.slice();
+      /* a family sees a notice for one class only when a child of theirs is in it; everyone sees what they wrote */
+      const classes = r === 'parent' || r === 'student' ? mine().classes : null;
+      return rows.filter(x => x.by_user === Auth.user.id || (AUDIENCE[r].includes(x.audience) && (!classes || !x.class_id || classes.includes(x.class_id))));
+    }
     if (!S.ownOnly(r, entity)) return rows.slice();
     const m = mine();
     const rule = {
@@ -46,7 +55,8 @@
       class_id: x => m.classes.includes(x.class_id),
       staff_id: x => !!m.staffId && x.staff_id === m.staffId,
       self_staff: x => x.id === m.staffId,
-      guardian: x => x.id === m.guardianId,
+      guardian: x => x.id === m.guardianId || m.students.some(s => s.guardian_id === x.id),
+      route_vehicle: x => m.vehicles.includes(x.id),
       by_user: x => x.by_user === m.userId,
       leave: x => x.by_user === m.userId || m.studentIds.includes(x.student_id) || (!!m.staffId && x.staff_id === m.staffId)
     }[def.own];
@@ -68,15 +78,19 @@
     ent('exam_schedule'),
     act('promote', 'study', '🎓', 'promotion', () => isBoss() && !DB.pastYear()),
     act('fees', 'money', '💰', 'fees', () => can('payments', 'r')),
+    act('claims', 'money', '📲', 'onlinePays', () => can('claims', 'u') && !DB.pastYear()),
     ent('payments'), ent('concessions'), ent('expenses'),
+    act('daybook', 'money', '📒', 'dayBook', () => (isBoss() || role() === 'staff') && can('payments', 'r')),
     act('payroll', 'money', '💵', 'salaries', () => can('salaries', 'r')),
     ent('notices'),
+    act('reminders', 'office', '📨', 'reminders', () => !DB.pastYear() && (isBoss() || role() === 'staff' || role() === 'teacher')),
     act('calendar', 'office', '📆', 'calendar', () => can('events', 'r')),
     ent('leaves'), ent('complaints'), ent('enquiries'), ent('visitors'), ent('certificates'),
     act('idcards', 'office', '🪪', 'idCard', () => isBoss() || role() === 'staff'),
     ent('documents'),
     ent('books'),
     act('library', 'services', '🔖', 'bookIssues', () => can('issues', 'r')),
+    act('mybus', 'services', '🚌', 'myBus', () => role() === 'other' && !!Auth.user.staff_id),
     ent('vehicles'), ent('routes'), ent('rooms'), ent('allocations'), ent('items'), ent('stock_moves'),
     act('wizard', 'masters', '🪄', 'setupWizard', () => isBoss() && !DB.pastYear() && !DB.live('classes').length),
     act('schools', 'masters', '🏘️', 'schools', () => role() === 'super_admin'),
@@ -125,7 +139,7 @@
     DB.setYear(id);
     if (DB.cloud()) {
       const ride = g.Doodles.bus(t('busBooks'));
-      try { await g.Remote.reloadTable('student_attendance'); await g.Remote.reloadTable('staff_attendance'); }
+      try { await g.Remote.history(); await g.Remote.reloadTable('student_attendance'); await g.Remote.reloadTable('staff_attendance'); }
       catch (e) { toast(t('errNetwork'), '📡'); }
       ride.close();
     }
@@ -174,6 +188,7 @@
 
   /* ---------- home ---------- */
   let tickerOpen = false; /* the notice board stays as the person left it */
+  let moreOpen = false; /* and so do the other things a family can open */
   function ticker() {
     const notes = scoped('notices', DB.live('notices')).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(b.date).localeCompare(a.date)).slice(0, 6);
     const coming = DB.live('events').filter(e => e.date >= U.today()).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3);
@@ -255,7 +270,19 @@
           past ? h('span', { class: 'chip' }, '💰 ' + g.I18N.money(g.Fees.paidIn(s.id, past))) : h('span', { class: 'chip ' + (f.balance > 0 ? 'warn' : 'ok') }, f.balance > 0 ? '💰 ' + g.I18N.money(f.balance) : '✅ ' + t('paid')));
       })));
       if (!m.students.length) body.append(empty(t('noChild')));
-      body.append(h('div', { class: 'tiles' }, visible().filter(x => !['students', 'guardians', 'settings', 'help', 'whatsapp'].includes(x.id)).map(x => tile(x))));
+      /* what is opened every day stands out; the rest waits under "More" */
+      const all = visible().filter(x => !['students', 'guardians', 'settings', 'help', 'whatsapp'].includes(x.id));
+      const first = ['attendance', 'homework', 'marks', 'fees', 'timetable', 'leaves'].map(id => all.find(x => x.id === id)).filter(Boolean);
+      const rest = all.filter(x => !first.includes(x));
+      body.append(tileRow('', first.map(x => tile(x, true))));
+      if (rest.length) {
+        const box = h('div', { class: 'tiles', hidden: !moreOpen }, rest.map(x => tile(x)));
+        const more = h('button', { type: 'button', class: 'btn soft wide', id: 'moreWork', 'aria-expanded': String(moreOpen), onclick: () => {
+          beep('click'); moreOpen = !moreOpen; box.hidden = !moreOpen; more.setAttribute('aria-expanded', String(moreOpen)); label(); } });
+        const label = () => clear(more).append(icon(moreOpen ? '🔼' : '🔽'), h('span', null, moreOpen ? t('close') : t('more') + ' (' + rest.length + ')'));
+        label();
+        body.append(more, box);
+      }
     } else {
       const stats = h('div', { class: 'stats' });
       const money = rows => g.I18N.money(rows.reduce((n, p) => n + Number(p.amount), 0));
@@ -280,13 +307,17 @@
       }
       body.append(stats);
       if (r === 'super_admin' && !past && DB.cloud() && g.Access.missingSamples().length) body.append(g.Access.samplesPanel(() => g.App.route()));
+      const paid = g.Modules.claimsNudge();
+      if (paid) body.append(paid);
       if (isBoss() && !past) { const next = nextSteps(); if (next) body.append(next); }
+      const save = backupNudge();
+      if (save) body.append(save);
       const quick = {
-        super_admin: ['attendance', 'fees', 'students', 'notices', 'whatsapp', 'reports'],
-        admin: ['attendance', 'fees', 'students', 'notices', 'whatsapp', 'reports'],
+        super_admin: ['attendance', 'fees', 'students', 'daybook', 'reminders', 'reports'],
+        admin: ['attendance', 'fees', 'students', 'daybook', 'reminders', 'reports'],
         teacher: ['attendance', 'marks', 'homework', 'timetable', 'students', 'leaves'],
-        staff: ['fees', 'students', 'enquiries', 'visitors', 'certificates', 'notices'],
-        other: ['notices', 'staffatt', 'payroll', 'leaves', 'complaints', 'calendar']
+        staff: ['fees', 'students', 'enquiries', 'visitors', 'certificates', 'daybook'],
+        other: ['mybus', 'staffatt', 'payroll', 'leaves', 'complaints', 'calendar']
       }[r] || [];
       body.append(h('h3', null, '⚡ ' + t('quickWork')), tileRow('', quick.map(moduleById).filter(x => x && x.show()).map(x => tile(x, true))));
       body.append(h('h3', null, '🗂️ ' + t('allWork')), tileRow('cats', GROUPS.filter(([id]) => visible(id).length).map(([id, ic]) =>
@@ -297,6 +328,16 @@
     const more = !past && g.Modules.widgets();
     if (more) body.append(more);
     shell(root, { home: true, body });
+  }
+
+  /* a school's records are only as safe as the last copy kept of them: remind the office once a week */
+  function backupNudge() {
+    if (!isBoss() || DB.pastYear() || DB.demo || !DB.live('students').length) return null;
+    const at = DB.meta('backupAt:' + DB.sid(), 0);
+    const days = at ? Math.floor((Date.now() - at) / 864e5) : null;
+    if (days !== null && days < 7) return null;
+    return h('section', { class: 'panel nudge' }, h('p', null, icon('💾'), ' ', days === null ? t('neverBackup') : t('lastBackupDays', { n: days })),
+      btn('⬇️', t('downloadBackup'), () => g.App.go('do-backup'), 'soft', { id: 'nudgeBackup' }));
   }
 
   function category(root, id) {
@@ -326,22 +367,53 @@
   const listState = {};
   function sortRows(entity, rows) {
     const def = S.E[entity];
+    /* date sheets and fee rates go class 1, 2 … 12 (the class's own order, not its name) */
+    const order = r => Number((DB.get('classes', r.class_id) || {}).order_no) || 0;
+    const named = (e, id) => title(e, DB.get(e, id));
+    if (entity === 'exam_schedule') return rows.sort((a, b) => String(a.date).localeCompare(String(b.date)) || order(a) - order(b) || String(a.time || '').localeCompare(String(b.time || '')) || named('subjects', a.subject_id).localeCompare(named('subjects', b.subject_id)));
+    if (entity === 'fee_structure') return rows.sort((a, b) => order(a) - order(b) || named('fee_heads', a.fee_head_id).localeCompare(named('fee_heads', b.fee_head_id)));
     const key = def.sort || null;
     if (!key) return rows.sort((a, b) => title(entity, a).localeCompare(title(entity, b), undefined, { numeric: true }));
     const down = key.startsWith('-'), k = key.replace('-', '');
     return rows.sort((a, b) => String(a[k] ?? '').localeCompare(String(b[k] ?? ''), undefined, { numeric: true }) * (down ? -1 : 1));
   }
-  const subLine = (entity, r) => (S.E[entity].sub || []).map(n => show(entity, n, r)).filter(Boolean).join(' · ');
+  /* a bare "1" or "2-B" does not say what it is */
+  const labelled = (entity, n, r) => {
+    const v = show(entity, n, r), f = S.E[entity].fields.find(x => x.n === n);
+    return v && v !== '—' && f && f.type === 'ref' && (f.ref === 'classes' || f.ref === 'sections') ? t('class') + ' ' + v : v;
+  };
+  const rowTitle = (entity, r) => {
+    if (entity === 'classes' || entity === 'sections') return t('class') + ' ' + title(entity, r);
+    const names = S.E[entity].title || ['name'];
+    return names.includes('class_id') || names.includes('section_id') ? names.map(n => labelled(entity, n, r)).filter(Boolean).join(' · ') || '—' : title(entity, r);
+  };
+  const classOf = s => (s && s.section_id ? t('class') + ' ' + title('sections', DB.get('sections', s.section_id)) : '');
+  const nameOfUser = id => (id === Auth.user.id ? Auth.user.name : (DB.get('users', id) || {}).name || '');
+  const stretch = (from, to) => (from ? g.I18N.date(from, true) + (to && to !== from ? ' – ' + g.I18N.date(to, true) : '') : '');
+  /* the second line of a row says who, what and when, so that two rows never look alike */
+  const SUB = {
+    sessions: r => [stretch(r.start_date, r.end_date)],
+    guardians: r => [show('guardians', 'relation', r), DB.where('students', { guardian_id: r.id }).filter(x => x.active !== false)
+      .map(x => x.name + (x.section_id ? ' (' + title('sections', DB.get('sections', x.section_id)) + ')' : '')).join(', '), r.mobile],
+    leaves: r => [r.person === 'student' ? classOf(DB.get('students', r.student_id)) : title('designations', DB.get('designations', (DB.get('staff', r.staff_id) || {}).designation_id)), stretch(r.from_date, r.to_date), tv(r.reason || '')],
+    complaints: r => [nameOfUser(r.by_user), r.student_id ? title('students', DB.get('students', r.student_id)) : '', r.created_at ? g.I18N.date(U.ymd(new Date(r.created_at)), true) : ''],
+    notices: r => [show('notices', 'date', r), show('notices', 'audience', r), r.class_id ? labelled('notices', 'class_id', r) : '']
+  };
+  const subLine = (entity, r) => (SUB[entity] ? SUB[entity](r) : (S.E[entity].sub || []).map(n => labelled(entity, n, r))).filter(v => v && v !== '—').join(' · ');
 
   function rowCard(entity, r, onclick) {
     const def = S.E[entity];
     const chips = [];
+    const low = entity === 'items' && r.active !== false && Number(r.qty) <= Number(r.min_qty || 0);
     if (r.active === false) chips.push(h('span', { class: 'chip off' }, '🚫 ' + t('disabled')));
     if (r.cancelled) chips.push(h('span', { class: 'chip off' }, '❌ ' + t('cancelled')));
+    if (entity === 'sessions' && r.is_current) chips.push(h('span', { class: 'chip ok' }, '✅ ' + t('is_current')));
+    if (entity === 'users' && r.see_private && (r.role === 'teacher' || r.role === 'staff')) chips.push(h('span', { class: 'chip ok' }, '👁 ' + t('privateOn')));
+    if (low) chips.push(h('span', { class: 'chip warn' }, '⚠️ ' + t('lowStock')));
     if (r.status && def.fields.some(f => f.n === 'status' && f.type === 'select')) chips.push(h('span', { class: 'chip st-' + r.status }, show(entity, 'status', r)));
-    return h('button', { type: 'button', class: 'row' + (r.active === false ? ' dim' : ''), 'data-id': r.id, onclick },
+    return h('button', { type: 'button', class: 'row' + (r.active === false ? ' dim' : '') + (low ? ' low' : ''), 'data-id': r.id, onclick },
       r.photo ? avatar(r) : h('span', { class: 'avatar', 'aria-hidden': 'true' }, def.icon),
-      h('span', { class: 'grow' }, h('strong', null, title(entity, r)), h('small', null, subLine(entity, r))),
+      h('span', { class: 'grow' }, h('strong', null, rowTitle(entity, r)), h('small', null, subLine(entity, r))),
       chips.length ? h('span', { class: 'chips' }, chips) : null,
       h('span', { class: 'go', 'aria-hidden': 'true' }, '›'));
   }
@@ -349,21 +421,44 @@
   function list(root, entity) {
     const def = S.E[entity];
     if (!def || !can(entity, 'r')) return home(root);
-    const state = listState[entity] || (listState[entity] = { q: '', off: false, section: '', limit: 30 });
+    const state = listState[entity] || (listState[entity] = { q: '', off: false, section: '', limit: 30, cls: '', month: '', head: '' });
     const box = h('div', { class: 'rows' });
     const counter = h('p', { class: 'count', 'aria-live': 'polite' });
     const hasSection = def.fields.some(f => f.n === 'section_id') && !['parent', 'student'].includes(role());
-    /* date sheets are kept for every school year: show one year at a time */
-    const hasYear = entity === 'exam_schedule' && !!DB.year();
+    /* date sheets, fee rates and discounts are kept for every school year: show one year at a time */
+    const hasYear = ['exam_schedule', 'fee_structure', 'concessions'].includes(entity) && !!DB.year();
     if (hasYear && !DB.get('sessions', state.year)) state.year = DB.year().id;
+    /* receipts and spending are looked up month by month, and by mode or by head, with the total */
+    const money = entity === 'payments' || entity === 'expenses';
+    const headKey = entity === 'expenses' ? 'expense_head_id' : entity === 'payments' ? 'mode' : '';
+    const byClass = entity === 'exam_schedule' || entity === 'fee_structure';
 
-    /* everything that fits the class, year and search boxes, disabled records included */
-    function fitting() {
+    /* what may be seen at all, before the boxes on screen narrow it down */
+    function base() {
       let rows = scoped(entity, DB.all(entity));
       const past = DB.pastYear();
       if (past) rows = rows.filter(r => inYear(entity, r, past));
+      if (!hasYear) return rows;
+      if (entity !== 'fee_structure') return rows.filter(r => !r.session_id || r.session_id === state.year);
+      /* a class without rates of its own in that year pays the ones it is really billed with */
+      const own = rows.filter(r => r.session_id === state.year), covered = new Set(own.map(r => r.class_id));
+      const year = DB.get('sessions', state.year);
+      return own.concat([...new Set(rows.map(r => r.class_id))].filter(id => !covered.has(id)).flatMap(id => g.Calc.ratesFor({ structure: rows, sessions: DB.all('sessions') }, id, year)));
+    }
+    if (entity === 'exam_schedule' && state.exam === undefined) {
+      /* a date sheet of a whole year is long: start with the exam that comes next */
+      const next = base().filter(r => r.date >= U.today()).sort((a, b) => a.date.localeCompare(b.date))[0];
+      state.exam = next ? next.exam_type_id : '';
+    }
+
+    /* everything that fits the class, year and search boxes, disabled records included */
+    function fitting() {
+      let rows = base();
       if (hasSection && state.section) rows = rows.filter(r => r.section_id === state.section);
-      if (hasYear) rows = rows.filter(r => !r.session_id || r.session_id === state.year);
+      if (entity === 'exam_schedule' && state.exam) rows = rows.filter(r => r.exam_type_id === state.exam);
+      if (byClass && state.cls) rows = rows.filter(r => r.class_id === state.cls);
+      if (money && state.month) rows = rows.filter(r => String(r.date).startsWith(state.month));
+      if (money && state.head) rows = rows.filter(r => r[headKey] === state.head);
       const q = state.q.trim().toLowerCase();
       if (q) rows = rows.filter(r => (title(entity, r) + ' ' + subLine(entity, r) + ' ' + (r.mobile || '') + ' ' + (r.name || '') + ' ' + (r.adm_no || '') + ' ' + (r.receipt_no || '')).toLowerCase().includes(q));
       return rows;
@@ -374,7 +469,7 @@
     function paint() {
       const all = fitting(), rows = data(all);
       if (offBtn) offBtn.hidden = !state.off && !all.some(r => r.active === false);
-      counter.textContent = t('found', { n: rows.length });
+      counter.textContent = t('found', { n: rows.length }) + (money ? ' · ' + t('total') + ': ' + g.I18N.money(rows.filter(r => !r.cancelled).reduce((n, r) => n + Number(r.amount || 0), 0)) : '');
       clear(box);
       if (!rows.length) box.append(empty(can(entity, 'c') ? t('emptyAdd') : t('empty')));
       rows.slice(0, state.limit).forEach(r => box.append(rowCard(entity, r, () => detail(entity, r, paint))));
@@ -390,6 +485,20 @@
       tools.append(sel);
     }
     if (hasYear && DB.live('sessions').length > 1) tools.append(g.Modules.yearPicker('listYear', state.year, v => { state.year = v; state.limit = 30; paint(); }));
+    /* one more box for each thing the list can be narrowed by, when there is more than one choice */
+    const narrow = (id, key, label, options, all) => {
+      if (options.length < 2 && !state[key]) return;
+      if (state[key] && !options.some(([v]) => v === state[key])) state[key] = '';
+      const sel = h('select', { id, 'aria-label': label, onchange: e => { state[key] = e.target.value; state.limit = 30; paint(); } }, h('option', { value: '' }, all), options.map(([v, l]) => h('option', { value: v }, l)));
+      sel.value = state[key];
+      tools.append(sel);
+    };
+    const used = (key, table) => { const ids = new Set(base().map(r => r[key])); return sortRows(table, DB.all(table).filter(x => ids.has(x.id))).map(x => [x.id, rowTitle(table, x)]); };
+    if (entity === 'exam_schedule') narrow('listExam', 'exam', t('exam'), used('exam_type_id', 'exam_types'), t('allExams'));
+    if (byClass) narrow('listClass', 'cls', t('class'), used('class_id', 'classes'), t('allClasses'));
+    if (money) narrow('listMonth', 'month', t('month'), [...new Set(base().map(r => String(r.date).slice(0, 7)))].sort().reverse().map(m => [m, g.I18N.monthName(m)]), t('allMonths'));
+    if (entity === 'expenses') narrow('listHead', 'head', t('expenseHead'), used('expense_head_id', 'expense_heads'), t('allHeads'));
+    if (entity === 'payments') narrow('listHead', 'head', t('mode'), [...new Set(base().map(r => r.mode))].map(m => [m, show('payments', 'mode', { mode: m })]), t('allModes'));
     const bar = h('div', { class: 'actions start' },
       can(entity, 'c') && entity !== 'payments' && !(entity === 'users' && DB.remote) ? btn('➕', t('addNew', { what: t(def.one) }), () => { beep('click'); edit(entity, null, paint); }, 'primary big', { id: 'addBtn' }) : null,
       entity === 'users' && DB.remote && isBoss() ? btn('🔑', t('newLogin'), () => { beep('click'); g.Access.newLogin(paint); }, 'primary big', { id: 'newLogin' }) : null,
@@ -401,22 +510,29 @@
       btn('🖨️', t('printList'), () => printList(entity, data()), 'soft'),
       isBoss() ? btn('📤', t('exportCsv'), () => g.Print.csv(entity, data()), 'soft') : null);
     paint();
-    /* online, logins are made with their own buttons, so the usual "press Add" hint would be wrong there */
-    const hint = entity === 'users' && DB.remote ? t('usersLive') : t('hintList', { what: t(def.one) });
+    /* a running or coming year without rates of its own gets them, so that changing one leaves the earlier years alone */
+    const shownYear = entity === 'fee_structure' && hasYear && can(entity, 'c') && DB.get('sessions', state.year);
+    if (shownYear && DB.current() && shownYear.start_date >= DB.current().start_date && !DB.where('fee_structure', { session_id: shownYear.id }).length) g.Modules.copyRates(shownYear).then(paint, () => {});
+    /* online, logins are made with their own buttons, so the usual "press Add" hint would be wrong there;
+       without an Add button on screen there is nothing to hint at */
+    const hint = entity === 'documents' && S.withheld(Auth.user, entity) ? '🔒 ' + t('needsPermission')
+      : entity === 'users' && DB.remote ? t('usersLive') : can(entity, 'c') && entity !== 'payments' ? t('hintList', { what: t(def.one) }) : null;
     shell(root, { title: t(def.label), icon: def.icon, hint, body: h('div', { class: 'stack' }, bar, tools, counter, box, extra) });
   }
 
   function printList(entity, rows) {
     const def = S.E[entity];
-    const cols = def.fields.filter(f => !f.pii && !f.hidden && f.type !== 'image' && f.type !== 'area').slice(0, 6);
+    const cols = def.fields.filter(f => !f.pii && !f.hidden && f.type !== 'image' && f.type !== 'area' && S.mayField(Auth.user, entity, f)).slice(0, 6);
     g.Print.sheet(t(def.label), h('table', { class: 'sheet-table' },
       h('thead', null, h('tr', null, h('th', null, '#'), cols.map(f => h('th', null, fieldLabel(f))))),
       h('tbody', null, rows.map((r, i) => h('tr', null, h('td', null, i + 1), cols.map(f => h('td', null, show(entity, f.n, r))))))));
   }
 
   /* ---------- details ---------- */
+  /* a teacher or office login the admin has allowed to see private details */
+  const allowed = () => (role() === 'teacher' || role() === 'staff') && !!Auth.user.see_private;
   function mayReveal(entity, rec) {
-    if (isBoss()) return true;
+    if (isBoss() || allowed()) return true;
     const m = mine();
     if (rec.id === m.staffId || rec.staff_id === m.staffId && m.staffId) return true;
     if (entity === 'students') return m.studentIds.includes(rec.id);
@@ -443,15 +559,19 @@
       } });
     };
     const box = h('dl', { class: 'kv' });
-    const hasPrivate = def.fields.some(f => f.pii && rec[f.n]);
+    const hasPrivate = def.fields.some(f => f.pii && rec[f.n] && S.mayField(Auth.user, entity, f));
+    /* say why address and the like are missing, to someone an admin could allow */
+    const locked = def.ask && S.asks(role(), entity) && S.withheld(Auth.user, entity) && def.fields.some(f => f.pii);
     function paint() {
       clear(box);
       for (const f of def.fields) {
         const v = rec[f.n];
-        if (f.hidden || v === '' || v === undefined || v === null || (opt && opt.skip && opt.skip.includes(f.n))) continue;
+        if (f.hidden || v === '' || v === undefined || v === null || (opt && opt.skip && opt.skip.includes(f.n)) || !S.mayField(Auth.user, entity, f)) continue;
+        if (f.showIf && !f.showIf[1].includes(rec[f.showIf[0]])) continue;
         let out;
         if (f.type === 'image') out = f.pii && !open ? h('span', null, '🔒 ' + t('hidden')) : h('button', { type: 'button', class: 'imgbtn', 'aria-label': t('photo') + ': ' + fieldLabel(f), onclick: () => { beep('click'); tap(f); } }, h('img', { class: 'doc', src: v, alt: fieldLabel(f) }));
-        else out = f.pii && !open ? h('span', { class: 'masked' }, mask(v)) : show(entity, f.n, rec);
+        else if (f.type === 'mobile' && !(f.pii && !open)) out = g.UI.phone(v);
+        else out = f.pii && !open ? h('span', { class: 'masked' }, mask(v)) : labelled(entity, f.n, rec);
         box.append(h('div', null, h('dt', null, fieldLabel(f)), h('dd', null, out)));
       }
     }
@@ -462,17 +582,31 @@
       e.currentTarget.lastChild.textContent = open ? t('hidePrivate') : t('showPrivate');
       paint();
     }, 'soft', { id: 'piiBtn' }) : null;
-    return h('div', null, box, eye ? h('div', { class: 'actions' }, eye) : null);
+    return h('div', null, box, locked && !(opt && opt.noNote) ? h('p', { class: 'note' }, '🔒 ' + t('needsPermission')) : null, eye ? h('div', { class: 'actions' }, eye) : null);
+  }
+
+  /* a receipt is never deleted; cancelling it needs a reason, which stays with it */
+  function cancelReceipt(rec, done) {
+    const f = form([{ n: 'cancel_reason', type: 'text', l: 'cancelReason', r: 1, max: 80 }], {}, { isNew: true });
+    const m = modal({ icon: '❌', title: t('cancelReceipt') + ' · ' + rec.receipt_no, body: h('div', null, h('p', null, t('cancelReceiptText')), f.el), actions: [
+      { icon: '↩️', label: t('cancel') },
+      { icon: '❌', label: t('cancelReceipt'), kind: 'danger', id: 'cancelGo', run: async () => {
+        f.refresh();
+        if (!f.ok) { beep('err'); return false; }
+        await DB.update('payments', rec.id, { cancelled: true, cancel_reason: f.values().cancel_reason });
+        beep('del'); toast(t('cancelled'), '❌'); done();
+      } }] });
+    const ok = m.box.querySelector('#cancelGo');
+    f.onchange = v => { ok.disabled = !v; };
+    ok.disabled = !f.ok;
+    setTimeout(() => f.first().focus(), 60);
   }
 
   const EXTRA = {
     certificates: (rec) => [{ icon: '🖨️', label: t('print'), kind: 'soft', run: () => { g.Print.certificate(rec); return false; } }],
     payments: (rec, done) => [
       { icon: '🖨️', label: t('print'), kind: 'soft', run: () => { g.Print.receipt(rec); return false; } },
-      !rec.cancelled && isBoss() && !DB.pastYear() ? { icon: '❌', label: t('cancelReceipt'), kind: 'danger', run: async () => {
-        if (!(await confirm(t('cancelReceipt'), t('cancelReceiptText'), { danger: true }))) return false;
-        await DB.update('payments', rec.id, { cancelled: true }); beep('del'); toast(t('cancelled'), '❌'); done();
-      } } : null],
+      !rec.cancelled && isBoss() && !DB.pastYear() ? { icon: '❌', label: t('cancelReceipt'), kind: 'danger', id: 'cancelReceipt', run: () => { cancelReceipt(rec, done); return false; } } : null],
     enquiries: (rec, done) => [can('students', 'c') && rec.status !== 'admitted' ? { icon: '🎒', label: t('admit'), kind: 'primary', run: () => { g.Modules.admit(rec, done); } } : null],
     leaves: (rec, done) => {
       const may = !DB.pastYear() && (isBoss() || (role() === 'teacher' && rec.person === 'student'));
@@ -486,6 +620,25 @@
       rec.status === 'pending' && can('users', 'u') ? { icon: '👍', label: t('approve'), kind: 'primary', run: () => { edit('users', Object.assign({}, rec, { status: 'active' }), done, { id: rec.id }); } } : null],
     students: (rec) => [{ icon: '👀', label: t('moreDetails'), kind: 'primary', run: () => { g.App.go('student-' + rec.id); } }]
   };
+
+  /* days of leave a member of staff has used and asked for in this school year (Sundays are not counted) */
+  function leaveBalance(staffId) {
+    const y = DB.current() || {};
+    const days = (from, to) => { let n = 0; const d = new Date(from + 'T00:00'); for (let i = 0; i < 400 && U.ymd(d) <= to; i++, d.setDate(d.getDate() + 1)) if (d.getDay() !== 0) n++; return n; };
+    const theirs = DB.all('leaves').filter(x => x.person === 'staff' && x.staff_id === staffId && x.active !== false && (!y.start_date || (x.from_date >= y.start_date && x.from_date <= y.end_date)));
+    return DB.live('leave_types').map(type => {
+      const of = status => theirs.filter(x => x.leave_type_id === type.id && x.status === status).reduce((n, x) => n + days(x.from_date, x.to_date), 0);
+      return { type, used: of('approved'), asked: of('pending') };
+    });
+  }
+  function balancePanel(staffId) {
+    const list = leaveBalance(staffId);
+    if (!list.length || !can('leaves', 'r')) return null;
+    return h('section', { class: 'balance' }, h('h3', null, icon('🌴'), ' ', t('leaveBalance')), h('ul', null, list.map(b => h('li', null,
+      h('span', null, tv(b.type.name)),
+      h('b', null, b.type.days ? t('leftOf', { left: Math.max(0, b.type.days - b.used), days: b.type.days }) : t('usedDays', { n: b.used })),
+      b.asked ? h('small', null, t('o_pending') + ': ' + b.asked) : null))));
+  }
 
   async function markLeave(leave) {
     if (leave.person !== 'student') return;
@@ -503,13 +656,15 @@
     const done = () => { m.close(); if (after) after(); };
     const own = rec.by_user === Auth.user.id;
     const locked = entity === 'users' && rec.role === 'super_admin' && role() !== 'super_admin';
-    const mayEdit = can(entity, 'u') && !locked && !rec.cancelled && entity !== 'payments';
+    /* teachers and office staff change only the notices they wrote themselves */
+    const theirs = (def.mineToEdit || []).includes(role()) && !own;
+    const mayEdit = can(entity, 'u') && !locked && !theirs && !rec.cancelled && entity !== 'payments';
     const self = entity === 'users' && rec.id === Auth.user.id;
     const actions = [
       ...((EXTRA[entity] && EXTRA[entity](rec, done)) || []).filter(Boolean),
       mayEdit ? { icon: '✏️', label: t('edit'), kind: 'soft', id: 'editBtn', run: () => { m.close(); edit(entity, rec, after); return false; } } : null,
       mayEdit && !self ? { icon: rec.active === false ? '✅' : '🚫', label: rec.active === false ? t('enable') : t('disable'), kind: 'soft', id: 'toggleBtn', run: () => { toggleActive(entity, rec, done); return false; } } : null,
-      (can(entity, 'd') || (own && entity === 'leaves' && rec.status === 'pending' && !DB.pastYear())) && !def.keep && !locked && !self && !(entity === 'users' && DB.remote) ? { icon: '🗑️', label: t('delete'), kind: 'danger', id: 'deleteBtn', run: () => { removeFlow(entity, rec, done); return false; } } : null
+      (can(entity, 'd') || (own && entity === 'leaves' && rec.status === 'pending' && !DB.pastYear())) && !def.keep && !locked && !theirs && !self && !(entity === 'users' && DB.remote) ? { icon: '🗑️', label: t('delete'), kind: 'danger', id: 'deleteBtn', run: () => { removeFlow(entity, rec, done); return false; } } : null
     ].filter(Boolean);
     beep('click');
     /* for people the picture stands at the top and can be changed right there */
@@ -520,6 +675,11 @@
       clear(body);
       if (person && (now.photo || mayEdit)) body.append(h('div', { class: 'facewrap' }, personFace(entity, rec.id, def.icon, () => { paintBody(); if (after) after(); })));
       body.append(details(entity, now, { skip: person ? ['photo'] : [], after }));
+      if (entity === 'payments' && now.cancelled && now.cancel_reason) body.append(h('p', { class: 'note warn' }, '❌ ' + t('cancelReason') + ': ' + now.cancel_reason));
+      if (entity === 'complaints') body.append(h('p', { class: 'note' }, '🗨️ ' + [nameOfUser(now.by_user), now.created_at ? g.I18N.date(U.ymd(new Date(now.created_at))) : ''].filter(Boolean).join(' · ')));
+      if (entity === 'leaves' && now.person === 'student') body.append(h('p', { class: 'note' }, '🎒 ' + classOf(DB.get('students', now.student_id))));
+      if (entity === 'leaves' && now.person === 'staff' && (isBoss() || now.staff_id === Auth.user.staff_id)) body.append(balancePanel(now.staff_id));
+      if (entity === 'staff' && (isBoss() || now.id === Auth.user.staff_id)) body.append(balancePanel(now.id));
     };
     paintBody();
     const m = modal({ icon: person && (rec.photo || mayEdit) ? null : def.icon, title: title(entity, rec), body, actions });
@@ -580,11 +740,22 @@
     certificates: {
       auto: 'number',
       defaults: () => ({ number: nextNo('certificates', 'number', 'C-', 4) }),
+      fill: v => { if (v.kind === 'tc' && !v.left_date) v.left_date = v.date; },
+      /* a transfer certificate ends the child's time here: say first what is still to be paid */
+      warn: async v => {
+        const s = v.kind === 'tc' && DB.get('students', v.student_id);
+        const due = s ? g.Fees.ledger(s).balance : 0;
+        return !(due > 0) || confirm(t('tcDues', { amount: g.I18N.money(due) }), t('tcDuesText'), { icon: '💰', danger: true, yes: t('giveTc'), yesIcon: '📜' });
+      },
       after: async (rec, isNew) => {
         if (!isNew || rec.kind !== 'tc') return;
         const s = DB.get('students', rec.student_id);
         if (s && s.active !== false && (await confirm(t('tcLeaveAsk'), s.name, { icon: '🎓' }))) await DB.setActive('students', s.id, false);
       }
+    },
+    vehicles: {
+      /* the driver chosen from the staff gives the bus their name and number */
+      fill: v => { const s = v.staff_id && DB.get('staff', v.staff_id); if (s) { if (!v.driver) v.driver = s.name; if (!v.driver_mobile) v.driver_mobile = s.mobile; } }
     },
     stock_moves: {
       check: (v) => { const i = DB.get('items', v.item_id); return i && Number(i.qty) + Number(v.qty) < 0 ? t('notEnoughStock') : null; },
@@ -605,7 +776,11 @@
       }
     },
     fee_structure: {}, sessions: {
-      after: async (rec) => { if (rec.is_current) for (const s of DB.all('sessions')) if (s.id !== rec.id && s.is_current) await DB.update('sessions', s.id, { is_current: false }, { quiet: true }); }
+      /* a new year gets the fee rates of the last one; making a year current moves everyone by its list */
+      after: async (rec, isNew) => {
+        if (rec.is_current && DB.live('sessions').some(s => s.is_current && s.id !== rec.id)) await g.Modules.startSession(rec.id);
+        else if (isNew) await g.Modules.copyRates(rec);
+      }
     },
     users: {
       after: async (rec, isNew) => { if (isNew && !DB.remote) passwordFor(rec); }
@@ -633,6 +808,9 @@
     }
     if (entity === 'complaints' && !can('complaints', 'u')) hide.push('status', 'reply');
     if (entity === 'users') hide.push('school_id'); /* a login belongs to the school on screen */
+    /* details this person may not see are not on the form for an existing record, so they stay as they are;
+       while adding a new one they can be typed in */
+    if (rec) for (const f of S.E[entity].fields) if (!S.mayField(Auth.user, entity, f)) hide.push(f.n);
     return { hide, fixed };
   }
   const optionFilter = entity => (f, v) => !(entity === 'users' && f.n === 'role' && v === 'super_admin' && role() !== 'super_admin');
@@ -647,27 +825,46 @@
     const start = rec ? Object.assign({}, rec) : Object.assign({}, hook.defaults ? hook.defaults() : {}, rules.fixed, opt.preset || {});
     if (isNew) for (const f of def.fields) if (start[f.n] === undefined && f.d !== undefined) start[f.n] = f.d === 'today' ? U.today() : f.d === 'now' ? U.nowTime() : f.d;
     const f = form(def.fields, start, { isNew, hide: rules.hide, optionFilter: optionFilter(entity), scope: scopeFor() });
+    /* this form makes one record: a second Save finds the first one under the same number */
+    const newId = isNew ? U.uid() : '';
+    let busy = false;
     const submit = async () => {
+      if (busy) return false;
+      busy = true;
+      try { return await save1(); } finally { busy = false; }
+    };
+    const save1 = async () => {
       f.refresh();
       if (!f.ok) { beep('err'); return false; }
       const values = Object.assign({}, isNew ? rules.fixed : {}, f.values());
       /* a date sheet belongs to a school year */
-      if (entity === 'exam_schedule') values.session_id = (rec && rec.session_id) || (DB.year() || {}).id || null;
+      if (['exam_schedule', 'fee_structure', 'concessions'].includes(entity)) values.session_id = rec ? rec.session_id || null : (listState[entity] && listState[entity].year) || (DB.year() || {}).id || null;
       /* approving a sign-up that named no school takes the person into this one */
       if (entity === 'users' && !isNew && !rec.school_id && (values.role || rec.role) !== 'super_admin') values.school_id = DB.sid();
-      const clash = DB.clash(entity, values, rec && rec.id);
+      if (hook.fill) hook.fill(values, rec);
+      const clash = DB.clash(entity, values, rec ? rec.id : newId);
       if (clash) { f.setError(clash, t('errUnique')); beep('err'); return false; }
       const problem = hook.check && hook.check(values, rec);
       if (problem) { await oops(t('oops'), problem); return false; }
+      if (isNew && hook.warn && !(await hook.warn(values))) return false;
       let out;
       if (isNew) {
+        values.id = newId;
         if (entity === 'complaints' || entity === 'leaves') values.by_user = Auth.user.id;
         if (entity === 'complaints' && !values.status) values.status = 'open';
         if (entity === 'leaves' && !values.status) values.status = 'pending';
         /* a number we filled in ourselves may be changed if it got taken meanwhile; a typed one may not */
-        out = hook.auto && values[hook.auto] === start[hook.auto]
-          ? await DB.insertNumbered(entity, hook.auto, () => hook.defaults()[hook.auto], values)
-          : await DB.insert(entity, values);
+        try {
+          out = hook.auto && values[hook.auto] === start[hook.auto]
+            ? await DB.insertNumbered(entity, hook.auto, () => hook.defaults()[hook.auto], values)
+            : await DB.insert(entity, values);
+        } catch (e) {
+          /* the first press did reach the database, only its answer was lost */
+          if (!DB.remote || e.code !== '23505' || !/_pkey/.test(e.raw || '')) throw e;
+          await DB.remote.reloadTable(entity);
+          out = DB.get(entity, newId);
+          if (!out) throw e;
+        }
       } else out = await DB.update(entity, opt.id || rec.id, values);
       m.close();
       if (isNew) { beep('win'); g.UI.confetti(); toast(t('added'), def.icon); } else saved();
@@ -831,6 +1028,7 @@
     const body = h('div', { class: 'stack' },
       h('section', { class: 'panel center' }, rec ? h('div', { class: 'facewrap' }, personFace(link[0], rec.id, '🐵', () => me(root))) : avatar(null, '🐵'), h('h2', null, u.name), h('p', null, h('span', { class: 'chip' }, t('o_' + u.role)), ' @' + (u.username || ''))),
       rec ? h('section', { class: 'panel' }, h('h3', null, icon(S.E[link[0]].icon), ' ', t('myRecord')), details(link[0], rec, { skip: ['photo'] })) : null,
+      link && link[0] === 'staff' && rec ? balancePanel(rec.id) : null,
       h('div', { class: 'actions' },
         btn('🔑', t('changePassword'), () => passwordFor(u), 'soft big'),
         btn('🛠️', t('settings'), () => g.App.go('do-settings'), 'soft big'),
@@ -865,5 +1063,5 @@
     return home(root);
   }
 
-  g.Screens = { show: showScreen, shell, paged, list, edit, detail, details, personFace, rowCard, sortRows, scoped, mine, can, isBoss, role, empty, ticker, welcome, removeFlow, toggleActive, markLeave, openSchool, chooseSchool, openYear, chooseYear, inYear, HOOKS, MODULES, visible, tile, nextNo, mayReveal };
+  g.Screens = { show: showScreen, shell, paged, list, edit, detail, details, personFace, rowCard, sortRows, scoped, mine, can, isBoss, role, empty, ticker, welcome, removeFlow, toggleActive, markLeave, openSchool, chooseSchool, openYear, chooseYear, inYear, HOOKS, MODULES, visible, tile, tileRow, nextNo, mayReveal, leaveBalance, balancePanel, rowTitle, subLine };
 })(window);

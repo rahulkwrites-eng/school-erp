@@ -18,7 +18,8 @@
   /* ---------- school years ---------- */
   const yearId = () => (DB.year() || {}).id;
   const years = () => DB.live('sessions').slice().sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)));
-  const yearPicker = (id, value, onchange) => picker(id, t('session'), years().map(y => [y.id, y.name]), value, onchange);
+  /* online, marks of earlier years arrive just after sign-in: a change of year waits for them */
+  const yearPicker = (id, value, onchange) => picker(id, t('session'), years().map(y => [y.id, y.name]), value, v => (DB.cloud() ? g.Remote.history().then(() => onchange(v)) : onchange(v)));
   /* years that have marks (of one child, when asked), newest first */
   const markedYears = student => {
     const found = new Set();
@@ -47,7 +48,8 @@
 
   const Fees = {
     ledger: s => C.ledger({ student: s, classId: classOf(s), session: currentSession(), heads: DB.all('fee_heads'), structure: DB.all('fee_structure'),
-      payments: DB.all('payments'), concessions: DB.all('concessions'), certificates: DB.all('certificates'), route: DB.get('routes', s.route_id), today: U.today() }),
+      payments: DB.all('payments'), concessions: DB.all('concessions'), certificates: DB.all('certificates'), route: DB.get('routes', s.route_id), today: U.today(),
+      sessions: DB.all('sessions'), enrolments: DB.all('enrolments'), sections: DB.all('sections'), school: DB.school() }),
     attendance: (id, month) => {
       const y = DB.year() || {};
       /* without a month: the school year on screen */
@@ -67,7 +69,11 @@
     sel.value = value;
     return h('label', { class: 'pick' }, h('span', null, label), sel);
   }
-  const sectionPicker = (value, onchange, id) => picker(id || 'secPick', t('class'), sections().map(s => [s.id, title('sections', s)]), value, onchange);
+  const sectionPicker = (value, onchange, id, list) => picker(id || 'secPick', t('class'), (list || sections()).map(s => [s.id, title('sections', s)]), value, onchange);
+  /* A teacher writes only for their own classes (class teacher, or takes a period there); the office for every class. */
+  const teaches = (sectionId, subjectId) => role() !== 'teacher' || C.teaches({ staffId: Auth.user.staff_id, sectionId, subjectId, sections: DB.all('sections'), timetable: DB.all('timetable') });
+  const mySections = () => sections().filter(s => teaches(s.id));
+  const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return U.ymd(d); };
   const defaultSection = () => {
     const own = Auth.user.staff_id && sections().find(s => s.teacher_id === Auth.user.staff_id);
     return (own || sections()[0] || {}).id || '';
@@ -78,6 +84,15 @@
     const kids = mine().students;
     if (kids.length === 1) return student(root, kids[0].id, tab);
     shell(root, { title: label, icon: ic, body: kids.length ? h('div', { class: 'rows' }, kids.map(k => Sc.rowCard('students', k, () => student(root, k.id, tab)))) : empty(t('noChild')) });
+  }
+
+  /* who to speak to about this child: the class teacher and the school office */
+  function contacts(s) {
+    const teacher = DB.get('staff', (DB.get('sections', s.section_id) || {}).teacher_id), school = DB.school();
+    if (!teacher && !school.phone) return null;
+    return h('section', { class: 'contacts' }, h('h3', null, icon('☎️'), ' ', t('contact')),
+      teacher ? h('p', null, t('classTeacher') + ': ', h('b', null, teacher.name)) : null,
+      school.phone ? h('p', null, t('schoolPhone') + ': ', h('a', { href: 'tel:+91' + school.phone }, school.phone)) : null);
   }
 
   /* ---------- one student, everything ---------- */
@@ -111,9 +126,10 @@
         return h('div', { class: 'stack' }, Sc.details('students', s, { skip: ['photo'] }),
           guardian ? h('section', null, h('h3', null, icon('👨‍👩‍👧'), ' ', t('parent')),
             guardian.photo || can('guardians', 'u') ? h('div', { class: 'facewrap' }, Sc.personFace('guardians', guardian.id, '🧑', () => student(root, id, current))) : null,
-            Sc.details('guardians', guardian, { skip: ['photo'] }),
+            Sc.details('guardians', guardian, { skip: ['photo'], noNote: true }), /* the child's note above says it */
             can('guardians', 'r') && role() !== 'parent' ? h('div', { class: 'actions' }, waButton(guardian.mobile, DB.school().name + ': ' + s.name)) : null) : null,
           room ? h('p', null, icon('🛏️'), ' ' + t('hostelStay') + ': ' + title('rooms', DB.get('rooms', room.room_id))) : null,
+          contacts(s),
           h('div', { class: 'actions' },
             can('students', 'u') ? btn('✏️', t('edit'), () => Sc.edit('students', s, () => student(root, id, current)), 'soft') : null,
             btn('🖨️', t('studentDetails'), () => g.Print.studentSheet(s), 'soft'),
@@ -137,7 +153,7 @@
             const st = by[month + '-' + U.pad(d)];
             cells.push(h('span', { class: 'cal ' + (st ? 'att-' + st : ''), title: st ? t('o_' + st) : '' }, h('i', null, d), st ? h('em', null, t('short_' + st)) : null));
           }
-          clear(box).append(h('div', { class: 'stats' }, [['🟢', stats.present, 'o_P'], ['🔴', stats.absent, 'o_A'], ['🟡', stats.leave, 'o_L'], ['📊', stats.percent + '%', 'percent']].map(([i, v, k]) => h('div', { class: 'stat' }, icon(i), h('strong', null, v), h('span', null, t(k))))),
+          clear(box).append(h('div', { class: 'stats' }, [['🟢', stats.present, 'o_P'], ['🔴', stats.absent, 'o_A'], ['🟡', stats.leave, 'o_L']].concat(stats.half ? [['🌓', stats.half, 'o_H']] : [], [['📊', stats.percent + '%', 'percent']]).map(([i, v, k]) => h('div', { class: 'stat' }, icon(i), h('strong', null, v), h('span', null, t(k))))),
             h('div', { class: 'calgrid' }, cells));
         };
         draw();
@@ -149,11 +165,14 @@
         if (!had.length) return empty(t('noMarks'));
         const box = h('div'), examBox = h('div');
         let year = had.some(y => y.id === yearId()) ? yearId() : had[0].id, exam;
-        const draw = () => clear(box).append(g.Print.resultTable(s, exam, year));
+        const draw = () => {
+          const remark = DB.where('remarks', { student_id: id, session_id: year })[0];
+          clear(box).append(exam === 'year' ? g.Print.yearTable(s, year) : g.Print.resultTable(s, exam, year), remark && remark.note ? h('p', { class: 'note' }, '✍️ ' + remark.note) : '');
+        };
         const exams = () => {
           const list = markedExams(year, id);
           exam = list[list.length - 1].id;
-          clear(examBox).append(picker('examPick', t('exam'), list.map(e => [e.id, tv(e.name)]), exam, v => { exam = v; draw(); }));
+          clear(examBox).append(picker('examPick', t('exam'), list.map(e => [e.id, tv(e.name)]).concat(list.length > 1 ? [['year', t('fullYear')]] : []), exam, v => { exam = v; draw(); }));
           draw();
         };
         exams();
@@ -162,7 +181,8 @@
       },
       fees() { return feeView(s, paint); },
       documents() {
-        const list = () => DB.live('documents').filter(d => d.student_id === id);
+        const locked = S.withheld(Auth.user, 'documents'); /* then only what this person uploaded is here */
+        const list = () => Sc.scoped('documents', DB.live('documents')).filter(d => d.student_id === id);
         let open = false;
         const box = h('div', { class: 'docs' });
         /* one tap on a paper: see it, replace it, cut it or delete it (only look, without that right) */
@@ -177,16 +197,16 @@
         const draw = () => {
           clear(box);
           const docs = list();
-          if (!docs.length) box.append(empty(t('noDocs')));
+          if (!docs.length && !locked) box.append(empty(t('noDocs')));
           docs.forEach(d => {
             const name = show('documents', 'kind', d) + (d.title ? ' · ' + d.title : '');
             box.append(h('figure', null, open ? h('button', { type: 'button', class: 'imgbtn', 'aria-label': t('photo') + ': ' + name, onclick: () => { beep('click'); tap(d, name); } }, h('img', { src: d.image, alt: name })) : h('div', { class: 'lockimg' }, '🔒'), h('figcaption', null, name)));
           });
         };
         draw();
-        return h('div', { class: 'stack' }, h('p', { class: 'note' }, '🛡️ ' + t('noAadhaarCopy')), box,
+        return h('div', { class: 'stack' }, locked ? h('p', { class: 'note warn' }, '🔒 ' + t('needsPermission')) : null, h('p', { class: 'note' }, '🛡️ ' + t('noAadhaarCopy')), box,
           h('div', { class: 'actions' },
-            list().length && Sc.mayReveal('students', s) ? btn('🙈', t('showPrivate'), e => { open = !open; e.currentTarget.firstChild.textContent = open ? '🐵' : '🙈'; draw(); }, 'soft') : null,
+            list().length && (locked || Sc.mayReveal('students', s)) ? btn('🙈', t('showPrivate'), e => { open = !open; e.currentTarget.firstChild.textContent = open ? '🐵' : '🙈'; draw(); }, 'soft') : null,
             can('documents', 'c') ? btn('📤', t('upload'), () => Sc.edit('documents', null, () => student(root, id, 'documents'), { preset: { student_id: id } }), 'primary') : null));
       }
     };
@@ -211,12 +231,79 @@
     return e ? tv(e.title) : '';
   }
 
+  /* ---------- marks kept on this phone while the internet is away ---------- */
+  const QUEUE = 'attendanceQueue';
+  const queued = () => { try { return JSON.parse(U.read(QUEUE) || '[]'); } catch (e) { return []; } };
+  const keepQueue = list => (list.length ? U.write(QUEUE, JSON.stringify(list)) : U.drop(QUEUE));
+  const sameDay = (x, table, date) => x.table === table && x.date === date && x.school === DB.sid() && x.by === Auth.user.id;
+  const heldMarks = (table, date) => new Map((DB.remote ? queued() : []).filter(x => sameDay(x, table, date)).flatMap(x => x.rows.map(r => [r.id, r.status])));
+  function keepForLater(table, key, date, rows) {
+    const list = queued();
+    let item = list.find(x => sameDay(x, table, date));
+    if (!item) list.push(item = { table, key, date, school: DB.sid(), by: Auth.user.id, rows: [] });
+    item.rows = [...new Map(item.rows.concat(rows).map(r => [r.id, r])).values()];
+    keepQueue(list);
+  }
+  /* writes one day's register; only new and changed marks travel */
+  async function writeAttendance(table, key, date, rows) {
+    if (DB.remote) await DB.remote.reloadTable(table); /* someone may have marked a few by WhatsApp */
+    await DB.batch(async () => {
+      for (const r of rows) {
+        const old = DB.one(table, { [key]: r.id, date });
+        if (old) { if (old.status !== r.status) await DB.update(table, old.id, { status: r.status }, { quiet: true }); }
+        else await DB.insert(table, { [key]: r.id, date, status: r.status }, { quiet: true });
+      }
+    });
+    DB.log('attendance', table, date);
+  }
+  let sending = false;
+  /* called when the internet comes back, and after signing in */
+  async function sendHeld() {
+    if (sending || !DB.remote || !Auth.user) return;
+    const mine = queued().filter(x => x.school === DB.sid() && x.by === Auth.user.id);
+    if (!mine.length) return;
+    sending = true;
+    let sent = 0;
+    try {
+      for (const item of mine) {
+        try { await writeAttendance(item.table, item.key, item.date, item.rows); sent += item.rows.length; }
+        catch (e) {
+          if (e.code !== '42501') break; /* still no internet, or signed out: try again later */
+          await tell('🔒', t('offlineRefused'), t('offlineRefusedText', { date: g.I18N.date(item.date) }));
+        }
+        /* only what was sent leaves the box; marks added meanwhile stay */
+        const gone = new Set(item.rows.map(r => r.id + '|' + r.status));
+        const same = x => x.table === item.table && x.date === item.date && x.school === item.school && x.by === item.by;
+        keepQueue(queued().map(x => (same(x) ? Object.assign({}, x, { rows: x.rows.filter(r => !gone.has(r.id + '|' + r.status)) }) : x)).filter(x => x.rows.length));
+      }
+    } finally { sending = false; }
+    if (sent) toast(t('offlineSent', { n: sent }), '📶');
+  }
+  if (g.addEventListener) g.addEventListener('online', () => { sendHeld(); });
+
+  /* some are not marked yet: ask what to do with them, never guess */
+  const unmarked = n => new Promise(res => {
+    let how = '';
+    beep('pop');
+    modal({ icon: '🤔', title: t('leftUnmarked', { n }), body: h('p', null, t('leftUnmarkedText')), fun: 'shake', focusAction: true, onClose: () => res(how), actions: [
+      { icon: '↩️', label: t('cancel'), id: 'leftBack' },
+      { icon: '💾', label: t('saveMarkedOnly'), id: 'leftOnly', run: () => { how = 'only'; } },
+      { icon: '✅', label: t('restPresent'), kind: 'primary', id: 'leftPresent', run: () => { how = 'present'; } }
+    ] });
+  });
+
   function register(root, cfg) {
     let date = U.today(), group = cfg.group;
     const marks = {};
     const listBox = h('div', { class: 'rows' });
     const banner = h('p', { class: 'note warn', hidden: true });
+    const waiting = h('p', { class: 'note', hidden: true });
     const sum = h('p', { class: 'count', 'aria-live': 'polite' });
+    const setMark = (id, v) => {
+      marks[id] = v;
+      const b = listBox.querySelector(`[data-id="${id}"] [data-status="${v}"]`);
+      if (b) b.parentNode.querySelectorAll('button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+    };
     function load() {
       const holiday = holidayName(date);
       banner.hidden = !holiday;
@@ -225,55 +312,71 @@
       Object.keys(marks).forEach(k => delete marks[k]);
       const people = cfg.people(group);
       if (!people.length) listBox.append(empty(t('empty')));
+      const held = heldMarks(cfg.table, date);
+      let unsent = 0;
       for (const p of people) {
         const old = DB.one(cfg.table, { [cfg.key]: p.id, date });
-        if (old) marks[p.id] = old.status;
+        if (held.has(p.id)) { marks[p.id] = held.get(p.id); unsent++; }
+        else if (old) marks[p.id] = old.status;
         listBox.append(h('div', { class: 'row static', 'data-id': p.id }, avatar(p, cfg.face), h('span', { class: 'grow' }, h('strong', null, p.name), h('small', null, cfg.sub(p))),
           segmented(marks[p.id], v => { marks[p.id] = v; count(); })));
       }
+      waiting.hidden = !unsent;
+      waiting.textContent = unsent ? '📶 ' + t('waitingToSend', { n: unsent }) : '';
       count();
     }
     function count() {
       const c = C.attendance(Object.values(marks).map(status => ({ status })));
-      sum.textContent = `🟢 ${c.present} · 🔴 ${c.absent} · 🟡 ${c.leave} · 🌓 ${c.half}`;
+      const left = cfg.people(group).filter(p => !marks[p.id]).length;
+      sum.textContent = [['🟢', 'o_P', c.present], ['🔴', 'o_A', c.absent], ['🟡', 'o_L', c.leave], ['🌓', 'o_H', c.half]].map(([i, k, n]) => `${i} ${t(k)}: ${n}`)
+        .concat(left ? ['⬜ ' + t('leftCount', { n: left })] : []).join('  ·  ');
     }
     function allPresent() {
       beep('ok');
-      for (const p of cfg.people(group)) {
-        if (marks[p.id] === 'L') continue;
-        marks[p.id] = 'P';
-        const b = listBox.querySelector(`[data-id="${p.id}"] [data-status="P"]`);
-        if (b) { b.parentNode.querySelectorAll('button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }); }
-      }
+      for (const p of cfg.people(group)) if (marks[p.id] !== 'L') setMark(p.id, 'P');
       count();
     }
     async function save() {
       const people = cfg.people(group);
       if (!people.some(p => marks[p.id])) return oops(t('oops'), t('markSomeone'));
-      if (DB.remote) await DB.remote.reloadTable(cfg.table); /* someone may have marked a few by WhatsApp */
-      await DB.batch(async () => {
-        for (const p of people) {
-          if (!marks[p.id]) continue;
-          const old = DB.one(cfg.table, { [cfg.key]: p.id, date });
-          if (old) { if (old.status !== marks[p.id]) await DB.update(cfg.table, old.id, { status: marks[p.id] }, { quiet: true }); }
-          else await DB.insert(cfg.table, { [cfg.key]: p.id, date, status: marks[p.id] }, { quiet: true });
-        }
-      });
-      DB.log('attendance', cfg.table, date);
+      const holiday = holidayName(date);
+      if (holiday && !(await confirm(t('holidayAsk', { name: holiday }), t('holidayAskText', { date: g.I18N.date(date) }), { icon: '🏖️', yes: t('saveAnyway'), danger: true }))) return;
+      const left = people.filter(p => !marks[p.id]);
+      if (left.length) {
+        const how = await unmarked(left.length);
+        if (!how) return;
+        if (how === 'present') left.forEach(p => setMark(p.id, 'P'));
+        count();
+      }
+      const rows = people.filter(p => marks[p.id]).map(p => ({ id: p.id, status: marks[p.id] }));
+      try { await writeAttendance(cfg.table, cfg.key, date, rows); }
+      catch (e) {
+        if (!DB.remote || e.code !== 'network') throw e;
+        keepForLater(cfg.table, cfg.key, date, rows);
+        load();
+        await tell('📶', t('savedOffline'), t('savedOfflineText'));
+        return;
+      }
       const absent = people.filter(p => marks[p.id] === 'A');
-      const marked = people.filter(p => marks[p.id]).length;
+      const marked = rows.length, everyone = marked === people.length;
       beep('win');
-      if (!absent.length) confetti();
-      modal({ icon: absent.length ? '📝' : '🏆', title: t('attendanceSaved'), fun: 'bounce', focusAction: true,
-        body: h('div', null, h('p', null, absent.length ? t('absentCount', { n: absent.length, total: marked }) : t('allHere')),
+      if (everyone && !absent.length) confetti();
+      modal({ icon: absent.length ? '📝' : everyone ? '🏆' : '💾', title: t('attendanceSaved'), fun: 'bounce', focusAction: true,
+        body: h('div', null, absent.length ? h('p', null, t('absentCount', { n: absent.length, total: marked })) : everyone ? h('p', null, t('allHere')) : null,
+          everyone ? null : h('p', null, t('markedCount', { n: marked, total: people.length })),
           absent.length && cfg.tell ? h('ul', { class: 'absent' }, absent.map(p => h('li', null, h('span', null, p.name), cfg.tell(p, date)))) : null),
         actions: [{ icon: '👍', label: t('ok'), kind: 'primary' }] });
     }
-    const dateBox = h('input', { type: 'date', id: 'attDate', value: date, max: U.today(), onchange: e => { date = e.target.value || U.today(); load(); } });
+    const dateBox = h('input', { type: 'date', id: 'attDate', value: date, max: U.today(), min: cfg.min || null, onchange: e => {
+      date = e.target.value || U.today();
+      if (date > U.today() || (cfg.min && date < cfg.min)) { date = U.today(); e.target.value = date; beep('lock'); toast(t('dayLocked'), '🔒'); }
+      load();
+    } });
     load();
     shell(root, { title: cfg.title, icon: cfg.icon, hint: t('hintAttendance'), body: h('div', { class: 'stack' },
       h('div', { class: 'tools' }, cfg.picker ? cfg.picker(v => { group = v; load(); }) : null, h('label', { class: 'pick' }, h('span', null, t('date')), dateBox)),
-      banner, btn('✅', t('allPresent'), allPresent, 'soft big', { id: 'allPresent' }), sum, listBox,
+      cfg.min ? h('p', { class: 'note' }, '🔒 ' + t('olderLocked')) : null,
+      banner, waiting, btn('✅', t('allPresent'), allPresent, 'soft big', { id: 'allPresent' }), sum, listBox,
       btn('💾', t('saveAttendance'), save, 'primary big sticky', { id: 'saveAttendance' })) });
   }
 
@@ -283,11 +386,14 @@
       if (DB.pastYear()) return pastAttendance(root, DB.pastYear());
       return reportsView(root, 'attendance');
     }
-    const group = defaultSection();
+    const list = mySections();
+    if (!list.length) return shell(root, { title: t('studentAttendance'), icon: '🙋', body: empty(t('noClassGiven')) });
+    const group = (list.find(s => s.id === defaultSection()) || list[0]).id;
     register(root, {
       title: t('studentAttendance'), icon: '🙋', face: '🧒', table: 'student_attendance', key: 'student_id', group,
       people: studentsIn, sub: p => t('rollNo') + ' ' + (p.roll_no || '—'),
-      picker: change => sectionPicker(group, change),
+      picker: change => sectionPicker(group, change, null, list),
+      min: role() === 'teacher' ? daysAgo(7) : '',
       tell: (p, date) => { const gd = DB.get('guardians', p.guardian_id); return waButton(gd && gd.mobile, t('msgAbsent', { name: p.name, date: g.I18N.date(date), school: DB.school().name }), t('tellParent')); }
     });
   }
@@ -301,8 +407,8 @@
       days.get(r.student_id).push(r);
     }
     const came = DB.all('students').filter(p => days.has(p.id)).sort((a, b) => a.name.localeCompare(b.name));
-    /* their class of that year is written on their marks; today's class is the fallback */
-    const then = new Map(DB.where('marks', { session_id: past.id }).filter(m => m.section_id).map(m => [m.student_id, m.section_id]));
+    /* their class of that year is written on their marks and in the move-up lists; today's class is the fallback */
+    const then = new Map(DB.where('marks', { session_id: past.id }).concat(DB.where('enrolments', { session_id: past.id })).filter(m => m.section_id).map(m => [m.student_id, m.section_id]));
     const sectionOf = p => then.get(p.id) || p.section_id;
     let section = came.some(p => sectionOf(p) === defaultSection()) ? defaultSection() : '';
     const box = h('div', { class: 'rows' });
@@ -347,19 +453,24 @@
     let own = role() === 'teacher';
     const box = h('div', { class: 'scroll' });
     const teacherShort = id => { const x = DB.get('staff', id); return x ? x.name.split(' ')[0] : ''; };
-    function draw() {
+    /* on the screen today's column comes first, so nothing has to be pushed sideways to see it */
+    const week = [1, 2, 3, 4, 5, 6], day = new Date().getDay();
+    const fromToday = day ? week.slice(day - 1).concat(week.slice(0, day - 1)) : week;
+    function grid(days) {
       const rows = own ? DB.all('timetable').filter(x => x.teacher_id === Auth.user.staff_id) : DB.all('timetable').filter(x => x.section_id === section);
       const tbody = periods.map(p => {
         const head = h('th', { scope: 'row' }, tv(p.name), h('small', null, p.start_time));
         if (p.is_break) return h('tr', { class: 'brk' }, head, h('td', { colSpan: 6 }, '🍱 ' + tv(p.name)));
-        return h('tr', null, head, [1, 2, 3, 4, 5, 6].map(d => {
+        return h('tr', null, head, days.map(d => {
           const slot = rows.find(x => x.day === String(d) && x.period_id === p.id);
           const content = slot ? [h('strong', null, tv((DB.get('subjects', slot.subject_id) || {}).name || '—')), h('small', null, own ? sectionName(slot.section_id) : teacherShort(slot.teacher_id))] : [h('span', { class: 'muted' }, can('timetable', 'c') && !own ? '➕' : '—')];
-          return h('td', null, can('timetable', 'c') && !own ? h('button', { type: 'button', class: 'cell', 'data-day': d, 'data-period': p.id, onclick: () => editSlot(slot, String(d), p) }, content) : h('div', { class: 'cell' }, content));
+          return h('td', { class: d === day ? 'today' : null }, can('timetable', 'c') && !own ? h('button', { type: 'button', class: 'cell', 'data-day': d, 'data-period': p.id, onclick: () => editSlot(slot, String(d), p) }, content) : h('div', { class: 'cell' }, content));
         }));
       });
-      const table = h('table', { class: 'tt' }, h('thead', null, h('tr', null, h('th', null, t('period')), [1, 2, 3, 4, 5, 6].map(d => h('th', null, g.I18N.weekdayShort(d))))), h('tbody', null, tbody));
-      clear(box).append(periods.length ? table : empty(t('addFirst', { what: t('periods') })));
+      return h('table', { class: 'tt' }, h('thead', null, h('tr', null, h('th', null, t('period')), days.map(d => h('th', { class: d === day ? 'today' : null }, g.I18N.weekdayShort(d))))), h('tbody', null, tbody));
+    }
+    function draw() {
+      clear(box).append(periods.length ? grid(fromToday) : empty(t('addFirst', { what: t('periods') })));
     }
     function editSlot(slot, day, period) {
       const fields = S.E.timetable.fields.filter(f => f.n === 'subject_id' || f.n === 'teacher_id');
@@ -383,11 +494,12 @@
     const tools = h('div', { class: 'tools' },
       ids.length > 1 || !family ? picker('ttSection', t('class'), ids.map(i => [i, sectionName(i)]), section, v => { section = v; own = false; draw(); }) : null,
       role() === 'teacher' ? btn('👩‍🏫', t('myTimetable'), () => { own = true; draw(); }, 'soft') : null,
-      btn('🖨️', t('print'), () => g.Print.sheet(t('timetable') + ' · ' + (own ? Auth.user.name : sectionName(section)), box.firstChild.cloneNode(true)), 'soft'));
+      btn('🖨️', t('print'), () => g.Print.sheet(t('timetable') + ' · ' + (own ? Auth.user.name : sectionName(section)), periods.length ? grid(week) : empty(t('empty'))), 'soft'));
     shell(root, { title: t('timetable'), icon: '🗓️', body: h('div', { class: 'stack' }, tools, box) });
   }
 
   /* ---------- marks entry ---------- */
+  const ABSENT = /^(ab|abs|absent|a\/b)$/i;
   function marks(root) {
     if (!can('marks', 'c')) {
       if (['parent', 'student'].includes(role())) return childChooser(root, 'marks', t('marks'), '💯');
@@ -395,9 +507,12 @@
     }
     const exams = Sc.sortRows('exam_types', DB.live('exam_types').slice());
     const year = yearId();
-    let section = defaultSection(), exam, subject;
+    const mine = mySections();
+    if (!mine.length) return shell(root, { title: t('marks'), icon: '💯', body: empty(t('noClassGiven')) });
+    let section = (mine.find(s => s.id === defaultSection()) || mine[0]).id, exam, subject;
     const classId = () => (DB.get('sections', section) || {}).class_id;
-    /* the subjects of this class (from its timetable and date sheet), or all of them when neither is filled */
+    /* the subjects of this class (from its timetable and date sheet), or all of them when neither is filled;
+       a teacher who is not the class teacher gets only the subjects they take there */
     function subjectsHere() {
       const taught = DB.where('timetable', { section_id: section }).map(x => x.subject_id);
       const examined = DB.where('exam_schedule', { class_id: classId(), session_id: year }).map(x => x.subject_id);
@@ -405,7 +520,7 @@
       const kids = new Set(studentsIn(section).map(s => s.id));
       const ids = new Set((both.length ? both : examined.length ? examined : taught).concat(DB.where('marks', { exam_type_id: exam, session_id: year }).filter(m => kids.has(m.student_id)).map(m => m.subject_id)));
       const all = DB.live('subjects');
-      return ids.size ? all.filter(s => ids.has(s.id)) : all;
+      return (ids.size ? all.filter(s => ids.has(s.id)) : all).filter(s => teaches(section, s.id));
     }
     /* the newest exam that has been held or marked for this class */
     function latestExam() {
@@ -426,18 +541,21 @@
       const here = new Map(DB.where('marks', { exam_type_id: exam, subject_id: subject, session_id: year }).map(m => [m.student_id, m]));
       for (const s of studentsIn(section)) {
         const old = here.get(s.id);
+        let away = !!(old && old.absent);
         const tag = h('span', { class: 'chip' });
-        const input = h('input', { type: 'text', inputMode: 'decimal', class: 'num', maxLength: 6, value: old ? String(old.score) : '', 'aria-label': s.name, oninput: e => { e.target.value = g.UI.clean('num', e.target.value); grade(); } });
+        const input = h('input', { type: 'text', inputMode: 'decimal', class: 'num', maxLength: 6, value: old && !old.absent ? String(old.score ?? '') : '', disabled: away, 'aria-label': s.name, oninput: e => { e.target.value = g.UI.clean('num', e.target.value); grade(); } });
+        const ab = h('button', { type: 'button', class: 'ab' + (away ? ' on' : ''), 'aria-pressed': String(away), title: t('wasAbsent'), 'aria-label': s.name + ': ' + t('wasAbsent'), onclick: () => { beep('click'); setAway(!away); } }, t('absentShort'));
+        const setAway = v => { away = !!v; ab.classList.toggle('on', away); ab.setAttribute('aria-pressed', String(away)); input.disabled = away; if (away) input.value = ''; grade(); };
         const grade = () => {
           const v = input.value;
           const bad = v !== '' && (Number(v) > max || !/^\d{1,4}(\.\d{1,2})?$/.test(v));
           input.classList.toggle('bad', bad);
-          tag.textContent = v === '' ? '—' : bad ? '⚠️' : C.result([{ score: v, max_marks: max }], DB.all('grades')).grade;
+          tag.textContent = away ? t('absentShort') : v === '' ? '—' : bad ? '⚠️' : C.result([{ score: v, max_marks: max }], DB.all('grades')).grade;
         };
         grade();
-        inputs.push({ s, input, old });
+        inputs.push({ s, input, away: () => away, setAway });
         input.addEventListener('keydown', e => { if (e.key === 'Enter') { const i = inputs.findIndex(x => x.input === input); if (inputs[i + 1]) inputs[i + 1].input.focus(); } });
-        listBox.append(h('div', { class: 'row static' }, avatar(s, '🧒'), h('span', { class: 'grow' }, h('strong', null, s.name), h('small', null, t('rollNo') + ' ' + (s.roll_no || '—'))), input, h('span', { class: 'of' }, '/ ' + max), tag));
+        listBox.append(h('div', { class: 'row static' }, avatar(s, '🧒'), h('span', { class: 'grow' }, h('strong', null, s.name), h('small', null, t('rollNo') + ' ' + (s.roll_no || '—'))), input, h('span', { class: 'of' }, '/ ' + max), ab, tag));
       }
       if (!inputs.length) listBox.append(empty(t('empty')));
     }
@@ -445,21 +563,27 @@
       const max = maxOf();
       if (inputs.some(x => x.input.classList.contains('bad'))) return oops(t('oops'), t('errRange', { min: 0, max }));
       if (DB.remote) await DB.remote.reloadTable('marks');
-      let n = 0;
+      let n = 0, kept = 0;
       await DB.batch(async () => {
         for (const x of inputs) {
-          const v = x.input.value;
+          const v = x.input.value, away = x.away();
           const old = DB.one('marks', { student_id: x.s.id, exam_type_id: exam, subject_id: subject, session_id: year });
-          if (v === '') { if (old && can('marks', 'd')) await DB.remove('marks', old.id, { quiet: true }); continue; }
+          if (v === '' && !away) {
+            /* an emptied box deletes the mark only for someone who may delete */
+            if (old) { if (can('marks', 'd')) await DB.remove('marks', old.id, { quiet: true }); else kept++; }
+            continue;
+          }
           n++;
-          if (old) await DB.update('marks', old.id, { score: Number(v), max_marks: max }, { quiet: true });
-          else await DB.insert('marks', { student_id: x.s.id, exam_type_id: exam, subject_id: subject, score: Number(v), max_marks: max, session_id: year, section_id: x.s.section_id }, { quiet: true });
+          const patch = { score: away ? null : Number(v), max_marks: max, absent: away };
+          if (!old) await DB.insert('marks', Object.assign({ student_id: x.s.id, exam_type_id: exam, subject_id: subject, session_id: year, section_id: x.s.section_id }, patch), { quiet: true });
+          else if (!!old.absent !== away || Number(old.max_marks) !== max || (!away && Number(old.score) !== Number(v))) await DB.update('marks', old.id, patch, { quiet: true });
         }
       });
-      if (!n) return toast(t('saved'), '💾');
+      if (kept) { load(); await tell('🔒', t('marksKept', { n: kept }), t('marksKeptText')); }
+      if (!n) return kept ? undefined : toast(t('saved'), '💾');
       DB.log('marks', 'marks', exam);
       const best = inputs.filter(x => x.input.value !== '').sort((a, b) => Number(b.input.value) - Number(a.input.value))[0];
-      celebrate(t('marksSaved', { n }), t('topper', { name: best.s.name, score: best.input.value }), '🏆');
+      celebrate(t('marksSaved', { n }), best ? t('topper', { name: best.s.name, score: best.input.value }) : '', '🏆');
     }
     const examPick = picker('mExam', t('exam'), exams.map(e => [e.id, tv(e.name)]), exam, v => { exam = v; fillSubjects(); load(); });
     const subjectPick = picker('mSubject', t('subject'), [], '', v => { subject = v; load(); });
@@ -469,92 +593,491 @@
       if (!list.some(s => s.id === subject)) subject = (list[0] || {}).id;
       sel.value = subject || '';
     }
-    const tools = h('div', { class: 'tools' }, sectionPicker(section, v => { section = v; fillSubjects(); load(); }), examPick, subjectPick);
+    const tools = h('div', { class: 'tools' }, sectionPicker(section, v => { section = v; fillSubjects(); load(); }, null, mine), examPick, subjectPick);
     /* marks written in a sheet drop into the boxes below; they are saved with the Save button */
     const upload = () => {
       if (!exam || !subject || !inputs.length) return toast(t('empty'), 'ℹ️');
       beep('click');
       g.Bulk.marks({ name: [sectionName(section), tv((DB.get('subjects', subject) || {}).name), tv((DB.get('exam_types', exam) || {}).name)].join(' '), students: inputs.map(x => x.s), max: maxOf(), fill: (id, text) => {
         const x = inputs.find(y => y.s.id === id);
-        if (x) { x.input.value = text; x.input.dispatchEvent(new Event('input')); }
+        if (!x) return;
+        x.setAway(ABSENT.test(text));
+        if (!ABSENT.test(text)) { x.input.value = text; x.input.dispatchEvent(new Event('input')); }
       } });
     };
     fillSubjects();
     load();
-    shell(root, { title: t('marks'), icon: '💯', hint: t('hintMarks'), body: h('div', { class: 'stack' }, tools, h('div', { class: 'actions start' }, btn('📥', t('marksUpload'), upload, 'soft', { id: 'marksBtn' })), listBox, btn('💾', t('saveMarks'), save, 'primary big sticky', { id: 'saveMarks' })) });
+    shell(root, { title: t('marks'), icon: '💯', hint: t('hintMarks'), body: h('div', { class: 'stack' }, tools,
+      role() === 'teacher' ? h('p', { class: 'note' }, '🔒 ' + t('ownMarksOnly')) : null,
+      h('div', { class: 'actions start' }, btn('📥', t('marksUpload'), upload, 'soft', { id: 'marksBtn' })), listBox, btn('💾', t('saveMarks'), save, 'primary big sticky', { id: 'saveMarks' })) });
   }
 
   /* ---------- report cards ---------- */
+  /* the class a child was in that year: written when they were moved up, else on their marks */
+  const sectionThen = (s, year) => {
+    const e = DB.where('enrolments', { student_id: s.id, session_id: year })[0];
+    if (e && e.section_id) return e.section_id;
+    const m = DB.where('marks', { student_id: s.id, session_id: year }).find(x => x.section_id);
+    return m ? m.section_id : s.section_id;
+  };
+  /* every subject of a class for one exam: its date sheet, else whatever this class has been marked in this year,
+     else its timetable. So a subject that has no marks yet shows as missing instead of dropping off. */
+  function examSubjects(section, year, exam) {
+    const classId = (DB.get('sections', section) || {}).class_id;
+    const marked = DB.where('marks', { session_id: year }).filter(m => m.section_id === section);
+    const scheduled = DB.where('exam_schedule', { class_id: classId, session_id: year, exam_type_id: exam }).map(x => x.subject_id);
+    const ids = new Set(scheduled.length ? scheduled.concat(marked.filter(m => m.exam_type_id === exam).map(m => m.subject_id)) : marked.map(m => m.subject_id));
+    if (!ids.size) DB.where('timetable', { section_id: section }).forEach(x => ids.add(x.subject_id));
+    return Sc.sortRows('subjects', DB.all('subjects').filter(x => ids.has(x.id)));
+  }
+
+  /* the class teacher and the office write one line about each child, printed on the report card */
+  function remarkSheet(section, year) {
+    const mayWrite = can('remarks', 'c') && teaches(section);
+    const inputs = [];
+    const list = h('div', { class: 'rows' }, studentsIn(section).map(s => {
+      const old = DB.where('remarks', { student_id: s.id, session_id: year })[0];
+      const input = h('input', { type: 'text', class: 'line', maxLength: 200, value: old ? old.note || '' : '', 'aria-label': s.name, disabled: !mayWrite, oninput: e => { e.target.value = g.UI.clean('text', e.target.value); } });
+      inputs.push({ s, old, input });
+      return h('label', { class: 'row static remarkrow' }, h('strong', null, s.name), input);
+    }));
+    modal({ icon: '✍️', title: t('remarks') + ' · ' + sectionName(section), wide: true, body: inputs.length ? list : empty(t('empty')), actions: [
+      { icon: '↩️', label: t('close') },
+      mayWrite && inputs.length ? { icon: '💾', label: t('save'), kind: 'primary', id: 'remarkSave', run: async () => {
+        await DB.batch(async () => {
+          for (const x of inputs) {
+            const note = x.input.value.trim();
+            if (!note && x.old) { if (can('remarks', 'd')) await DB.remove('remarks', x.old.id, { quiet: true }); }
+            else if (note && !x.old) await DB.insert('remarks', { student_id: x.s.id, session_id: year, note }, { quiet: true });
+            else if (note && note !== x.old.note) await DB.update('remarks', x.old.id, { note }, { quiet: true });
+          }
+        });
+        DB.log('update', 'remarks', '');
+        saved();
+      } } : null
+    ].filter(Boolean) });
+  }
+
   function reportcard(root) {
     if (['parent', 'student'].includes(role())) return childChooser(root, 'marks', t('reportCard'), '📄');
     const had = markedYears();
     let year = had.some(y => y.id === yearId()) ? yearId() : (had[0] || {}).id;
     let section = defaultSection(), exam, book = new Map();
-    const box = h('div'), examBox = h('div');
-    const ranked = () => classList(section, year, book).map(s => ({ s, r: C.result(book.get(s.id) || [], DB.all('grades')) })).sort((a, b) => b.r.percent - a.r.percent);
+    const box = h('div'), examBox = h('div'), extra = h('div', { class: 'actions start' });
+    /* one exam, or the whole year together */
+    const marksOf = s => (exam === 'year' ? DB.where('marks', { student_id: s.id, session_id: year }) : book.get(s.id) || []);
+    const ranked = () => classList(section, year, exam === 'year' ? new Map(studentsIn(section).map(s => [s.id, DB.where('marks', { student_id: s.id, session_id: year })])) : book)
+      .map(s => ({ s, r: C.result(marksOf(s), DB.all('grades')) })).sort((a, b) => b.r.percent - a.r.percent);
+    /* subjects nobody has entered yet for some children */
+    function missing(people) {
+      const exams = exam === 'year' ? markedExams(year).map(e => e.id) : [exam];
+      const count = new Map();
+      for (const e of exams) for (const x of examSubjects(section, year, e)) {
+        const n = people.filter(p => !DB.where('marks', { student_id: p.id, session_id: year, exam_type_id: e, subject_id: x.id }).length).length;
+        if (n) count.set(x.id, (count.get(x.id) || 0) + n);
+      }
+      return [...count].map(([id, n]) => tv((DB.get('subjects', id) || {}).name) + ' (' + n + ')');
+    }
     function draw() {
-      book = markBook(year, exam);
+      book = exam === 'year' ? new Map() : markBook(year, exam);
       clear(box);
+      clear(extra).append(can('remarks', 'r') && section ? btn('✍️', t('remarks'), () => remarkSheet(section, year), 'soft', { id: 'remarkBtn' }) : '');
       const rows = ranked().filter(x => x.r.max);
       if (!rows.length) return box.append(empty(t('noMarks')));
+      const gaps = missing(rows.map(x => x.s));
+      if (gaps.length) box.append(h('p', { class: 'note warn' }, '⚠️ ' + t('notEnteredYet') + ' ' + gaps.join(', ')));
       box.append(h('div', { class: 'rows' }, rows.map((x, i) => h('button', { type: 'button', class: 'row', onclick: () => g.Print.reportCards([x.s], exam, year) },
         h('span', { class: 'avatar', 'aria-hidden': 'true' }, ['🥇', '🥈', '🥉'][i] || String(i + 1)), h('span', { class: 'grow' }, h('strong', null, x.s.name), h('small', null, x.r.got + ' / ' + x.r.max)),
         h('span', { class: 'chip ok' }, x.r.percent + '%'), h('span', { class: 'chip' }, x.r.grade)))));
     }
     function exams() {
       const list = markedExams(year);
-      if (!list.some(e => e.id === exam)) exam = (list[list.length - 1] || {}).id;
-      clear(examBox).append(picker('rcExam', t('exam'), list.map(e => [e.id, tv(e.name)]), exam, v => { exam = v; draw(); }));
+      if (exam !== 'year' && !list.some(e => e.id === exam)) exam = (list[list.length - 1] || {}).id;
+      clear(examBox).append(picker('rcExam', t('exam'), list.map(e => [e.id, tv(e.name)]).concat(list.length ? [['year', t('fullYear')]] : []), exam, v => { exam = v; draw(); }));
       draw();
     }
     exams();
     shell(root, { title: t('reportCard'), icon: '📄', body: h('div', { class: 'stack' },
       h('div', { class: 'tools' }, had.length > 1 ? yearPicker('rcYear', year, v => { year = v; exams(); }) : null, sectionPicker(section, v => { section = v; draw(); }, 'rcSection'), examBox),
-      box, btn('🖨️', t('printAll'), () => g.Print.reportCards(ranked().filter(x => x.r.max).map(x => x.s), exam, year), 'soft big')) });
+      extra, box, btn('🖨️', t('printAll'), () => g.Print.reportCards(ranked().filter(x => x.r.max).map(x => x.s), exam, year), 'soft big')) });
   }
 
-  /* ---------- move a class up ---------- */
+  /* ---------- a new school year ---------- */
+  const sessionsByDate = () => DB.live('sessions').slice().sort((a, b) => String(a.start_date).localeCompare(String(b.start_date)));
+  const yearAfter = y => sessionsByDate().find(x => String(x.start_date) > String(y.start_date)) || null;
+  const yearBefore = y => sessionsByDate().filter(x => String(x.start_date) < String(y.start_date)).pop() || null;
+  const planOf = (student, session) => DB.where('enrolments', { student_id: student, session_id: session })[0] || null;
+  const oneLater = d => (Number(String(d).slice(0, 4)) + 1) + String(d).slice(4);
+
+  /* a new year starts with the fee rates of the year before, to be changed there without touching old bills */
+  async function copyRates(session) {
+    if (DB.where('fee_structure', { session_id: session.id }).length) return;
+    const from = sessionsByDate().filter(y => y.start_date < session.start_date).reverse().find(y => DB.where('fee_structure', { session_id: y.id }).length);
+    const rows = from ? DB.where('fee_structure', { session_id: from.id }) : DB.all('fee_structure').filter(r => !r.session_id);
+    for (const r of rows) if (r.active !== false) await DB.insert('fee_structure', { class_id: r.class_id, fee_head_id: r.fee_head_id, amount: r.amount, session_id: session.id }, { quiet: true });
+  }
+  /* discounts go along too, for children who have none in the new year yet */
+  async function copyConcessions(session, from) {
+    const have = new Set(DB.where('concessions', { session_id: session.id }).map(c => c.student_id));
+    for (const c of DB.where('concessions', { session_id: from.id })) {
+      if (c.active !== false && !have.has(c.student_id)) await DB.insert('concessions', { student_id: c.student_id, amount: c.amount, reason: c.reason, session_id: session.id }, { quiet: true });
+    }
+  }
+  async function makeNextSession(now) {
+    const start = oneLater(now.start_date), y = Number(start.slice(0, 4));
+    const rec = await DB.insert('sessions', { name: y + '-' + String(y + 1).slice(2), start_date: start, end_date: oneLater(now.end_date), is_current: false });
+    await copyRates(rec);
+    return rec;
+  }
+  /* Makes a year the running one. Where everyone is now is written down first; then everyone goes where
+     the list of that year says (moved up, stays, or passed out). Making the earlier year current again
+     brings everyone back. Returns how many children moved. */
+  async function startSession(id) {
+    const target = DB.get('sessions', id);
+    if (!target) return 0;
+    const prev = DB.live('sessions').find(y => y.is_current && y.id !== id) || null;
+    if (DB.remote) for (const table of ['enrolments', 'students', 'fee_structure', 'concessions', 'certificates']) await DB.remote.reloadTable(table);
+    let moved = 0;
+    await DB.batch(async () => {
+      if (prev) {
+        const known = new Set(DB.where('enrolments', { session_id: prev.id }).map(e => e.student_id));
+        const tc = new Set(DB.live('certificates').filter(c => c.kind === 'tc' && String(c.left_date || c.date) >= prev.start_date).map(c => c.student_id));
+        const fresh = DB.all('students').filter(x => x.section_id && (x.active !== false || tc.has(x.id)) && !known.has(x.id)).map(x => ({ student_id: x.id, session_id: prev.id, section_id: x.section_id }));
+        if (fresh.length) await DB.insertMany('enrolments', fresh);
+      }
+      await copyRates(target);
+      if (prev && prev.start_date < target.start_date) await copyConcessions(target, prev);
+      const there = new Map(DB.where('enrolments', { session_id: target.id }).map(e => [e.student_id, e.section_id]));
+      const before = new Map(prev ? DB.where('enrolments', { session_id: prev.id }).map(e => [e.student_id, e.section_id]) : []);
+      for (const x of DB.all('students')) {
+        if (!there.has(x.id)) continue;
+        const to = there.get(x.id);
+        if (to) {
+          const patch = {};
+          if (x.section_id !== to) patch.section_id = to;
+          /* someone who had passed out comes back when the earlier year is made current again */
+          if (x.active === false && before.has(x.id) && !before.get(x.id)) patch.active = true;
+          if (Object.keys(patch).length) { await DB.update('students', x.id, patch, { quiet: true }); moved++; }
+        } else if (x.active !== false) { await DB.update('students', x.id, { active: false }, { quiet: true }); moved++; }
+      }
+      for (const y of DB.all('sessions')) if (y.id !== id && y.is_current) await DB.update('sessions', y.id, { is_current: false }, { quiet: true });
+      if (!DB.get('sessions', id).is_current) await DB.update('sessions', id, { is_current: true }, { quiet: true });
+    });
+    DB.setYear(id);
+    return moved;
+  }
+
+  /* Next year's list is made class by class, the highest first. Nothing changes until that year is started,
+     so this year's fees stay as they are, and the list can be taken back. */
   function promote(root) {
+    const now = currentSession();
+    if (!now) return shell(root, { title: t('promotion'), icon: '🎓', body: empty(t('addFirst', { what: t('sessions') })) });
     const classes = Sc.sortRows('classes', DB.live('classes').slice());
-    let from = (sections()[0] || {}).id, to = '';
-    const listBox = h('div', { class: 'rows' });
-    const toWrap = h('div');
-    const nextFor = id => {
+    const rank = s => classes.findIndex(c => c.id === s.class_id);
+    const order = sections().slice().sort((a, b) => rank(b) - rank(a) || String(a.name).localeCompare(String(b.name)));
+    let next = yearAfter(now), from = (order.find(s => studentsIn(s.id).length) || order[0] || {}).id, to = '';
+    const box = h('div', { class: 'stack' });
+    const planned = id => !!next && studentsIn(id).some(s => planOf(s.id, next.id));
+    const nextSection = id => {
       const s = DB.get('sections', id);
       if (!s) return '';
-      const i = classes.findIndex(c => c.id === s.class_id);
-      const next = classes[i + 1];
-      if (!next) return 'out';
-      const target = sections().filter(x => x.class_id === next.id);
-      return (target.find(x => x.name === s.name) || target[0] || {}).id || '';
+      const higher = classes[rank(s) + 1];
+      if (!higher) return 'out';
+      const there = sections().filter(x => x.class_id === higher.id);
+      return (there.find(x => x.name === s.name) || there[0] || {}).id || '';
     };
+    const label = id => (!id || id === 'out' ? '🎓 ' + t('passedOut') : sectionName(id));
     function draw() {
-      to = nextFor(from);
-      clear(toWrap).append(picker('promoteTo', t('moveTo'), sections().filter(s => s.id !== from).map(s => [s.id, title('sections', s)]).concat([['out', '🎓 ' + t('passedOut')]]), to, v => { to = v; }));
-      clear(listBox);
-      for (const s of studentsIn(from)) listBox.append(h('label', { class: 'row static check' }, h('input', { type: 'checkbox', checked: true, value: s.id }), h('span', { class: 'grow' }, h('strong', null, s.name), h('small', null, t('admNo') + ' ' + s.adm_no))));
-      if (!listBox.children.length) listBox.append(empty(t('empty')));
+      clear(box);
+      const before = yearBefore(now);
+      if (!next) {
+        box.append(h('p', { class: 'note' }, t('noNextYear')), can('sessions', 'c') ? btn('➕', t('makeNextYear'), async () => { next = await makeNextSession(now); saved(); draw(); }, 'primary big', { id: 'makeYear' }) : '');
+      } else {
+        const kids = studentsIn(from), checks = [];
+        const moving = kids.map(s => planOf(s.id, next.id)).filter(p => p && p.section_id !== from).map(p => p.section_id || 'out');
+        to = moving[0] || nextSection(from);
+        const summary = h('p', { class: 'count', 'aria-live': 'polite' });
+        const sum = () => { const up = checks.filter(c => c.checked).length; summary.textContent = t('promoteSum', { up, cls: label(to), stay: checks.length - up }); };
+        const rows = kids.map(s => {
+          const plan = planOf(s.id, next.id);
+          const tick = h('input', { type: 'checkbox', checked: plan ? plan.section_id !== from : true, value: s.id, onchange: sum });
+          checks.push(tick);
+          return h('label', { class: 'row static check' }, tick, h('span', { class: 'grow' }, h('strong', null, s.name), h('small', null, t('admNo') + ' ' + s.adm_no)),
+            plan ? h('span', { class: 'chip ok' }, plan.section_id === from ? '✅ ' + t('staysBack') : '✅ → ' + label(plan.section_id)) : null);
+        });
+        sum();
+        box.append(
+          h('p', { class: 'note' }, '📅 ' + now.name + ' → ' + next.name + '. ' + t('untickStays')),
+          h('div', { class: 'tools' }, picker('promoteFrom', t('class'), order.map(s => [s.id, (planned(s.id) ? '✅ ' : '') + title('sections', s)]), from, v => { from = v; draw(); }),
+            picker('promoteTo', t('moveTo'), sections().filter(s => s.id !== from).map(s => [s.id, title('sections', s)]).concat([['out', '🎓 ' + t('passedOut')]]), to, v => { to = v; sum(); })),
+          h('div', { class: 'rows' }, rows.length ? rows : empty(t('empty'))), rows.length ? summary : '',
+          rows.length ? btn('💾', t('savePlan'), () => keep(kids, checks), 'primary big', { id: 'promoteBtn' }) : '',
+          planned(from) ? btn('↩️', t('undoPlan'), () => undo(kids), 'soft', { id: 'undoPlan' }) : '',
+          btn('▶️', t('startYear', { name: next.name }), start, 'soft big', { id: 'startYear' }));
+      }
+      /* the last change of year can be taken back */
+      if (before && DB.where('enrolments', { session_id: before.id }).length && can('sessions', 'u')) {
+        box.append(btn('⏪', t('backToYear', { name: before.name }), () => goBack(before), 'soft', { id: 'backYear' }));
+      }
     }
-    async function go() {
-      const ids = [...listBox.querySelectorAll('input:checked')].map(i => i.value);
-      if (!ids.length || !to) return oops(t('oops'), t('chooseStudents'));
-      if (!(await confirm(t('promoteAsk', { n: ids.length }), t('promoteText'), { icon: '🎓' }))) return;
+    async function keep(kids, checks) {
+      const up = checks.filter(c => c.checked).map(c => c.value);
+      if (up.length && !to) return oops(t('oops'), t('chooseStudents'));
+      if (!(await confirm(t('promoteAsk', { n: up.length }), t('promoteText', { name: next.name }), { icon: '🎓' }))) return;
       await DB.batch(async () => {
-        for (const id of ids) {
-          if (to === 'out') await DB.setActive('students', id, false);
-          else await DB.update('students', id, { section_id: to }, { quiet: true });
+        for (const s of kids) {
+          if (!planOf(s.id, now.id)) await DB.insert('enrolments', { student_id: s.id, session_id: now.id, section_id: from }, { quiet: true });
+          const section_id = up.includes(s.id) ? (to === 'out' ? '' : to) : from;
+          const old = planOf(s.id, next.id);
+          if (old) await DB.update('enrolments', old.id, { section_id }, { quiet: true });
+          else await DB.insert('enrolments', { student_id: s.id, session_id: next.id, section_id }, { quiet: true });
         }
       });
       DB.log('promote', 'students', from);
-      celebrate(t('promoted', { n: ids.length }), '', '🎓');
+      celebrate(t('planSaved', { n: kids.length }), t('planSavedText', { name: next.name }), '🎓');
+      const rest = order.find(s => studentsIn(s.id).length && !planned(s.id));
+      if (rest) from = rest.id;
       draw();
     }
+    async function undo(kids) {
+      if (!(await confirm(t('undoPlanAsk', { cls: sectionName(from) }), t('undoPlanText'), { icon: '↩️', danger: true }))) return;
+      await DB.batch(async () => { for (const s of kids) { const p = planOf(s.id, next.id); if (p) await DB.remove('enrolments', p.id, { quiet: true }); } });
+      DB.log('update', 'enrolments', from);
+      saved(); draw();
+    }
+    async function start() {
+      const waiting = DB.live('students').filter(s => !planOf(s.id, next.id)).length;
+      const early = next.start_date > U.today() ? t('yearBeginsOn', { name: next.name, date: g.I18N.date(next.start_date) }) + ' ' : '';
+      if (!(await confirm(t('startYearAsk', { name: next.name }), early + (waiting ? t('startYearLeft', { n: waiting }) + ' ' : '') + t('startYearText'), { icon: '▶️', danger: true }))) return;
+      const n = await startSession(next.id);
+      DB.log('promote', 'sessions', next.id);
+      celebrate(t('yearStarted', { name: next.name }), t('promoted', { n }), '🎉');
+      promote(root);
+    }
+    async function goBack(before) {
+      if (!(await confirm(t('backYearAsk', { name: before.name }), t('backYearText'), { icon: '⏪', danger: true }))) return;
+      await startSession(before.id);
+      DB.log('promote', 'sessions', before.id);
+      saved();
+      promote(root);
+    }
     draw();
-    shell(root, { title: t('promotion'), icon: '🎓', hint: t('hintPromote'), body: h('div', { class: 'stack' },
-      h('div', { class: 'tools' }, sectionPicker(from, v => { from = v; draw(); }, 'promoteFrom'), toWrap), listBox, btn('🎓', t('promotion'), go, 'primary big', { id: 'promoteBtn' })) });
+    shell(root, { title: t('promotion'), icon: '🎓', hint: t('hintPromote'), body: box });
   }
 
   /* ---------- fees ---------- */
+  /* the next day on which a fee falls due, when the school has set one */
+  function payBy() {
+    const day = Number(DB.school().fee_due_day);
+    if (!day) return '';
+    const now = new Date();
+    return U.ymd(new Date(now.getFullYear(), now.getMonth() + (now.getDate() > day ? 1 : 0), day));
+  }
+  const upiLink = (s, amount) => 'upi://pay?cu=INR&pa=' + encodeURIComponent(DB.school().upi_id) + '&pn=' + encodeURIComponent(DB.school().name) + '&am=' + amount + '&tn=' + encodeURIComponent('Fees ' + s.adm_no + ' ' + s.name);
+  function upiBox(s, amount, after) {
+    const id = DB.school().upi_id;
+    if (!id || amount <= 0) return null;
+    return h('div', { class: 'note upi' }, h('p', null, '📲 ' + t('payByUpi') + ': ', h('b', { class: 'sel' }, id)),
+      h('div', { class: 'actions start' }, h('a', { class: 'btn wa', href: upiLink(s, amount) }, icon('📲'), h('span', null, t('payNowUpi', { amount: money(amount) }))),
+        btn('🔳', t('showQr'), () => showQr(s, amount), 'soft', { id: 'qrBtn' }),
+        btn('📋', t('copy'), () => { if (navigator.clipboard) navigator.clipboard.writeText(id).then(() => toast(t('copied'), '📋'), () => {}); }, 'soft')),
+      h('p', { class: 'small' }, t('upiAfter')),
+      can('claims', 'c') ? h('div', { class: 'actions start' }, btn('✅', t('iHavePaid'), () => sendClaim(s, amount, after), 'primary', { id: 'paidBtn' })) : null);
+  }
+  /* for paying with another phone, or from a computer */
+  function showQr(s, amount) {
+    modal({ icon: '📲', title: money(amount), body: h('div', { class: 'qrbox' }, h('img', { class: 'qr', src: g.QR.src(upiLink(s, amount)), alt: t('showQr') }),
+      h('p', null, t('scanQr')), h('p', null, h('b', { class: 'sel' }, DB.school().upi_id))), actions: [{ icon: '👍', label: t('ok'), kind: 'primary' }] });
+  }
+
+  /* ---------- "I have paid": the family sends the UPI number, the office looks in the bank ---------- */
+  const claimField = n => S.E.claims.fields.find(f => f.n === n);
+  const byDate = (a, b) => b.date.localeCompare(a.date) || String(b.created_at || '').localeCompare(String(a.created_at || ''));
+  const waiting = () => DB.all('claims').filter(c => c.status === 'pending').sort((a, b) => byDate(b, a));
+  const CLAIM = { pending: ['⏳', 'warn'], received: ['✅', 'ok'], rejected: ['❌', 'off'] };
+  const claimChip = c => h('span', { class: 'chip ' + CLAIM[c.status][1] }, CLAIM[c.status][0] + ' ' + t('o_' + c.status));
+
+  function sendClaim(s, amount, after) {
+    const mine = () => DB.all('claims').filter(c => c.student_id === s.id);
+    if (mine().filter(c => c.status === 'pending').length >= 3) return oops(t('oops'), t('claimTooMany'));
+    const f = form(['amount', 'utr', 'date'].map(claimField), { amount, date: U.today() }, { isNew: false });
+    const key = U.uid(); /* one form, one message: a second tap cannot send it twice */
+    const m = modal({ icon: '✅', title: t('iHavePaid'), body: h('div', null, h('p', { class: 'note' }, t('utrHelp')), f.el), actions: [
+      { icon: '↩️', label: t('cancel') },
+      { icon: '📨', label: t('sendToOffice'), kind: 'primary', id: 'claimSend', run: async () => {
+        f.refresh();
+        if (!f.ok) { beep('err'); return false; }
+        const v = f.values(), used = () => { f.setError('utr', t('utrUsed')); beep('err'); return false; };
+        if (DB.all('claims').some(c => c.utr === v.utr && c.status !== 'rejected')) return used();
+        try { await DB.insert('claims', Object.assign({ id: key, student_id: s.id, status: 'pending' }, v)); }
+        catch (e) { if (e.code === '23505' && !/_pkey/.test(e.raw || '')) return used(); throw e; }
+        m.close();
+        celebrate(t('claimSent'));
+        if (after) after();
+        return false;
+      } }] });
+    const ok = m.box.querySelector('#claimSend');
+    f.onchange = v => { ok.disabled = !v; };
+    ok.disabled = !f.ok;
+  }
+
+  /* the family's own list: what was sent, and what the office found */
+  function myClaims(s) {
+    const list = DB.where('claims', { student_id: s.id }).slice().sort(byDate).slice(0, 5);
+    if (!list.length) return null;
+    return h('section', { class: 'stack' }, h('h3', null, '📲 ' + t('onlinePays')), h('div', { class: 'rows' }, list.map(c => {
+      const pay = c.status === 'received' && DB.get('payments', c.payment_id);
+      const sub = 'UTR ' + c.utr + ' · ' + g.I18N.date(c.date) + (pay ? ' · ' + pay.receipt_no : '') + (c.status === 'rejected' && c.reason ? ' · ' + c.reason : '');
+      return h(pay ? 'button' : 'div', Object.assign({ class: 'row', 'data-claim': c.id }, pay ? { type: 'button', onclick: () => { beep('click'); g.Print.receipt(pay); } } : {}),
+        h('span', { class: 'avatar', 'aria-hidden': 'true' }, CLAIM[c.status][0]), h('span', { class: 'grow' }, h('strong', null, money(c.amount)), h('small', null, sub)), claimChip(c));
+    })));
+  }
+
+  /* a receipt that may already answer this payment: the same child and money, a few days around */
+  function sameReceipt(c) {
+    const linked = new Set(DB.all('claims').map(x => x.payment_id).filter(Boolean));
+    return DB.all('payments').find(p => p.student_id === c.student_id && !p.cancelled && Number(p.amount) === Number(c.amount) && p.id !== c.id && !linked.has(p.id) &&
+      Math.abs(Date.parse(p.date) - Date.parse(c.date)) <= 7 * 864e5) || null;
+  }
+  /* the receipt takes the number of the message it answers, so it can never be made twice */
+  async function receiptFor(c) {
+    const had = DB.get('payments', c.id);
+    if (had) return had;
+    try {
+      return await DB.insertNumbered('payments', 'receipt_no', () => Sc.nextNo('payments', 'receipt_no', 'R-', 5),
+        { id: c.id, student_id: c.student_id, date: c.date, amount: Number(c.amount), mode: 'upi', note: 'UPI ' + c.utr, for_month: c.date.slice(0, 7), cancelled: false });
+    } catch (e) {
+      if (e.code === '23505' && DB.remote) { await DB.remote.reloadTable('payments'); const now = DB.get('payments', c.id); if (now) return now; }
+      throw e;
+    }
+  }
+  const settle = (c, pay) => DB.update('claims', c.id, { status: 'received', payment_id: pay.id, decided_by: Auth.user.name });
+  /* online, another person may have answered it a minute ago */
+  async function fresh(c) {
+    if (DB.remote) await Promise.all(['claims', 'payments'].map(x => DB.remote.reloadTable(x)));
+    const now = DB.get('claims', c.id);
+    return now && now.status === 'pending' ? now : null;
+  }
+
+  /* the same money already has a receipt: join them, or make another */
+  const askSame = p => new Promise(done => {
+    let answer = null;
+    modal({ icon: '⚠️', title: t('sameMoneyAsk'), body: h('p', null, t('maybeDone', { amount: money(p.amount), no: p.receipt_no, date: g.I18N.date(p.date) })), onClose: () => done(answer), actions: [
+      { icon: '↩️', label: t('cancel') },
+      { icon: '🔗', label: t('sameMoney'), kind: 'primary', id: 'sameBtn', run: () => { answer = 'same'; } },
+      { icon: '🧾', label: t('newReceipt'), id: 'newReceiptBtn', run: () => { answer = 'new'; } }] });
+  });
+
+  async function receiveClaim(claim, after) {
+    const c = await fresh(claim);
+    if (!c) { toast(t('claimGone'), 'ℹ️'); if (after) after(); return; }
+    const same = !DB.get('payments', c.id) && sameReceipt(c);
+    let answer = 'new';
+    if (same) answer = await askSame(same);
+    if (!answer) return;
+    const pay = answer === 'same' ? same : await receiptFor(c);
+    await settle(c, pay);
+    const s = DB.get('students', c.student_id) || {}, gd = DB.get('guardians', s.guardian_id);
+    beep('win'); confetti();
+    modal({ icon: '💰', title: t('received', { amount: money(pay.amount) }), fun: 'bounce', focusAction: true,
+      body: h('div', null, h('p', null, s.name + ' · ' + pay.receipt_no), gd && gd.mobile ? waButton(gd.mobile, t('msgReceipt', { name: s.name, amount: money(pay.amount), no: pay.receipt_no, school: DB.school().name })) : null),
+      actions: [{ icon: '🖨️', label: t('print'), kind: 'soft', run: () => { g.Print.receipt(pay); return false; } }, { icon: '👍', label: t('ok'), kind: 'primary', id: 'claimOk' }] });
+    if (after) after();
+  }
+
+  function rejectClaim(claim, after) {
+    const f = form([Object.assign({}, claimField('reason'), { r: 1 })], { reason: t('notInBank') }, { isNew: false });
+    const m = modal({ icon: '❌', title: t('notFoundBtn') + ' · ' + money(claim.amount), body: h('div', null, h('p', null, t('whyNot')), f.el), actions: [
+      { icon: '↩️', label: t('cancel') },
+      { icon: '❌', label: t('notFoundBtn'), kind: 'danger', id: 'rejectSave', run: async () => {
+        f.refresh();
+        if (!f.ok) { beep('err'); return false; }
+        const c = await fresh(claim);
+        if (c) await DB.update('claims', c.id, { status: 'rejected', reason: f.values().reason, decided_by: Auth.user.name });
+        else toast(t('claimGone'), 'ℹ️');
+        m.close();
+        if (after) after();
+        return false;
+      } }] });
+  }
+
+  function claimCard(c, after) {
+    const s = DB.get('students', c.student_id) || {}, same = sameReceipt(c);
+    return h('article', { class: 'panel claim', 'data-claim': c.id },
+      h('div', { class: 'claimhead' }, avatar(s, '🧒'), h('span', { class: 'grow' }, h('strong', null, s.name || '—'), h('small', null, [sectionName(s.section_id), s.adm_no].filter(Boolean).join(' · '))), h('b', { class: 'sum-big' }, money(c.amount))),
+      h('p', null, 'UTR ', h('b', { class: 'sel' }, c.utr), ' · ' + g.I18N.date(c.date)),
+      same ? h('p', { class: 'note warn' }, '⚠️ ' + t('maybeDone', { amount: money(same.amount), no: same.receipt_no, date: g.I18N.date(same.date) })) : null,
+      h('div', { class: 'actions start' }, btn('✅', t('o_received'), () => receiveClaim(c, after), 'primary', { 'data-receive': c.id }),
+        btn('❌', t('notFoundBtn'), () => rejectClaim(c, after), 'soft', { 'data-reject': c.id })));
+  }
+
+  /* a line of the statement that carries the UPI number and the same amount */
+  function inStatement(rows, list) {
+    const amountOf = x => Number(String(x).replace(/inr|rs\.?|₹|,|\s|cr\.?$/gi, ''));
+    return list.filter(c => {
+      const utr = new RegExp('(^|\\D)' + c.utr + '(\\D|$)');
+      return rows.some(row => row.some(cell => utr.test(cell)) && row.some(cell => cell !== '' && !utr.test(cell) && amountOf(cell) === Number(c.amount)));
+    });
+  }
+
+  /* shown to the office wherever fees are looked after */
+  function claimsNudge() {
+    const n = waiting().length;
+    if (!n || !can('claims', 'u') || DB.pastYear()) return null;
+    return h('section', { class: 'panel nudge' }, h('p', null, icon('📲'), ' ', t('claimsWaiting', { n })), btn('👀', t('checkNow'), () => g.App.go('do-claims'), 'primary', { id: 'claimsNudge' }));
+  }
+
+  let claimsRead = 0;
+  function claims(root) {
+    const box = h('div', { class: 'stack' }), found = h('div', { class: 'stack', 'aria-live': 'polite' });
+    const file = h('input', { id: 'bankFile', type: 'file', accept: '.csv,.xlsx,.txt,text/csv', class: 'hide', tabIndex: -1 });
+    file.addEventListener('change', () => { const f = file.files[0]; file.value = ''; if (f) check(f); });
+    async function check(f) {
+      let rows;
+      try { rows = await g.Bulk.readTable(f); }
+      catch (e) { clear(found).append(h('p', { class: 'note warn', role: 'alert' }, '⚠️ ' + (e.key ? t(e.key, e.vars) : t('errFile')))); return; }
+      const list = waiting(), hits = inStatement(rows, list);
+      clear(found).append(h('section', { class: 'panel' }, h('p', null, h('b', null, '📄 ' + t('foundInBank', { n: hits.length, total: list.length }))),
+        hits.length ? h('ul', { class: 'plain' }, hits.map(c => h('li', null, ((DB.get('students', c.student_id) || {}).name || '—') + ' · ' + money(c.amount) + ' · UTR ' + c.utr))) : null,
+        hits.length ? h('div', { class: 'actions start' }, btn('✅', t('receiveAll', { n: hits.length }), () => receiveAll(hits), 'primary', { id: 'receiveAll' })) : null));
+    }
+    /* one at a time; a payment that may already have a receipt is left for a person to look at */
+    async function receiveAll(hits) {
+      let done = 0;
+      for (const hit of hits) {
+        const c = await fresh(hit);
+        if (!c || (!DB.get('payments', c.id) && sameReceipt(c))) continue;
+        await settle(c, await receiptFor(c));
+        done++;
+      }
+      clear(found);
+      draw();
+      beep('win'); confetti();
+      celebrate(t('receiptsMade', { n: done }), done < hits.length ? t('lookAtRest', { n: hits.length - done }) : '');
+    }
+    function draw() {
+      const list = waiting();
+      const done = DB.all('claims').filter(c => c.status !== 'pending').sort(byDate);
+      clear(box).append(...[
+        list.length ? h('div', { class: 'actions' }, file, btn('📄', t('bankFile'), () => file.click(), 'soft', { id: 'bankBtn' })) : null,
+        list.length ? h('p', { class: 'claimhelp' }, t('bankFileHelp')) : null,
+        found,
+        list.length ? h('div', { class: 'claims' }, list.map(c => claimCard(c, draw))) : empty(t('noClaims'), '👍'),
+        done.length ? h('h3', null, '🗂️ ' + t('decided')) : null,
+        done.length ? Sc.paged(done, c => h('button', { type: 'button', class: 'row', onclick: () => { beep('click'); g.App.go('student-' + c.student_id + '-fees'); } },
+          h('span', { class: 'avatar', 'aria-hidden': 'true' }, CLAIM[c.status][0]),
+          h('span', { class: 'grow' }, h('strong', null, ((DB.get('students', c.student_id) || {}).name || '—') + ' · ' + money(c.amount)), h('small', null, 'UTR ' + c.utr + ' · ' + g.I18N.date(c.date) + (c.decided_by ? ' · ' + c.decided_by : ''))),
+          claimChip(c)), 20) : null].filter(Boolean));
+    }
+    draw();
+    shell(root, { title: t('onlinePays'), icon: '📲', hint: t('claimsHint'), body: box });
+    /* what families sent after this person signed in */
+    if (DB.remote && Date.now() - claimsRead > 15000) {
+      claimsRead = Date.now();
+      Promise.all(['claims', 'payments'].map(x => DB.remote.reloadTable(x))).then(() => { if (box.isConnected) draw(); }, () => {});
+    }
+  }
+
   function feeView(s, repaint) {
     const past = DB.pastYear();
     if (past) {
@@ -565,15 +1088,22 @@
         h('h3', null, '🧾 ' + t('receipts') + ' · ' + past.name),
         list.length ? h('div', { class: 'rows' }, list.map(p => Sc.rowCard('payments', p, () => Sc.detail('payments', p, repaint)))) : empty(t('noPayments')));
     }
-    const l = Fees.ledger(s);
+    const l = Fees.ledger(s), due = payBy(), fine = Number(DB.school().late_fee);
     const rows = l.lines.map(x => h('tr', null, h('td', null, tv(x.head)), h('td', null, money(x.amount) + ' × ' + x.times), h('td', null, money(x.total))));
+    const sums = (l.carried ? [['previousDue', l.carried]] : []).concat([['totalDue', l.due], ['concession', l.concession], ['paid', l.paid], ['balance', l.balance]]);
+    const remind = t('msgFee', { name: s.name, amount: money(l.balance), school: DB.school().name }) + (DB.school().upi_id ? ' UPI: ' + DB.school().upi_id : '');
     return h('div', { class: 'stack' },
-      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, h('th', null, t('feeHead')), h('th', null, t('amount')), h('th', null, t('total')))), h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colSpan: 3 }, l.tc ? t('o_tc') + ' · ' + g.I18N.date(l.tc) : t('noFeeSet')))))),
-      h('dl', { class: 'sum' }, [['totalDue', l.due], ['concession', l.concession], ['paid', l.paid], ['balance', l.balance]].map(([k, v]) => h('div', { class: k }, h('dt', null, t(k)), h('dd', null, money(v))))),
+      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, h('th', null, t('feeHead')), h('th', null, t('amount')), h('th', null, t('total')))), h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colSpan: 3 }, l.tc ? t('o_tc') + ' · ' + g.I18N.date(l.tc) : (DB.year() || {}).start_date > U.today() ? t('feesStartOn', { date: g.I18N.date(DB.year().start_date) }) : t('noFeeSet')))))),
+      h('dl', { class: 'sum' }, sums.map(([k, v]) => h('div', { class: k }, h('dt', null, t(k)), h('dd', null, money(v))))),
+      l.previous > 0 ? h('p', { class: 'note warn' }, '⏳ ' + t('oldStillDue', { amount: money(l.previous) })) : null,
+      l.balance > 0 && due ? h('p', { class: 'note' }, '📅 ' + t('payByDate', { date: g.I18N.date(due) }) + (fine ? ' ' + t('lateAfter', { amount: money(fine) }) : '')) : null,
+      ['parent', 'student'].includes(role()) ? upiBox(s, l.balance, repaint) : null,
+      ['parent', 'student'].includes(role()) ? myClaims(s) : null,
+      can('claims', 'u') ? DB.where('claims', { student_id: s.id }).filter(c => c.status === 'pending').map(c => claimCard(c, repaint)) : null,
       h('div', { class: 'actions' },
         can('payments', 'c') ? btn('💰', t('collectFee'), () => collect(s, repaint), 'primary big', { id: 'collectBtn' }) : null,
         btn('🖨️', t('feeStatement'), () => g.Print.statement(s), 'soft'),
-        l.balance > 0 && can('payments', 'c') ? (() => { const gd = DB.get('guardians', s.guardian_id); return waButton(gd && gd.mobile, t('msgFee', { name: s.name, amount: money(l.balance), school: DB.school().name }), t('remind')); })() : null),
+        l.balance > 0 && can('payments', 'c') ? (() => { const gd = DB.get('guardians', s.guardian_id); return waButton(gd && gd.mobile, remind, t('remind')); })() : null),
       h('h3', null, '🧾 ' + t('receipts')),
       l.receipts.length ? h('div', { class: 'rows' }, l.receipts.map(p => Sc.rowCard('payments', p, () => Sc.detail('payments', p, repaint)))) : empty(t('noPayments')),
       earlierReceipts(s, repaint));
@@ -592,15 +1122,22 @@
 
   function collect(s, after) {
     const l = Fees.ledger(s);
-    const fields = S.E.payments.fields.filter(f => ['amount', 'mode', 'fee_head_id', 'date', 'note'].includes(f.n));
-    const f = form(fields, { amount: l.balance > 0 ? l.balance : '', mode: 'cash', date: U.today() }, { isNew: false });
+    const fields = ['amount', 'mode', 'for_month', 'fee_head_id', 'date', 'note'].map(n => S.E.payments.fields.find(f => f.n === n));
+    const f = form(fields, { amount: l.balance > 0 ? l.balance : '', mode: 'cash', date: U.today(), for_month: U.today().slice(0, 7) }, { isNew: false });
+    /* leaving the fee head empty means all fees together */
+    const all = f.el.querySelector('[data-field="fee_head_id"] option[value=""]');
+    if (all) all.textContent = t('allFees');
+    const key = U.uid(); /* one form, one receipt: a second tap cannot make a second one */
     const m = modal({ icon: '💰', title: t('collectFee') + ' · ' + s.name, body: h('div', null, h('p', null, t('balance') + ': ' + money(l.balance)), f.el), actions: [
       { icon: '↩️', label: t('cancel') },
       { icon: '✅', label: t('receive'), kind: 'primary', id: 'receiveBtn', run: async () => {
         f.refresh();
         if (!f.ok) { beep('err'); return false; }
         const v = f.values();
-        const rec = await DB.insertNumbered('payments', 'receipt_no', () => Sc.nextNo('payments', 'receipt_no', 'R-', 5), Object.assign({ student_id: s.id, cancelled: false }, v));
+        if (!v.for_month) { f.setError('for_month', t('errRequired')); beep('err'); return false; }
+        const extra = Number(v.amount) - Math.max(0, l.balance);
+        if (extra > 0 && !(await confirm(t('moreThanDue', { amount: money(extra) }), t('moreThanDueText'), { icon: '⚠️', yes: t('takeAdvance') }))) return false;
+        const rec = await DB.insertNumbered('payments', 'receipt_no', () => Sc.nextNo('payments', 'receipt_no', 'R-', 5), Object.assign({ id: key, student_id: s.id, cancelled: false }, v));
         m.close();
         const gd = DB.get('guardians', s.guardian_id);
         beep('win'); confetti();
@@ -646,6 +1183,8 @@
     draw();
     shell(root, { title: t('fees'), icon: '💰', hint: past ? null : t('hintFees'), body: h('div', { class: 'stack' },
       h('div', { class: 'tools' }, h('label', { class: 'pick grow' }, icon('🔍'), search), picker('feeSection', t('class'), [['', t('allClasses')]].concat(sections().map(s => [s.id, title('sections', s)])), '', v => { section = v; draw(); })),
+      past ? null : claimsNudge(),
+      !past && isBoss() && !DB.school().upi_id ? h('p', { class: 'note' }, '📲 ' + t('setUpi') + ' ', btn('🏫', t('school'), () => g.App.go('do-school'), 'soft', { id: 'setUpiBtn' })) : null,
       h('div', { class: 'actions start' }, past ? null : btn('📋', t('dueList'), e => { dues = !dues; e.currentTarget.classList.toggle('on', dues); draw(); }, 'soft', { id: 'dueBtn' }),
         btn('🧾', t('receipts'), () => g.App.go('list-payments'), 'soft'), past ? null : btn('🖨️', t('printList'), () => g.Print.dues(), 'soft')),
       totals, box) });
@@ -667,10 +1206,11 @@
     let month = list[1];
     const box = h('div', { class: 'rows' });
     const suggest = s => {
-      const absent = DB.where('staff_attendance', { staff_id: s.id }).filter(r => r.date.startsWith(month) && r.status === 'A').length;
+      const days = DB.where('staff_attendance', { staff_id: s.id }).filter(r => r.date.startsWith(month));
+      const absent = days.filter(r => r.status === 'A').length, half = days.filter(r => r.status === 'H').length;
       const basic = Number(s.salary) || 0;
-      const deduction = Math.round(basic / 30 * absent);
-      return { staff_id: s.id, month, basic, allowance: 0, deduction, net: basic - deduction, paid_date: U.today(), mode: 'bank', absent };
+      const deduction = Math.round(basic / 30 * (absent + half / 2)); /* a half day counts as half */
+      return { staff_id: s.id, month, basic, allowance: 0, deduction, net: basic - deduction, paid_date: U.today(), mode: 'bank', absent, half };
     };
     function draw() {
       clear(box);
@@ -678,8 +1218,9 @@
         const done = DB.one('salaries', { staff_id: s.id, month });
         const x = done || suggest(s);
         box.append(h('button', { type: 'button', class: 'row', 'data-id': s.id, onclick: () => done ? g.Print.salarySlip(done) : pay(s) }, avatar(s, '🧑‍🏫'),
-          h('span', { class: 'grow' }, h('strong', null, s.name), h('small', null, money(x.basic) + (x.absent ? ' · 🔴 ' + x.absent : ''))),
-          h('span', { class: 'chip ' + (done ? 'ok' : 'warn') }, (done ? '✅ ' : '⏳ ') + money(x.net))));
+          h('span', { class: 'grow' }, h('strong', null, s.name), h('small', null, [t('basic') + ' ' + money(x.basic), x.deduction ? t('deduction') + ' ' + money(x.deduction) : '',
+            x.absent ? '🔴 ' + t('o_A') + ' ' + x.absent : '', x.half ? '🌓 ' + t('o_H') + ' ' + x.half : ''].filter(Boolean).join(' · '))),
+          h('span', { class: 'chip ' + (done ? 'ok' : 'warn') }, (done ? '✅ ' : '⏳ ') + t('net') + ' ' + money(x.net))));
       }
     }
     function pay(s) {
@@ -711,7 +1252,7 @@
       if (!due.length) return tell('👍', t('allPaid'));
       const total = due.reduce((n, s) => n + suggest(s).net, 0);
       if (!(await confirm(t('payAllAsk', { n: due.length }), money(total), { icon: '💵' }))) return;
-      await DB.batch(async () => { for (const s of due) { const x = suggest(s); delete x.absent; await DB.insert('salaries', x, { quiet: true }); } });
+      await DB.batch(async () => { for (const s of due) { const x = suggest(s); delete x.absent; delete x.half; await DB.insert('salaries', x, { quiet: true }); } });
       DB.log('payroll', 'salaries', month);
       celebrate(t('saved'), money(total), '💵');
       draw();
@@ -725,6 +1266,6 @@
   function reportsView(root) { return g.Modules.reports(root); }
 
   g.Fees = Fees;
-  g.Modules = { student, attendance, staffatt, timetable, marks, reportcard, promote, fees, payroll, collect, waLink, waButton, currentSession, studentsIn, sections, sectionName, picker, sectionPicker, classOf, isDemo, holidayName,
-    years, yearPicker, markedExams, markBook };
+  g.Modules = { student, attendance, staffatt, timetable, marks, reportcard, promote, fees, claims, claimsNudge, payroll, collect, waLink, waButton, currentSession, studentsIn, sections, sectionName, picker, sectionPicker, classOf, isDemo, holidayName,
+    years, yearPicker, markedExams, markBook, teaches, mySections, sendHeld, sectionThen, examSubjects, startSession, copyRates };
 })(window);

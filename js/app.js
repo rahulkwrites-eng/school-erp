@@ -1,7 +1,7 @@
 /* app.js - themes, language, navigation and start-up. */
 (function (g) {
   'use strict';
-  const { h, btn, ibtn, clear, beep, modal, tell, confirm, toast, oops, icon } = g.UI;
+  const { h, btn, ibtn, clear, beep, modal, tell, confirm, toast, oops, icon, celebrate } = g.UI;
   const { t } = g.I18N;
   const S = g.SCHEMA, DB = g.DB, U = g.U, Auth = g.Auth;
 
@@ -122,16 +122,41 @@
       if (this.stack.length) { this.stack.pop(); history.back(); } else { location.hash = fallback || 'home'; }
     },
 
-    /* with a database, other people and WhatsApp change data too: fetch it again between screens */
-    async arrive() {
-      /* the old screen stays for a moment; the bus shows only if fetching takes a while */
-      let ride = null;
-      if (DB.remote && Auth.user && g.Remote.age() > 90000) {
-        ride = g.Doodles.bus(t('busBooks'), { later: true });
-        try { await g.Remote.reload(); } catch (e) { toast(t('errNetwork'), '📡'); }
-      }
+    /* with a database, other people and WhatsApp change data too: fetch it again between screens.
+       The page opens at once with what is here, and the fresh records follow. */
+    arrive() {
       this.route();
-      if (ride) ride.close();
+      this.freshen();
+    },
+    async freshen() {
+      if (!DB.remote || !Auth.user || this.freshening || g.Remote.age() <= 90000) return;
+      this.freshening = true;
+      const who = Auth.user.id;
+      try {
+        const changed = await g.Remote.refresh();
+        /* only the home page is drawn again: on other pages something may be half typed or half ticked */
+        if (changed && Auth.user && Auth.user.id === who && /^(home)?$/.test(location.hash.slice(1)) && !document.querySelector('.shade')) this.route(true);
+      } catch (e) { toast(t('errNetwork'), '📡'); }
+      this.freshening = false;
+    },
+
+    /* a password handed out by the office is known to the office: the person chooses their own before going on */
+    ownPassword() {
+      const user = Auth.user;
+      if (!DB.remote || !user || !user.must_change) return;
+      const f = g.UI.form([{ n: 'password', type: 'password', l: 'newPassword', r: 1, strong: 1, suggest: 1 }, { n: 'password2', type: 'password', l: 'confirmPassword', r: 1, same: 'password' }], {}, { isNew: true });
+      const m = modal({ icon: '🔑', title: t('ownPassword'), body: h('div', null, h('p', null, t('ownPasswordText')), f.el), noX: true, actions: [
+        { icon: '🚪', label: t('signOut'), id: 'ownOut', run: () => { this.logout(); } },
+        { icon: '💾', label: t('save'), kind: 'primary', id: 'ownSave', run: async () => {
+          if (!f.ok) { beep('err'); return false; }
+          try { await g.Remote.changePassword(f.values().password); }
+          catch (e) { await oops(t('oops'), e.code === 'network' ? t('errNetwork') : e.message); return false; }
+          user.must_change = false;
+          setTimeout(() => { celebrate(t('passwordChanged')); }, 50);
+        } }] });
+      const ok = m.box.querySelector('#ownSave');
+      f.onchange = v => { ok.disabled = !v; };
+      ok.disabled = !f.ok;
     },
 
     route(keepScroll) {
@@ -153,6 +178,7 @@
         if (pages[page] && page !== 'wizard') Auth[page](root); else Auth.landing(root);
       } else {
         g.Screens.show(root, page || 'home', a, rest.join('-'));
+        this.ownPassword();
       }
       if (!keepScroll) { g.scrollTo(0, 0); }
     },
@@ -168,7 +194,8 @@
       /* say so when the login belongs to another school than the one picked */
       if (this.picked && this.picked !== DB.sid()) toast(DB.school().name, DB.school().logo_emoji || '🏫');
       this.picked = '';
-      setTimeout(() => g.Screens.welcome(), 250);
+      if (DB.remote) g.Modules.sendHeld();
+      setTimeout(() => { if (!(Auth.user && Auth.user.must_change)) g.Screens.welcome(); }, 250);
     },
     /* the sign-out button asks first: one stray tap must not throw the person out */
     async askLogout() {
@@ -276,6 +303,7 @@
       if (ride) await ride.arrive();
       this.route();
       if (ride) ride.close();
+      if (Auth.user && DB.remote) g.Modules.sendHeld();
       if (g.Remote && g.Remote.configured()) g.Remote.greet();
     }
   };

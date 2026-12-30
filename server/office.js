@@ -88,8 +88,9 @@
       }
     }
 
-    /* make the sign-in first, then turn its waiting profile into a working one */
-    async function makeLogin(me, school, p) {
+    /* make the sign-in first, then turn its waiting profile into a working one.
+       A password from the office is replaced by the person at the first sign-in (the sample logins keep theirs). */
+    async function makeLogin(me, school, p, keep) {
       const pass = password();
       const address = 'u.' + Array.from(random(3), x => x.toString(36)).join('') + DOMAIN;
       const made = await call('/auth/v1/admin/users', { method: 'POST', body: { email: address, password: pass, email_confirm: true, user_metadata: { name: p.name, school: school.code } } });
@@ -98,6 +99,7 @@
         const username = await freeName(p.username || tidy(String(p.name).split(' ')[0]) + '.' + short(school));
         const row = { username, name: String(p.name).slice(0, 60), role: p.role, mobile: /^[6-9][0-9]{9}$/.test(p.mobile || '') ? p.mobile : null, email: null, school_id: school.id, status: 'active', active: true };
         if (p.link) row[LINK[p.role]] = p.link;
+        if (!keep) row.must_change = true;
         const saved = await call('/rest/v1/profiles?id=' + eq(id), { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: row });
         if (!saved || !saved.length) throw fail(500, 'noprofile');
         await log(me, 'create', 'users', id, school.id);
@@ -150,6 +152,7 @@
         const pass = password();
         await call('/auth/v1/admin/users/' + id, { method: 'PUT', body: { password: pass } });
         await call('/rest/v1/rpc/clear_login_lock', { method: 'POST', body: { p_user: id } });
+        if (!SAMPLE.some(([start]) => Object.values(SHORT).some(end => p.username === start + '.' + end))) await call('/rest/v1/profiles?id=' + eq(id), { method: 'PATCH', headers: quiet, body: { must_change: true } });
         await log(me, 'update', 'users', id, p.school_id);
         const out = { id, username: p.username, password: pass, name: p.name, role: p.role };
         if (p.email && !p.email.endsWith(DOMAIN)) out.email = p.email;
@@ -218,7 +221,7 @@
         const has = await first('profiles', 'select=id,username&' + column + '=' + eq(u[column]));
         if (has) { skipped.push({ username: has.username, why: 'haslogin' }); continue; }
         const username = start + '.' + SHORT[spec.id];
-        made.push(await makeLogin(me, school, { role: u.role, name: u.name, mobile: u.mobile, link: u[column], username }));
+        made.push(await makeLogin(me, school, { role: u.role, name: u.name, mobile: u.mobile, link: u[column], username }, true));
       }
       return { school: { id: school.id, name: school.name }, filled, made, skipped };
     }

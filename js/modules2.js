@@ -40,7 +40,8 @@
     draw();
     shell(root, { title: t('calendar'), icon: '📆', body: h('div', { class: 'stack' },
       h('div', { class: 'tools' }, M.picker('calMonth', t('month'), months.map(x => [x, g.I18N.monthName(x)]), month, v => { month = v; draw(); }),
-        can('events', 'c') ? btn('➕', t('addNew', { what: t('event') }), () => Sc.edit('events', null, draw), 'primary') : null), box) });
+        can('events', 'c') ? btn('➕', t('addNew', { what: t('event') }), () => Sc.edit('events', null, draw), 'primary') : null,
+        can('events', 'c') && g.Bulk.can('events') ? btn('📥', t('bulkUpload'), () => { beep('click'); g.Bulk.open('events', draw); }, 'soft', { id: 'bulkBtn' }) : null), box) });
   };
 
   /* ---------- ID cards ---------- */
@@ -108,7 +109,11 @@
     } }, e)));
     const save = btn('💾', t('save'), async () => {
       if (!f.ok) return oops(t('oops'), t('errFix'));
-      await DB.saveSchool(Object.assign(f.values(), { logo_emoji: emoji }));
+      const v = Object.assign(f.values(), { logo_emoji: emoji });
+      /* a late fee is charged from the month it is switched on (the next one if this month's day has passed), never backwards */
+      const now = new Date(), from = new Date(now.getFullYear(), now.getMonth() + (now.getDate() > Number(v.fee_due_day || 0) ? 1 : 0), 1);
+      v.late_fee_from = Number(v.late_fee) > 0 ? (Number(school.late_fee) > 0 && school.late_fee_from) || U.ymd(from).slice(0, 7) : '';
+      await DB.saveSchool(v);
       celebrate(t('saved'), '', '🏫');
     }, 'primary big sticky', { id: 'saveSchool' });
     f.onchange = ok => { save.disabled = !ok; };
@@ -179,10 +184,18 @@
     return n >= 9950000 ? cut(n / 1e7, 'Cr') : n >= 99500 ? cut(n / 1e5, 'L') : n >= 1000 ? cut(n / 1e3, 'K') : money(n);
   }
 
+  /* every month from one to the other, as '2026-04' */
+  function monthsBetween(from, to) {
+    const out = [];
+    let [y, m] = from.split('-').map(Number);
+    for (let i = 0; i < 60 && y + '-' + U.pad(m) <= to; i++) { out.push(y + '-' + U.pad(m)); if (++m > 12) { m = 1; y++; } }
+    return out;
+  }
+
   /* money month by month, as standing columns; a tap or a hover gives the full figure */
   function columns(items, thisMonth) {
     const max = Math.max(1, ...items.map(i => i.value));
-    return h('div', { class: 'cols' }, items.map(i => {
+    return h('div', { class: 'cols' + (items.length > 9 ? ' many' : '') }, items.map(i => {
       const say = g.I18N.monthName(i.month) + ': ' + money(i.value);
       const stem = h('i', null, h('b', null, h('span', { class: 'long' }, money(i.value)), h('span', { class: 'short' }, shortMoney(i.value))));
       stem.style.setProperty('--v', (i.value / max).toFixed(3));
@@ -263,7 +276,8 @@
 
     if (isBoss() || r === 'staff') {
       const pays = DB.all('payments').filter(p => !p.cancelled && String(p.date) <= today);
-      const months = [...new Set(pays.map(p => String(p.date).slice(0, 7)))].sort().slice(-6);
+      const first = pays.map(p => String(p.date).slice(0, 7)).sort()[0];
+      const months = first ? monthsBetween(first, today.slice(0, 7)).slice(-6) : [];
       cards.push(card('💰', 'feesChart', months.length
         ? columns(months.map(m => ({ month: m, value: pays.filter(p => String(p.date).startsWith(m)).reduce((n, p) => n + Number(p.amount), 0) })), today.slice(0, 7))
         : empty(t('nothingYet')), months.length));
@@ -276,7 +290,7 @@
       cards.push(card('🙋', 'attendanceToday', marked.length ? rings(sections.map(s => {
         const a = C.attendance(marked.filter(x => sectionOf.get(x.student_id) === s.id));
         return { label: title('sections', s), percent: a.total ? a.percent : null };
-      })) : empty(t('nothingYet')), marked.length));
+      })) : M.holidayName(today) ? empty(M.holidayName(today), '🏖️') : empty(t('nothingYet')), marked.length));
     }
 
     const soon = comingUp(today, family);
@@ -418,7 +432,10 @@
       }
       if (isBoss() || role() === 'staff') {
         const pays = DB.all('payments').filter(p => !p.cancelled && within(p.date));
-        const months = [...new Set(pays.map(p => p.date.slice(0, 7)))].sort().slice(-9);
+        /* the school year so far, month by month */
+        const from = year.id ? String(year.start_date).slice(0, 7) : pays.map(p => p.date.slice(0, 7)).sort()[0];
+        const to = [String(year.end_date).slice(0, 7), U.today().slice(0, 7)].sort()[0];
+        const months = pays.length && from ? monthsBetween(from, to).slice(-12) : [];
         const chart = months.length ? columns(months.map(m => ({ month: m, value: pays.filter(p => p.date.startsWith(m)).reduce((n, p) => n + Number(p.amount), 0) })), U.today().slice(0, 7)) : empty(t('empty'));
         if (months.length) chart.classList.add('year');
         box.append(card('💰', t('collection') + ' · ' + money(pays.reduce((n, p) => n + Number(p.amount), 0)), chart));
@@ -453,18 +470,29 @@
   };
 
   /* ---------- WhatsApp practice chat (same command reader as the server) ---------- */
-  const browserData = {
-    list: async (table, query) => DB.all(table).filter(r => Object.keys(query || {}).every(k => r[k] === query[k])),
-    get: async (table, id) => DB.get(table, id),
-    insert: (table, row) => DB.insert(table, row),
-    update: (table, id, patch) => DB.update(table, id, patch),
-    remove: async (table, id) => { try { await DB.remove(table, id); return { ok: true }; } catch (e) { if (e.code === 'in_use') return { ok: false, refs: e.refs }; throw e; } }
-  };
+  /* It reads the school's records, but what it writes goes into a copy of its own, kept while this page is open. */
+  function practiceData() {
+    const made = {}, changed = {}, gone = {};
+    const rows = table => DB.all(table).concat(made[table] || []).filter(r => !(gone[table] && gone[table].has(r.id)))
+      .map(r => (changed[table] && changed[table][r.id] ? Object.assign({}, r, changed[table][r.id]) : r));
+    return {
+      list: async (table, query) => rows(table).filter(r => Object.keys(query || {}).every(k => r[k] === query[k])),
+      get: async (table, id) => rows(table).find(r => r.id === id) || null,
+      insert: async (table, row) => { const rec = DB.complete(table, Object.assign({ id: U.uid(), active: true, created_at: new Date().toISOString() }, row)); (made[table] = made[table] || []).push(rec); return rec; },
+      update: async (table, id, patch) => { const t1 = (changed[table] = changed[table] || {}); t1[id] = Object.assign({}, t1[id], patch); return rows(table).find(r => r.id === id) || null; },
+      remove: async (table, id) => {
+        const refs = DB.refs(table, id);
+        if (refs.length) return { ok: false, refs };
+        (gone[table] = gone[table] || new Set()).add(id);
+        return { ok: true };
+      }
+    };
+  }
   const chats = {};
   M.whatsapp = function (root) {
     const u = Auth.user;
     const key = u.id + ':' + DB.sid();
-    const chat = chats[key] || (chats[key] = { log: [], state: {} });
+    const chat = chats[key] || (chats[key] = { log: [], state: {}, data: practiceData() });
     const feed = h('div', { class: 'feed', 'aria-live': 'polite' });
     const input = h('input', { id: 'botInput', type: 'text', placeholder: t('typeMessage'), maxLength: 200, autocomplete: 'off', 'aria-label': t('typeMessage') });
     const bubble = (who, text) => h('div', { class: 'msg ' + who }, text.split('\n').map((line, i) => [i ? h('br') : null, line.replace(/\*(.+?)\*/g, '$1')]));
@@ -481,7 +509,7 @@
       input.value = '';
       beep('click'); paint();
       try {
-        const out = await g.SchoolBot.handle({ text, user: u, db: browserData, state: chat.state, lang: g.I18N.lang, today: U.today() });
+        const out = await g.SchoolBot.handle({ text, user: u, db: chat.data, state: chat.state, lang: g.I18N.lang, today: U.today() });
         chat.state = out.state || {};
         chat.log.push({ who: 'bot', text: out.reply });
         beep(out.ok === false ? 'err' : 'pop');
@@ -494,10 +522,10 @@
       paint();
     }
     input.addEventListener('keydown', e => { if (e.key === 'Enter') send(input.value); });
-    const samples = g.SchoolBot.samples(u.role, DB, chat.state.lang || g.I18N.lang);
+    const samples = g.SchoolBot.samples(u.role, DB, chat.state.lang || g.I18N.lang, u);
     paint();
     shell(root, { title: t('whatsapp'), icon: '💬', body: h('div', { class: 'stack chat' },
-      h('p', { class: 'note' }, '🧪 ' + t('practiceChat')),
+      h('p', { class: 'note' }, '🧪 ' + t('practiceChat') + ' ' + t('practiceSafe')),
       feed,
       h('div', { class: 'chips scroller' }, samples.map(s => h('button', { type: 'button', class: 'pickchip', onclick: () => send(s) }, s))),
       h('div', { class: 'sendrow' }, input, ibtn('➤', t('send'), () => send(input.value), 'send'))) });
@@ -522,6 +550,20 @@
   };
 
   /* ---------- backup ---------- */
+  const saveBackup = (name, full) => g.Print.download((name || 'school-backup') + '-' + String(DB.school().code || '').replace(/[^A-Za-z0-9]/g, '') + '-' + U.today() + '.json', JSON.stringify(DB.backup(full)));
+  /* online, older attendance and marks are not on this device: ask for them before writing or comparing */
+  const whole = async () => { if (!DB.cloud()) return null; try { return await g.Remote.everything(); } catch (e) { oops(t('oops'), t('errNetwork')); throw e; } };
+  /* what the file would do, shown before anything is touched */
+  function askRestore(c, live) {
+    return new Promise(res => {
+      let yes = false;
+      const line = (ic, key, n) => (n ? h('li', null, icon(ic), ' ', t(key, { n })) : null);
+      modal({ icon: '⚠️', title: t('restore'), onClose: () => res(yes), body: h('div', null, h('p', null, live ? t('restoreLive') : t('restoreText')),
+        h('ul', { class: 'refs', id: 'restoreCounts' }, line('➕', 'restoreAdds', c.added), line('✏️', 'restoreChanges', c.changed), line('🗑️', 'restoreRemoves', c.removed), line('✔️', 'restoreSame', c.same)),
+        h('p', { class: 'note' }, '💾 ' + t('restoreSavesFirst'))),
+        actions: [{ icon: '↩️', label: t('cancel'), id: 'confirmNo' }, { icon: '⬆️', label: t('restore'), kind: 'danger', id: 'confirmYes', run: () => { yes = true; } }] });
+    });
+  }
   M.backup = function (root) {
     const live = DB.cloud();
     const file = h('input', { type: 'file', id: 'restoreFile', class: 'hide', accept: '.json,application/json' });
@@ -532,7 +574,9 @@
       let data = null;
       try { data = JSON.parse(await f.text()); } catch (e) { /* not a JSON file */ }
       if (!DB.check(data)) return oops(t('oops'), t('badFile'));
-      if (!(await confirm(t('restore'), live ? t('restoreLive') : t('restoreText'), { icon: '⚠️', danger: true }))) return;
+      const full = await whole();
+      if (!(await askRestore(DB.compare(data, full), live))) return;
+      saveBackup('before-restore', full);
       const wait = modal({ icon: '⏳', title: t('loading'), noX: true });
       try {
         const n = await DB.restore(data);
@@ -542,29 +586,57 @@
       } catch (e) { wait.close(); oops(t('oops'), e.message === 'not_empty' ? t('restoreNotEmpty') : String(e.message || e)); }
     });
     const counts = Object.entries(DB.backup().tables).map(([k, v]) => h('li', null, icon(S.E[k].icon), ' ', t(S.E[k].label) + ': ' + v.length));
+    const last = h('p', { class: 'center', id: 'lastBackup' });
+    const showLast = () => { const at = DB.meta('backupAt:' + DB.sid(), 0); last.textContent = at ? t('lastBackupOn', { date: g.I18N.date(U.ymd(new Date(at))) }) : t('neverBackup'); };
+    showLast();
     shell(root, { title: t('backup'), icon: '💾', hint: t('hintBackup'), body: h('div', { class: 'stack' },
-      btn('⬇️', t('downloadBackup'), () => g.Print.download('school-backup-' + String(DB.school().code || '').replace(/[^A-Za-z0-9]/g, '') + '-' + U.today() + '.json', JSON.stringify(DB.backup())), 'primary big', { id: 'backupBtn' }),
+      btn('⬇️', t('downloadBackup'), async () => { await saveBackup(null, await whole()); DB.setMeta('backupAt:' + DB.sid(), Date.now()); showLast(); }, 'primary big', { id: 'backupBtn' }), last,
       DB.pastYear() ? null : [h('label', { class: 'btn soft big up', for: 'restoreFile' }, icon('⬆️'), h('span', null, t('restore'))), file],
       h('p', { class: 'note warn' }, '🔒 ' + t('backupPrivate')),
       h('ul', { class: 'refs' }, counts)) });
   };
 
-  /* ---------- activity log ---------- */
+  /* ---------- activity log: who did what, when, and what was changed from what to what ---------- */
+  const ACTION_ICON = { create: '➕', update: '✏️', delete: '🗑️', login: '🔑', logout: '🚪' };
+  function changeText(entity, key, change) {
+    const def = S.E[entity];
+    const f = def && def.fields.find(x => x.n === key);
+    if (key === 'active') return change[1] === false ? '🚫 ' + t('disabled') : '✅ ' + t('enabled');
+    if (key === 'password') return '🔑 ' + t('passwordChanged');
+    if (!f) return '';
+    const value = v => (v === null || v === undefined || v === '' ? '—' : show(entity, key, { [key]: v }) || String(v));
+    /* private details and pictures are only named */
+    return g.UI.fieldLabel(f) + (Array.isArray(change) ? ': ' + value(change[0]) + ' → ' + value(change[1]) : ' ✏️');
+  }
   M.audit = function (root) {
-    const list = DB.all('audit_log').slice().reverse();
-    const what = e => { const def = S.E[e.entity]; const rec = def && DB.get(e.entity, e.record_id); return (def ? t(def.label) : e.entity) + (rec ? ' · ' + title(e.entity, rec) : ''); };
-    shell(root, { title: t('auditLog'), icon: '🕵️', body: list.length ? Sc.paged(list, e => {
+    const box = h('div', { class: 'stack' });
+    const what = e => { const def = S.E[e.entity]; const rec = def && DB.get(e.entity, e.record_id); return (def ? t(def.label) : e.entity) + (rec ? ' · ' + Sc.rowTitle(e.entity, rec) : ''); };
+    const row = e => {
       const d = new Date(e.at);
-      return h('div', { class: 'row static' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, { create: '➕', update: '✏️', delete: '🗑️', login: '🔑', logout: '🚪' }[e.action] || '📝'),
-        h('span', { class: 'grow' }, h('strong', null, (e.by_user || '—') + ' · ' + t('log_' + e.action)), h('small', null, what(e))),
+      const changes = Object.entries(e.changes || {}).map(([k, v]) => changeText(e.entity, k, v)).filter(Boolean);
+      return h('div', { class: 'row static log' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, ACTION_ICON[e.action] || '📝'),
+        h('span', { class: 'grow' }, h('strong', null, (e.by_user || '—') + ' · ' + t('log_' + e.action)), h('small', null, what(e)), changes.map(c => h('small', { class: 'change' }, c))),
         h('small', null, g.I18N.date(U.ymd(d), true) + ' ' + U.pad(d.getHours()) + ':' + U.pad(d.getMinutes())));
-    }, 50) : empty(t('empty')) });
+    };
+    const draw = () => { const list = DB.all('audit_log').slice().reverse(); clear(box).append(list.length ? Sc.paged(list, row, 50) : empty(t('empty'))); };
+    shell(root, { title: t('auditLog'), icon: '🕵️', body: box });
+    if (!DB.remote) return draw();
+    /* online the database writes the diary: fetch what is in it now */
+    box.append(h('p', { class: 'center' }, '⏳ ' + t('loading')));
+    g.Remote.diary().then(draw, () => clear(box).append(h('p', { class: 'note warn' }, '📡 ' + t('errNetwork'))));
   };
 
   /* ---------- help ---------- */
   M.help = function (root) {
     const online = g.Remote.configured(); /* with a database there is nothing left to connect */
-    const items = [['🌱', 'q_setup', online ? 'a_setupOnline' : 'a_setup'], ['➕', 'q_add', 'a_add'], ['🗑️', 'q_delete', 'a_delete'], ['💰', 'q_fee', 'a_fee'], ['💬', 'q_wa', 'a_wa'], online ? null : ['💻', 'q_db', 'a_db'], ['🔑', 'q_pass', 'a_pass']].filter(Boolean);
+    const r = role(), family = r === 'parent' || r === 'student', office = isBoss() || r === 'staff';
+    const items = [
+      isBoss() && ['🌱', 'q_setup', online ? 'a_setupOnline' : 'a_setup'], office && ['➕', 'q_add', 'a_add'], isBoss() && ['🗑️', 'q_delete', 'a_delete'], office && ['💰', 'q_fee', 'a_fee'],
+      r === 'teacher' && ['🙋', 'q_att', 'a_att'], r === 'teacher' && ['💯', 'q_marks', 'a_marks'],
+      family && ['👀', 'q_see', 'a_see'], family && ['💰', 'q_payFee', 'a_payFee'], (family || r === 'teacher' || r === 'staff' || r === 'other') && ['🌴', 'q_leave', 'a_leave'],
+      (r === 'teacher' || r === 'staff' || r === 'other') && ['💵', 'q_salary', 'a_salary'],
+      r !== 'other' && ['💬', 'q_wa', family ? 'a_waFamily' : 'a_wa'], isBoss() && !online && ['💻', 'q_db', 'a_db'], ['🔑', 'q_pass', 'a_pass']
+    ].filter(Boolean);
     shell(root, { title: t('help'), icon: '❓', body: h('div', { class: 'stack' }, items.map(([i, q, a]) => h('details', { class: 'panel' },
       h('summary', null, icon(i), ' ', t(q)), h('p', null, t(a)), ibtn('🔊', t('readAloud'), () => speak(t(q) + '. ' + t(a)))))) });
   };
@@ -580,6 +652,122 @@
     };
     if (known) return go(known);
     DB.insert('guardians', { name: enquiry.parent_name, relation: 'guardian', mobile: enquiry.mobile }).then(go);
+  };
+
+  /* ---------- day book: what came in and went out on one day ---------- */
+  M.daybook = function (root) {
+    const past = DB.pastYear();
+    const last = past ? [String(past.end_date), U.today()].sort()[0] : U.today();
+    let day = last;
+    const box = h('div', { class: 'stack' });
+    const sum = (list, key) => list.reduce((n, x) => n + Number(x[key || 'amount'] || 0), 0);
+    const of = () => ({
+      inn: DB.all('payments').filter(p => p.date === day && !p.cancelled),
+      spent: DB.all('expenses').filter(x => x.date === day && x.active !== false),
+      /* salaries are for the office head alone */
+      pay: isBoss() ? DB.all('salaries').filter(x => x.paid_date === day) : []
+    });
+    /* cash, UPI, bank and cheque apart, because each is counted in a different place */
+    const byMode = d => S.OPT.mode.map(m => {
+      const inn = sum(d.inn.filter(x => (x.mode || 'cash') === m)), out = sum(d.spent.filter(x => (x.mode || 'cash') === m)) + sum(d.pay.filter(x => (x.mode || 'bank') === m), 'net');
+      return { m, inn, out };
+    }).filter(x => x.inn || x.out);
+    const modeRows = d => byMode(d).map(x => [t('o_' + x.m), money(x.inn), money(x.out), money(x.inn - x.out)])
+      .concat([[h('b', null, t('total')), h('b', null, money(sum(d.inn))), h('b', null, money(sum(d.spent) + sum(d.pay, 'net'))), h('b', null, money(sum(d.inn) - sum(d.spent) - sum(d.pay, 'net')))]]);
+    const head = () => [t('mode'), t('moneyIn'), t('moneyOut'), t('moneyLeft')];
+    const who = p => { const s = DB.get('students', p.student_id); return s ? s.name : '—'; };
+    const staffName = x => (DB.get('staff', x.staff_id) || {}).name || '—';
+    const spentOn = x => [title('expense_heads', DB.get('expense_heads', x.expense_head_id)), x.paid_to].filter(Boolean).join(' · ');
+    const line = (ic, name, sub, amount, onclick) => h(onclick ? 'button' : 'div', { type: onclick ? 'button' : null, class: 'row' + (onclick ? '' : ' static'), onclick: onclick || null },
+      h('span', { class: 'avatar', 'aria-hidden': 'true' }, ic), h('span', { class: 'grow' }, h('strong', null, name), h('small', null, sub)), h('b', { class: 'amt' }, money(amount)));
+    function draw() {
+      const d = of(), out = sum(d.spent) + sum(d.pay, 'net');
+      clear(box);
+      box.append(h('div', { class: 'stats' }, [['💰', sum(d.inn), 'moneyIn'], ['💸', out, 'moneyOut'], ['🧮', sum(d.inn) - out, 'moneyLeft']]
+        .map(([ic, n, key]) => h('div', { class: 'stat' }, icon(ic), h('strong', null, money(n)), h('span', null, t(key))))));
+      if (!d.inn.length && !d.spent.length && !d.pay.length) return box.append(empty(t('nothingThatDay')));
+      box.append(h('div', { class: 'scroll' }, g.Print.table(head(), modeRows(d))));
+      if (d.inn.length) box.append(h('h3', null, '🧾 ' + t('receipts') + ' (' + d.inn.length + ')'), Sc.paged(d.inn, p => line('🧾', who(p), [p.receipt_no, t('o_' + (p.mode || 'cash'))].join(' · '), p.amount, () => Sc.detail('payments', p, draw)), 30));
+      if (d.spent.length) box.append(h('h3', null, '💸 ' + t('expenses') + ' (' + d.spent.length + ')'), Sc.paged(d.spent, x => line('💸', spentOn(x), [x.note, t('o_' + (x.mode || 'cash'))].filter(Boolean).join(' · '), x.amount, () => Sc.detail('expenses', x, draw)), 30));
+      if (d.pay.length) box.append(h('h3', null, '💵 ' + t('salaries') + ' (' + d.pay.length + ')'), Sc.paged(d.pay, x => line('💵', staffName(x), g.I18N.monthName(x.month) + ' · ' + t('o_' + (x.mode || 'bank')), x.net), 30));
+    }
+    const pick = h('input', { type: 'date', id: 'bookDay', value: day, max: last, min: past ? String(past.start_date) : null, 'aria-label': t('date'), onchange: e => { day = e.target.value || last; pick.value = day; step.next.disabled = day >= last; draw(); } });
+    const move = n => { const [y, m, dd] = day.split('-').map(Number); const to = U.ymd(new Date(y, m - 1, dd + n)); day = to > last ? last : to; pick.value = day; step.next.disabled = day >= last; draw(); };
+    const step = { prev: ibtn('◀️', t('prevDay'), () => { beep('click'); move(-1); }, 'soft'), next: ibtn('▶️', t('nextDay'), () => { beep('click'); move(1); }, 'soft') };
+    step.next.disabled = day >= last;
+    const print = () => {
+      const d = of();
+      g.Print.sheet(t('dayBook') + ' · ' + g.I18N.date(day), [g.Print.table(head(), modeRows(d)),
+        d.inn.length ? h('h3', null, t('receipts')) : null, d.inn.length ? g.Print.table([t('receiptNo'), t('name'), t('mode'), t('amount')], d.inn.map(p => [p.receipt_no, who(p), t('o_' + (p.mode || 'cash')), money(p.amount)])) : null,
+        d.spent.length ? h('h3', null, t('expenses')) : null, d.spent.length ? g.Print.table([t('expenseHead'), t('mode'), t('amount')], d.spent.map(x => [spentOn(x), t('o_' + (x.mode || 'cash')), money(x.amount)])) : null,
+        d.pay.length ? h('h3', null, t('salaries')) : null, d.pay.length ? g.Print.table([t('name'), t('mode'), t('amount')], d.pay.map(x => [staffName(x), t('o_' + (x.mode || 'bank')), money(x.net)])) : null].filter(Boolean),
+        { date: day });
+    };
+    draw();
+    shell(root, { title: t('dayBook'), icon: '📒', body: h('div', { class: 'stack' },
+      h('div', { class: 'tools' }, step.prev, h('label', { class: 'pick grow' }, icon('📅'), pick), step.next, btn('🖨️', t('print'), print, 'soft', { id: 'bookPrint' })), box) });
+  };
+
+  /* ---------- reminders: whom to write to today, one tap each ---------- */
+  M.reminders = function (root) {
+    const r = role(), today = U.today(), school = DB.school().name;
+    const mayFees = (isBoss() || r === 'staff') && can('payments', 'r');
+    const sent = DB.meta('reminded:' + DB.sid(), {});
+    const done = sent.day === today ? sent.ids : [];
+    const mark = id => { if (!done.includes(id)) done.push(id); DB.setMeta('reminded:' + DB.sid(), { day: today, ids: done }); };
+    const own = r === 'teacher' ? new Set(M.mySections().map(x => x.id)) : null;
+    const away = new Set(DB.where('student_attendance', { date: today }).filter(x => x.status === 'A').map(x => x.student_id));
+    const students = Sc.sortRows('students', DB.live('students').filter(s => !own || own.has(s.section_id)));
+    const lists = [['absent', '🙋', 'qfAbsent', students.filter(s => away.has(s.id)).map(s => ({ s, text: t('msgAbsent', { name: s.name, date: g.I18N.date(today), school }) }))]];
+    if (mayFees) {
+      const upi = DB.school().upi_id;
+      lists.push(['fees', '💰', 'qfFees', students.map(s => ({ s, due: g.Fees.ledger(s).balance })).filter(x => x.due > 0).sort((a, b) => b.due - a.due)
+        .map(x => Object.assign(x, { text: t('msgFee', { name: x.s.name, amount: money(x.due), school }) + (upi ? ' UPI: ' + upi : '') }))]);
+    }
+    let pick = lists[0][3].length || lists.length < 2 ? 'absent' : 'fees';
+    const box = h('div', { class: 'stack' });
+    function draw() {
+      const list = lists.find(x => x[0] === pick);
+      clear(box).append(h('div', { class: 'chips quick filters' }, lists.map(([id, ic, label, rows]) =>
+        h('button', { type: 'button', class: 'pickchip' + (pick === id ? ' on' : ''), 'data-list': id, 'aria-pressed': String(pick === id), onclick: () => { beep('pop'); pick = id; draw(); } }, ic + ' ' + t(label), h('b', null, String(rows.length))))));
+      if (!list[3].length) return box.append(empty(t('nothingYet'), '🎉'));
+      box.append(Sc.paged(list[3], x => {
+        const gd = DB.get('guardians', x.s.guardian_id) || {}, mobile = gd.mobile || x.s.mobile, key = list[0] + ':' + x.s.id;
+        const chip = h('span', { class: 'chip ok', hidden: !done.includes(key) }, '✔️ ' + t('sentToday'));
+        const wa = M.waButton(mobile, x.text, t('sendWhatsApp'));
+        wa.addEventListener('click', () => { mark(key); chip.hidden = false; });
+        return h('div', { class: 'row static remind', 'data-id': x.s.id }, avatar(x.s, '🧒'),
+          h('span', { class: 'grow' }, h('strong', null, x.s.name + (x.due ? ' · ' + money(x.due) : '')), h('small', null, [M.sectionName(x.s.section_id), gd.name, mobile].filter(Boolean).join(' · ')), chip),
+          h('div', { class: 'acts' }, mobile ? h('a', { class: 'btn soft', href: 'tel:+91' + mobile }, icon('📞'), h('span', null, t('call'))) : null, wa));
+      }, 40));
+    }
+    draw();
+    shell(root, { title: t('reminders'), icon: '📨', hint: t('hintReminders'), body: box });
+  };
+
+  /* ---------- the driver's own bus: who rides it and whom to call ---------- */
+  const busesHere = () => DB.live('vehicles').filter(v => v.staff_id && v.staff_id === Auth.user.staff_id).map(v => ({ id: v.id, number: v.number,
+    routes: DB.live('routes').filter(x => x.vehicle_id === v.id).map(x => ({ id: x.id, name: x.name, stops: x.stops,
+      children: Sc.sortRows('students', DB.live('students').filter(s => s.route_id === x.id)).map(s => { const gd = DB.get('guardians', s.guardian_id) || {}; return { name: s.name, class: M.sectionName(s.section_id), parent: gd.name, mobile: gd.mobile || s.mobile }; }) })) }));
+  M.mybus = function (root) {
+    const box = h('div', { class: 'stack' });
+    const draw = buses => {
+      clear(box);
+      if (!buses.length) return box.append(empty(t('noBusYet'), '🚌'));
+      for (const bus of buses) {
+        box.append(h('h2', { class: 'center' }, '🚌 ' + bus.number));
+        for (const route of bus.routes) {
+          box.append(h('section', { class: 'panel' }, h('h3', null, '🗺️ ' + tv(route.name) + ' (' + route.children.length + ')'), route.stops ? h('p', { class: 'note' }, tv(route.stops)) : null,
+            route.children.length ? h('div', { class: 'rows' }, route.children.map(c => h('div', { class: 'row static' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, '🧒'),
+              h('span', { class: 'grow' }, h('strong', null, c.name), h('small', null, [t('class') + ' ' + c.class, c.parent].filter(Boolean).join(' · ')),
+                c.mobile ? g.UI.phone(c.mobile) : null)))) : empty(t('empty'))));
+        }
+      }
+    };
+    shell(root, { title: t('myBus'), icon: '🚌', body: box });
+    if (!DB.remote) return draw(busesHere());
+    box.append(h('p', { class: 'center' }, '⏳ ' + t('loading')));
+    g.Remote.myBus().then(x => draw(x || []), () => clear(box).append(h('p', { class: 'note warn' }, '📡 ' + t('errNetwork'))));
   };
 
   M.ledgerOf = s => g.Fees.ledger(s);

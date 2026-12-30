@@ -4,8 +4,23 @@ alter table public."school" add column if not exists "code" text check ("code" ~
 alter table public."marks" add column if not exists "session_id" text references public."sessions"(id) on delete restrict;
 alter table public."marks" add column if not exists "section_id" text references public."sections"(id) on delete restrict;
 alter table public."exam_schedule" add column if not exists "session_id" text references public."sessions"(id) on delete restrict;
+alter table public."school" add column if not exists "fee_due_day" integer check ("fee_due_day" between 1 and 28);
+alter table public."school" add column if not exists "late_fee" numeric(12,2) check ("late_fee" between 0 and 10000);
+alter table public."school" add column if not exists "late_fee_from" text check ("late_fee_from" ~ '^[0-9]{4}-[0-9]{2}$');
+alter table public."school" add column if not exists "upi_id" text check ("upi_id" ~ '^[A-Za-z0-9._-]{2,40}@[A-Za-z]{2,20}$');
+alter table public."students" add column if not exists "opening_due" numeric(12,2) check ("opening_due" between 0 and 1000000);
+alter table public."marks" add column if not exists "absent" boolean default false;
+alter table public."fee_structure" add column if not exists "session_id" text references public."sessions"(id) on delete restrict;
+alter table public."concessions" add column if not exists "session_id" text references public."sessions"(id) on delete restrict;
+alter table public."payments" add column if not exists "for_month" text check ("for_month" ~ '^[0-9]{4}-[0-9]{2}$');
+alter table public."payments" add column if not exists "cancel_reason" text check (char_length("cancel_reason") <= 80);
+alter table public."notices" add column if not exists "class_id" text references public."classes"(id) on delete restrict;
+alter table public."certificates" add column if not exists "left_date" date;
+alter table public."certificates" add column if not exists "conduct" text default 'good' check ("conduct" in ('excellent', 'good', 'fair'));
+alter table public."vehicles" add column if not exists "staff_id" text references public."staff"(id) on delete restrict;
 create unique index if not exists "school_code_key" on public."school" (lower("code"));
 alter table public."profiles" add column if not exists "school_id" text references public."school"(id) on delete restrict;
+alter table public."profiles" add column if not exists "see_private" boolean default false;
 alter table public."audit_log" add column if not exists "school_id" text;
 create index if not exists "profiles_school_id_idx" on public."profiles" ("school_id");
 create index if not exists "audit_log_school_idx" on public."audit_log" ("school_id", "at" desc);
@@ -24,6 +39,7 @@ create or replace function app.guard_profile() returns trigger language plpgsql 
 declare r text := app.my_role();
 begin
   if auth.uid() is null then return new; end if; -- SQL editor and server function
+  if old.id = auth.uid() and not new.must_change and (to_jsonb(new) - 'must_change') = (to_jsonb(old) - 'must_change') then return new; end if;
   if new.id <> old.id or coalesce(r, '') not in ('super_admin', 'admin') then
     raise exception 'Not allowed.' using errcode = '42501';
   end if;
@@ -64,15 +80,23 @@ begin
   return new;
 end $$;
 create or replace function app.write_log() returns trigger language plpgsql security definer set search_path = '' as $$
-declare who text; j jsonb;
+declare who text; j jsonb; was jsonb; diff jsonb;
 begin
   if auth.uid() is null then return null; end if; -- the server function writes its own entries
   select p.username into who from public.profiles p where p.id = auth.uid();
   if tg_op = 'DELETE' then j := to_jsonb(old); else j := to_jsonb(new); end if;
-  insert into public.audit_log (by_user, action, entity, record_id, school_id)
+  if tg_op = 'UPDATE' then
+    was := to_jsonb(old);
+    -- what was changed, from what to what; private details and pictures are only named, never copied
+    select jsonb_object_agg(k, case when k = any(array['logo', 'photo', 'salary', 'address', 'aadhaar4', 'category', 'pincode', 'pen', 'apaar', 'image']) then 'true'::jsonb else jsonb_build_array(was -> k, j -> k) end)
+      into diff from jsonb_object_keys(j) as k
+      where (j -> k) is distinct from (was -> k) and k not in ('id', 'by_user', 'created_at', 'school_id');
+    if diff is null then return null; end if;
+  end if;
+  insert into public.audit_log (by_user, action, entity, record_id, school_id, changes)
   values (coalesce(who, ''), case tg_op when 'INSERT' then 'create' when 'UPDATE' then 'update' else 'delete' end,
           case tg_table_name when 'profiles' then 'users' else tg_table_name end, j ->> 'id',
-          case tg_table_name when 'school' then j ->> 'id' else j ->> 'school_id' end);
+          case tg_table_name when 'school' then j ->> 'id' else j ->> 'school_id' end, diff);
   return null;
 end $$;
 create or replace function app.keep_school() returns trigger language plpgsql set search_path = '' as $$
@@ -86,9 +110,14 @@ create or replace function app.fill_session() returns trigger language plpgsql s
 declare day date;
 begin
   if new.session_id is null then
-    if tg_table_name = 'marks' then day := coalesce(new.created_at, now())::date; else day := new.date; end if;
-    select s.id into new.session_id from public.sessions s where s.school_id = new.school_id
-      order by (day between s.start_date and s.end_date) desc, s.is_current desc, s.start_date desc limit 1;
+    if tg_table_name in ('fee_structure', 'concessions') then
+      select s.id into new.session_id from public.sessions s where s.school_id = new.school_id
+        order by s.is_current desc, (coalesce(new.created_at, now())::date between s.start_date and s.end_date) desc, s.start_date desc limit 1;
+    else
+      if tg_table_name = 'marks' then day := coalesce(new.created_at, now())::date; else day := new.date; end if;
+      select s.id into new.session_id from public.sessions s where s.school_id = new.school_id
+        order by (day between s.start_date and s.end_date) desc, s.is_current desc, s.start_date desc limit 1;
+    end if;
   end if;
   if tg_table_name = 'marks' then
     if new.section_id is null then
@@ -117,7 +146,7 @@ do $many$
 declare
   t text; f record; first_school text; has boolean;
   mine text := '(select app.is_owner()) or school_id = (select app.my_school())';
-  tenant text[] := array['sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types', 'staff', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework', 'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'concessions', 'payments', 'expenses', 'salaries', 'leaves', 'events', 'notices', 'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves'];
+  tenant text[] := array['sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types', 'staff', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework', 'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'events', 'notices', 'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves'];
 begin
   foreach t in array tenant loop
     execute format('alter table public.%I add column if not exists school_id text references public.school(id) on delete restrict', t);
@@ -141,6 +170,25 @@ begin
   end loop;
 
   update public.school set code = upper(substr(md5(id || random()::text), 1, 6)) where code is null;
+  -- fee rates and concessions made before years were kept apart count for every year there already is
+  alter table public.fee_structure drop constraint if exists fee_structure_class_id_fee_head_id_key;
+  insert into public.fee_structure (class_id, fee_head_id, amount, session_id, school_id, active, created_at)
+    select old.class_id, old.fee_head_id, old.amount, s.id, old.school_id, old.active, old.created_at from public.fee_structure old
+    join public.sessions s on s.school_id = old.school_id
+    where old.session_id is null and s.id <> (select x.id from public.sessions x where x.school_id = old.school_id order by x.is_current desc, x.start_date desc limit 1);
+  update public.fee_structure old set session_id = (select s.id from public.sessions s where s.school_id = old.school_id order by s.is_current desc, s.start_date desc limit 1)
+    where old.session_id is null;
+  insert into public.concessions (student_id, amount, reason, session_id, school_id, active, created_at)
+    select old.student_id, old.amount, old.reason, s.id, old.school_id, old.active, old.created_at from public.concessions old
+    join public.sessions s on s.school_id = old.school_id
+    where old.session_id is null and s.id <> (select x.id from public.sessions x where x.school_id = old.school_id order by x.is_current desc, x.start_date desc limit 1);
+  update public.concessions old set session_id = (select s.id from public.sessions s where s.school_id = old.school_id order by s.is_current desc, s.start_date desc limit 1)
+    where old.session_id is null;
+  -- an absent child has no score
+  alter table public.marks alter column score drop not null;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.marks'::regclass and conname = 'marks_score_or_absent') then
+    alter table public.marks add constraint marks_score_or_absent check (coalesce(absent, false) or score is not null);
+  end if;
   update public.marks m set session_id = (select s.id from public.sessions s where s.school_id = m.school_id
       order by (m.created_at::date between s.start_date and s.end_date) desc, s.is_current desc, s.start_date desc limit 1)
     where m.session_id is null;
@@ -158,7 +206,7 @@ begin
     alter table public.profiles add constraint profiles_links_need_school check (school_id is not null or coalesce(staff_id, student_id, guardian_id) is null);
   end if;
 
-  for f in select * from (values ('designations','department_id','departments'),('staff','designation_id','designations'),('sections','class_id','classes'),('sections','teacher_id','staff'),('routes','vehicle_id','vehicles'),('students','section_id','sections'),('students','guardian_id','guardians'),('students','route_id','routes'),('fee_structure','class_id','classes'),('fee_structure','fee_head_id','fee_heads'),('documents','student_id','students'),('timetable','section_id','sections'),('timetable','period_id','periods'),('timetable','subject_id','subjects'),('timetable','teacher_id','staff'),('homework','section_id','sections'),('homework','subject_id','subjects'),('homework','teacher_id','staff'),('student_attendance','student_id','students'),('staff_attendance','staff_id','staff'),('exam_schedule','exam_type_id','exam_types'),('exam_schedule','class_id','classes'),('exam_schedule','subject_id','subjects'),('exam_schedule','session_id','sessions'),('marks','student_id','students'),('marks','exam_type_id','exam_types'),('marks','subject_id','subjects'),('marks','session_id','sessions'),('marks','section_id','sections'),('concessions','student_id','students'),('payments','student_id','students'),('payments','fee_head_id','fee_heads'),('expenses','expense_head_id','expense_heads'),('salaries','staff_id','staff'),('leaves','staff_id','staff'),('leaves','student_id','students'),('leaves','leave_type_id','leave_types'),('complaints','student_id','students'),('enquiries','class_id','classes'),('certificates','student_id','students'),('issues','book_id','books'),('issues','student_id','students'),('allocations','student_id','students'),('allocations','room_id','rooms'),('stock_moves','item_id','items'),('profiles','staff_id','staff'),('profiles','student_id','students'),('profiles','guardian_id','guardians')) v(t, c, r) loop
+  for f in select * from (values ('designations','department_id','departments'),('staff','designation_id','designations'),('sections','class_id','classes'),('sections','teacher_id','staff'),('vehicles','staff_id','staff'),('routes','vehicle_id','vehicles'),('students','section_id','sections'),('students','guardian_id','guardians'),('students','route_id','routes'),('enrolments','student_id','students'),('enrolments','session_id','sessions'),('enrolments','section_id','sections'),('fee_structure','class_id','classes'),('fee_structure','fee_head_id','fee_heads'),('fee_structure','session_id','sessions'),('documents','student_id','students'),('timetable','section_id','sections'),('timetable','period_id','periods'),('timetable','subject_id','subjects'),('timetable','teacher_id','staff'),('homework','section_id','sections'),('homework','subject_id','subjects'),('homework','teacher_id','staff'),('student_attendance','student_id','students'),('staff_attendance','staff_id','staff'),('exam_schedule','exam_type_id','exam_types'),('exam_schedule','class_id','classes'),('exam_schedule','subject_id','subjects'),('exam_schedule','session_id','sessions'),('marks','student_id','students'),('marks','exam_type_id','exam_types'),('marks','subject_id','subjects'),('marks','session_id','sessions'),('marks','section_id','sections'),('remarks','student_id','students'),('remarks','session_id','sessions'),('concessions','student_id','students'),('concessions','session_id','sessions'),('payments','student_id','students'),('payments','fee_head_id','fee_heads'),('claims','student_id','students'),('claims','payment_id','payments'),('expenses','expense_head_id','expense_heads'),('salaries','staff_id','staff'),('leaves','staff_id','staff'),('leaves','student_id','students'),('leaves','leave_type_id','leave_types'),('notices','class_id','classes'),('complaints','student_id','students'),('enquiries','class_id','classes'),('certificates','student_id','students'),('issues','book_id','books'),('issues','student_id','students'),('allocations','student_id','students'),('allocations','room_id','rooms'),('stock_moves','item_id','items'),('profiles','staff_id','staff'),('profiles','student_id','students'),('profiles','guardian_id','guardians')) v(t, c, r) loop
     execute format('alter table public.%I drop constraint if exists %I', f.t, f.t || '_' || f.c || '_fkey');
     if not exists (select 1 from pg_constraint where conrelid = format('public.%I', f.t)::regclass and conname = f.t || '_' || f.c || '_school_fkey') then
       execute format('alter table public.%I add constraint %I foreign key (school_id, %I) references public.%I (school_id, id) on delete restrict', f.t, f.t || '_' || f.c || '_school_fkey', f.c, f.r);
@@ -171,6 +219,14 @@ begin
     execute format('create unique index if not exists %I on public.%I (school_id, %s)', f.t || '_' || f.c || '_school_key', f.t,
       case when f.low then format('lower(%I)', f.c) else format('%I', f.c) end);
   end loop;
+  alter table public.enrolments drop constraint if exists enrolments_student_id_key;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.enrolments'::regclass and conname = 'enrolments_student_id_session_id_key') then
+    alter table public.enrolments add constraint enrolments_student_id_session_id_key unique nulls not distinct ("student_id", "session_id");
+  end if;
+  alter table public.fee_structure drop constraint if exists fee_structure_class_id_fee_head_id_key;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.fee_structure'::regclass and conname = 'fee_structure_class_id_fee_head_id_session_id_key') then
+    alter table public.fee_structure add constraint fee_structure_class_id_fee_head_id_session_id_key unique nulls not distinct ("class_id", "fee_head_id", "session_id");
+  end if;
   alter table public.exam_schedule drop constraint if exists exam_schedule_exam_type_id_class_id_subject_id_key;
   if not exists (select 1 from pg_constraint where conrelid = 'public.exam_schedule'::regclass and conname = 'exam_schedule_exam_type_id_class_id_subject_id_session_id_key') then
     alter table public.exam_schedule add constraint exam_schedule_exam_type_id_class_id_subject_id_session_id_key unique nulls not distinct ("exam_type_id", "class_id", "subject_id", "session_id");
@@ -178,6 +234,10 @@ begin
   alter table public.marks drop constraint if exists marks_student_id_exam_type_id_subject_id_key;
   if not exists (select 1 from pg_constraint where conrelid = 'public.marks'::regclass and conname = 'marks_student_id_exam_type_id_subject_id_session_id_key') then
     alter table public.marks add constraint marks_student_id_exam_type_id_subject_id_session_id_key unique nulls not distinct ("student_id", "exam_type_id", "subject_id", "session_id");
+  end if;
+  alter table public.remarks drop constraint if exists remarks_student_id_key;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.remarks'::regclass and conname = 'remarks_student_id_session_id_key') then
+    alter table public.remarks add constraint remarks_student_id_session_id_key unique nulls not distinct ("student_id", "session_id");
   end if;
 end $many$;
 
@@ -201,6 +261,10 @@ drop trigger if exists erp_fill on public."marks";
 create trigger erp_fill before insert or update on public."marks" for each row execute function app.fill_session();
 drop trigger if exists erp_fill on public."exam_schedule";
 create trigger erp_fill before insert or update on public."exam_schedule" for each row execute function app.fill_session();
+drop trigger if exists erp_fill on public."fee_structure";
+create trigger erp_fill before insert or update on public."fee_structure" for each row execute function app.fill_session();
+drop trigger if exists erp_fill on public."concessions";
+create trigger erp_fill before insert or update on public."concessions" for each row execute function app.fill_session();
 
 drop policy if exists "add" on public."school";
 create policy "add" on public."school" for insert to authenticated
@@ -240,21 +304,30 @@ revoke all on app.login_locks from public, anon, authenticated;
 create or replace function public.sign_in_check(p_login text, p_password text) returns json language plpgsql volatile security definer set search_path = '' as $$
 declare
   k text := lower(trim(coalesce(p_login, '')));
+  head json := nullif(current_setting('request.headers', true), '')::json;
+  place text := left(trim(coalesce(nullif(head ->> 'cf-connecting-ip', ''), split_part(head ->> 'x-forwarded-for', ',', 1), '')), 60);
+  here text;
+  everywhere text;
   l app.login_locks;
+  a app.login_locks;
   found_email text;
   found_hash text;
   n int;
+  m int;
 begin
   if char_length(k) not between 3 and 120 or char_length(coalesce(p_password, '')) not between 1 and 200 then
     return json_build_object('ok', false);
   end if;
+  here := k || ' | ' || place;
+  everywhere := k || ' *';
   delete from app.login_locks where seen_at < now() - interval '1 day';
   -- a stranger typing endless made-up names must not fill the database
   delete from app.login_locks where login in (select x.login from app.login_locks x where x.locked_until is null order by x.seen_at desc offset 5000);
-  insert into app.login_locks (login) values (k) on conflict (login) do nothing;
-  select * into l from app.login_locks where login = k for update;
-  if l.locked_until > now() then
-    return json_build_object('ok', false, 'wait', ceil(extract(epoch from l.locked_until - now()))::int);
+  insert into app.login_locks (login) values (here), (everywhere) on conflict (login) do nothing;
+  select * into l from app.login_locks where login = here for update;
+  select * into a from app.login_locks where login = everywhere for update;
+  if greatest(l.locked_until, a.locked_until) > now() then
+    return json_build_object('ok', false, 'wait', ceil(extract(epoch from greatest(l.locked_until, a.locked_until) - now()))::int);
   end if;
   if position('@' in k) > 0 then
     select u.email, u.encrypted_password into found_email, found_hash from auth.users u where lower(u.email) = k limit 1;
@@ -266,13 +339,16 @@ begin
   if coalesce(found_hash, '') = '' then
     perform extensions.crypt(p_password, extensions.gen_salt('bf', 10));
   elsif extensions.crypt(p_password, found_hash) = found_hash then
-    delete from app.login_locks where login = k;
+    delete from app.login_locks where login in (here, everywhere);
     return json_build_object('ok', true, 'email', found_email);
   end if;
   n := l.fails + 1;
   update app.login_locks set fails = case when n >= 3 then 0 else n end,
-    locked_until = case when n >= 3 then now() + interval '5 minutes' end, seen_at = now() where login = k;
-  if n >= 3 then return json_build_object('ok', false, 'wait', 300); end if;
+    locked_until = case when n >= 3 then now() + interval '5 minutes' end, seen_at = now() where login = here;
+  m := case when a.seen_at < now() - interval '15 minutes' then 1 else a.fails + 1 end;
+  update app.login_locks set fails = case when m >= 30 then 0 else m end,
+    locked_until = case when m >= 30 then now() + interval '5 minutes' end, seen_at = now() where login = everywhere;
+  if n >= 3 or m >= 30 then return json_build_object('ok', false, 'wait', 300); end if;
   return json_build_object('ok', false, 'left', 3 - n);
 end $$;
 revoke all on function public.sign_in_check(text, text) from public;
@@ -280,7 +356,7 @@ grant execute on function public.sign_in_check(text, text) to anon, authenticate
 
 -- a new password from the school office also opens a locked name
 create or replace function public.clear_login_lock(p_user uuid) returns void language sql security definer set search_path = '' as $$
-  delete from app.login_locks where login in (
+  delete from app.login_locks where split_part(login, ' ', 1) in (
     select lower(u.email) from auth.users u where u.id = p_user
     union select lower(p.username) from public.profiles p where p.id = p_user)
 $$;

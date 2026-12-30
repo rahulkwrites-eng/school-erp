@@ -204,6 +204,9 @@
     complete(t, rec) {
       if (t === 'users') {
         if (!rec.school_id) rec.school_id = rec.role === 'super_admin' ? null : this.sid();
+      } else if (t === 'fee_structure' || t === 'concessions') {
+        /* fee rates and discounts belong to one school year: the running one, unless another was named */
+        if (!rec.session_id) { const y = this.current(); if (y) rec.session_id = y.id; }
       } else if (t === 'marks' || t === 'exam_schedule') {
         if (!rec.session_id) { const y = this.year(); if (y) rec.session_id = y.id; }
         if (t === 'marks' && !rec.section_id) { const s = this.get('students', rec.student_id); if (s) rec.section_id = s.section_id; }
@@ -213,6 +216,8 @@
 
     async insert(t, row, opt) {
       const rec = this.complete(t, Object.assign({ id: uid(), active: true, created_at: new Date().toISOString() }, row));
+      /* who added it (online the database writes this down itself) */
+      if (!this.cloud() && this.actor && !rec.by_user) rec.by_user = this.actor.id;
       if (this.remote) Object.assign(rec, await this.remote.insert(t, rec));
       this.rows(t).push(rec);
       this.save(t);
@@ -223,6 +228,7 @@
     /* many records at once (from a file): online they travel in a few big requests */
     async insertMany(t, list, progress) {
       const recs = list.map(row => this.complete(t, Object.assign({ id: uid(), active: true, created_at: new Date().toISOString() }, row)));
+      if (!this.cloud() && this.actor) for (const rec of recs) if (!rec.by_user) rec.by_user = this.actor.id;
       if (this.remote) await this.remote.insertMany(t, recs, progress);
       this.rows(t).push(...recs);
       this.save(t);
@@ -235,7 +241,7 @@
       for (let tries = 0; ; tries++) {
         try { return await this.insert(t, Object.assign({}, row, { [field]: make() }), opt); }
         catch (e) {
-          if (!this.remote || e.code !== '23505' || tries >= 2) throw e;
+          if (!this.remote || e.code !== '23505' || tries >= 2 || /_pkey/.test(e.raw || '')) throw e;
           await this.remote.reloadTable(t);
         }
       }
@@ -248,10 +254,26 @@
         patch = Object.assign({}, patch, { school_id: (patch.role || rec.role) === 'super_admin' ? null : rec.school_id || this.sid() });
       }
       if (this.remote) await this.remote.update(t, id, patch);
+      const changes = this.cloud() || (opt && opt.quiet) ? null : this.diff(t, rec, patch);
       Object.assign(rec, patch);
       this.save(t);
-      if (!(opt && opt.quiet)) this.log('update', t, id);
+      if (changes) this.log('update', t, id, changes);
       return rec;
+    },
+
+    /* what an update changes, from what to what; private details and pictures are only named, never copied */
+    diff(t, rec, patch) {
+      const def = g.SCHEMA.E[t], out = {};
+      for (const k of Object.keys(patch)) {
+        if (k === 'salt' || k === 'hash') { out.password = true; continue; }
+        const f = def.fields.find(x => x.n === k);
+        if (!f && k !== 'active') continue;
+        const bool = k === 'active' || f.type === 'bool';
+        const was = bool ? (k === 'active' ? rec[k] !== false : !!rec[k]) : rec[k] ?? '';
+        const now = bool ? !!patch[k] : patch[k] ?? '';
+        if (String(was) !== String(now)) out[k] = f && (f.pii || f.type === 'image') ? true : [was, now];
+      }
+      return Object.keys(out).length ? out : null;
     },
 
     /* Which records still point at this one. */
@@ -280,10 +302,10 @@
 
     setActive(t, id, on) { return this.update(t, id, { active: !!on }); },
 
-    log(action, entity, recordId) {
+    log(action, entity, recordId, changes) {
       if (this.cloud() || entity === 'audit_log') return; /* the database writes its own log */
       const list = this.rows('audit_log');
-      list.push({ id: uid(), at: new Date().toISOString(), by_user: this.actor ? this.actor.username : '', action, entity, record_id: recordId || '' });
+      list.push(Object.assign({ id: uid(), at: new Date().toISOString(), by_user: this.actor ? this.actor.username : '', action, entity, record_id: recordId || '' }, changes ? { changes } : {}));
       if (list.length > 400) list.splice(0, list.length - 400);
       this.save('audit_log');
     },
@@ -317,6 +339,20 @@
       if (n) this.save('school');
       const year = this.year();
       if (!year) return;
+      /* fee rates and discounts from before they were kept year by year: the running year keeps them, the others get a copy */
+      const running = this.current();
+      for (const t of ['fee_structure', 'concessions']) {
+        const loose = this.rows(t).filter(r => !r.session_id);
+        if (!loose.length) continue;
+        const same = t === 'fee_structure' ? ['class_id', 'fee_head_id'] : ['student_id', 'reason'];
+        for (const r of loose) {
+          for (const y of this.all('sessions')) {
+            if (y.id !== running.id && !this.rows(t).some(x => x.session_id === y.id && same.every(k => x[k] === r[k]))) this.rows(t).push(Object.assign({}, r, { id: uid(), session_id: y.id }));
+          }
+          r.session_id = running.id;
+        }
+        this.save(t);
+      }
       for (const t of ['marks', 'exam_schedule']) {
         n = 0;
         for (const r of this.rows(t)) {
@@ -350,11 +386,12 @@
 
     /* ---------- backup ---------- */
     /* One JSON file with everything of the school on screen, to move it to a computer or database. */
-    backup() {
+    /* full = lists asked from the database because this device holds only part of them */
+    backup(full) {
       const tables = {};
       const sid = this.sid();
       for (const t of g.SCHEMA.ORDER) {
-        const list = t === 'school' ? this.rows(t).filter(r => r.id === sid) : this.all(t);
+        const list = t === 'school' ? this.rows(t).filter(r => r.id === sid) : (full && full[t]) || this.all(t);
         if (list.length) tables[t] = list;
       }
       return { app: 'gyanodaya-erp', version: 1, at: new Date().toISOString(), tables };
@@ -381,9 +418,8 @@
       }
     },
 
-    /* puts a backup into the school on screen */
-    async restore(data) {
-      if (!this.check(data)) throw new Error('bad_file');
+    /* the file's records, made ready for the school on screen */
+    prepare(data) {
       const S = g.SCHEMA, sid = this.sid();
       const from = Array.isArray(data.tables.school) && data.tables.school[0];
       /* online, another school's file gets new record ids, so that school is never touched */
@@ -411,6 +447,37 @@
         if (!profile.code && here && here.code) profile.code = here.code;
         else if (!profile.code && !this.cloud()) profile.code = this.newCode(profile.name);
       }
+      return { tables, profile };
+    },
+
+    /* what putting the file in would do: records that are new, changed or the same and, in this browser, the ones that would go */
+    compare(data, full) {
+      const { tables } = this.prepare(data);
+      const S = g.SCHEMA, out = { added: 0, changed: 0, same: 0, removed: 0 };
+      for (const t of IMPORT_ORDER) {
+        if (t === 'users') continue;
+        const list = tables[t];
+        if (!list) { if (!this.cloud() && !S.SHARED.includes(t)) out.removed += this.all(t).length; continue; }
+        const old = new Map((t === 'school' ? this.rows('school').filter(r => r.id === this.sid()) : (full && full[t]) || this.all(t)).map(r => [r.id, r]));
+        const fields = S.E[t].fields;
+        const value = (r, k, f) => (k === 'active' ? r.active !== false : f.type === 'bool' ? !!r[k] : String(r[k] ?? ''));
+        for (const r of list) {
+          const o = old.get(r.id);
+          if (!o) out.added++;
+          else if (r.active !== undefined && value(r, 'active') !== value(o, 'active') || fields.some(f => r[f.n] !== undefined && value(r, f.n, f) !== value(o, f.n, f))) out.changed++;
+          else out.same++;
+          old.delete(r.id);
+        }
+        if (!this.cloud() && t !== 'school') out.removed += old.size;
+      }
+      return out;
+    },
+
+    /* puts a backup into the school on screen */
+    async restore(data) {
+      if (!this.check(data)) throw new Error('bad_file');
+      const S = g.SCHEMA, sid = this.sid();
+      const { tables, profile } = this.prepare(data);
       /* online nothing is wiped, so a file whose names clash with what is already there cannot go in */
       if (this.cloud() && IMPORT_ORDER.some(t => t !== 'users' && t !== 'school' && tables[t] && tables[t].some(r => this.clash(t, r, r.id)))) throw new Error('not_empty');
       if (!this.cloud()) this.clearSchool();
@@ -457,8 +524,8 @@
   };
 
   const IMPORT_ORDER = ['school', 'sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types',
-    'staff', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework',
-    'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'concessions', 'payments', 'expenses', 'salaries', 'leaves', 'events', 'notices',
+    'staff', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework',
+    'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'events', 'notices',
     'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves', 'users'];
 
   g.DB = DB;

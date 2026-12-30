@@ -23,8 +23,24 @@
     return el;
   }
   const icon = i => h('span', { class: 'ic', 'aria-hidden': 'true' }, i);
+  /* while a tap is still being worked on, further taps do nothing: no double entries */
+  function once(handler) {
+    let busy = false;
+    return function (e) {
+      if (busy) return undefined;
+      const button = e.currentTarget;
+      const out = handler.call(this, e);
+      if (out && typeof out.then === 'function') {
+        busy = true;
+        button.classList.add('busy'); button.setAttribute('aria-busy', 'true');
+        const free = () => { busy = false; button.classList.remove('busy'); button.removeAttribute('aria-busy'); };
+        return out.then(v => { free(); return v; }, err => { free(); throw err; });
+      }
+      return out;
+    };
+  }
   function btn(ic, label, onclick, cls, extra) {
-    return h('button', Object.assign({ type: 'button', class: 'btn ' + (cls || ''), onclick }, extra || {}), ic ? icon(ic) : null, label ? h('span', null, label) : null);
+    return h('button', Object.assign({ type: 'button', class: 'btn ' + (cls || ''), onclick: onclick && once(onclick) }, extra || {}), ic ? icon(ic) : null, label ? h('span', null, label) : null);
   }
   const ibtn = (ic, label, onclick, cls) => h('button', { type: 'button', class: 'ibtn ' + (cls || ''), onclick, 'aria-label': label, title: label }, icon(ic));
   const clear = el => { while (el.firstChild) el.firstChild.remove(); return el; };
@@ -189,6 +205,16 @@
     return s.length <= 2 ? '••' : '••••' + s.slice(-2);
   }
 
+  /* a phone number that can be rung, or written to on WhatsApp, with one tap (sample numbers are made up) */
+  function phone(mobile, text) {
+    const n = String(mobile || '').replace(/\D/g, '');
+    if (n.length !== 10) return h('span', null, mobile);
+    const to = g.DB && g.DB.demo ? '' : '91' + n;
+    return h('span', { class: 'phone' }, h('span', { dir: 'ltr' }, n), h('span', { class: 'minis' },
+      h('a', { class: 'mini', href: 'tel:+91' + n, 'aria-label': t('call') + ' ' + n, title: t('call') }, '📞'),
+      h('a', { class: 'mini', href: 'https://wa.me/' + to + (text ? '?text=' + encodeURIComponent(text) : ''), target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'WhatsApp ' + n, title: 'WhatsApp' }, '💬')));
+  }
+
   /* ---------- pictures ---------- */
   function shrink(file, max) {
     return new Promise((res, rej) => {
@@ -275,11 +301,12 @@
   }
 
   /* ---------- forms ---------- */
-  const DIGIT_ONLY = ['mobile', 'aadhaar4', 'pin', 'udise', 'pen', 'apaar'];
+  const DIGIT_ONLY = ['mobile', 'aadhaar4', 'pin', 'udise', 'pen', 'apaar', 'utr'];
   function clean(type, value) {
     if (DIGIT_ONLY.includes(type)) return value.replace(/\D/g, '').replace(type === 'mobile' ? /^[0-5]+/ : /$^/, '');
     if (type === 'int') return value.replace(/(?!^-)\D/g, '');
-    if (type === 'money' || type === 'num') return value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1');
+    /* a minus sign stays on screen and is called out, instead of quietly turning -500 into 500 */
+    if (type === 'money' || type === 'num') return value.replace(/[^\d.-]/g, '').replace(/(?!^)-/g, '').replace(/(\..*)\./g, '$1');
     if (type === 'name') return value.replace(/[^\p{L}\p{M} .'-]/gu, '').replace(/^\s+/, '');
     if (type === 'username') return value.replace(/[^A-Za-z0-9_.]/g, '');
     if (type === 'email' || type === 'login') return value.replace(/\s/g, '');
@@ -305,6 +332,8 @@
       if (DIGIT_ONLY.includes(type)) return t('errDigits', { n: S.MAXLEN[type] });
       return t('errInvalid');
     }
+    if ((type === 'money' || type === 'num') && !f.signed && String(v).startsWith('-')) return t('errMinus');
+    if ((type === 'money' || type === 'num') && !/^-?(\d+(\.\d*)?|\.\d+)$/.test(String(v))) return t('errInvalid');
     if ((type === 'int' || type === 'money' || type === 'num') && ((f.min !== undefined && Number(v) < f.min) || (f.max !== undefined && Number(v) > f.max))) return t('errRange', { min: f.min ?? 0, max: f.max });
     if (f.past && v > g.U.today()) return t('errPast');
     if (f.after && values[f.after] && v < values[f.after]) return t('errAfter');
@@ -469,5 +498,5 @@
     return api;
   }
 
-  g.UI = { captcha, h, icon, btn, ibtn, clear, beep, speak, confetti, modal, closeAll, tell, celebrate, oops, confirm, toast, saved, guide, title, show, optionLabel, fieldLabel, mask, shrink, avatar, passwordBox, strongPassword, form, problem, clean };
+  g.UI = { captcha, h, icon, btn, ibtn, clear, beep, speak, confetti, modal, closeAll, tell, celebrate, oops, confirm, toast, saved, guide, title, show, optionLabel, fieldLabel, mask, phone, shrink, avatar, passwordBox, strongPassword, form, problem, clean };
 })(window);

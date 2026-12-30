@@ -46,7 +46,7 @@
     const [y, m] = String(s).split('-').map(Number);
     return month(m) + ' ' + y;
   }
-  const money = n => '₹' + Math.round(Number(n || 0)).toLocaleString('en-IN');
+  const money = n => { const v = Math.round(Number(n || 0)); return (v < 0 ? '−₹' : '₹') + Math.abs(v).toLocaleString('en-IN'); };
 
   g.I18N = { missing, LANGS, CODES, t, tv, tl, tvl, setLang, month, weekday, weekdayShort, date, monthName, money, get lang() { return lang; }, get rtl() { return lang === 'ur'; } };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

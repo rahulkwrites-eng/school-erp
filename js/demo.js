@@ -3,7 +3,7 @@
 (function (g) {
   'use strict';
   const U = g.U;
-  const VERSION = 1; /* change it to rebuild the demo on every device */
+  const VERSION = 2; /* change it to rebuild the demo on every device */
   /* browser-only:start */
   const PASSWORD = 'Demo@1234';
   /* browser-only:end */
@@ -173,7 +173,11 @@
     }
 
     /* ---------- buses ---------- */
-    spec.vehicles.forEach(([number, kind, capacity, driver], i) => add('vehicles', { id: P + 'v' + i, number, kind, capacity, driver, driver_mobile: mobile() }));
+    const busDriver = byDesignation('Driver');
+    spec.vehicles.forEach(([number, kind, capacity, driver], i) => {
+      const spare = mobile(), own = i === 0 && busDriver; /* the driver who signs in drives the first bus */
+      add('vehicles', { id: P + 'v' + i, number, kind, capacity, driver: own ? busDriver.row.name : driver, driver_mobile: own ? busDriver.row.mobile : spare, staff_id: own ? busDriver.row.id : '' });
+    });
     spec.routes.forEach(([name, v, fee], i) => add('routes', { id: P + 'r' + i, name, vehicle_id: P + 'v' + v, fee, stops: name + ', ' + spec.areas[0] + ', School' }));
 
     /* ---------- children and their parents ---------- */
@@ -262,8 +266,8 @@
     }
 
     /* ---------- fees ---------- */
-    spec.classes.forEach((c, ci) => spec.fees.forEach(([, , amount], h) => { if (amount(ci)) add('fee_structure', { id: P + 'fs' + ci + '_' + h, class_id: P + 'c' + ci, fee_head_id: P + 'fh' + h, amount: amount(ci) }); }));
-    for (const p of studying) if (p.n % 29 === 5 || p === sibling) add('concessions', { id: P + 'con' + p.n, student_id: p.row.id, amount: 3 * spec.fees[0][2](p.ci), reason: p === sibling ? 'Sibling discount' : 'Merit scholarship' });
+    spec.classes.forEach((c, ci) => spec.fees.forEach(([, , amount], h) => { if (amount(ci)) for (const y of years) add('fee_structure', { id: P + 'fs' + ci + '_' + h + '_' + y, class_id: P + 'c' + ci, fee_head_id: P + 'fh' + h, amount: amount(ci), session_id: sessionId(y) }); }));
+    for (const p of studying) if (p.n % 29 === 5 || p === sibling) add('concessions', { id: P + 'con' + p.n, student_id: p.row.id, amount: 3 * spec.fees[0][2](p.ci), reason: p === sibling ? 'Sibling discount' : 'Merit scholarship', session_id: sessionId(curY) });
     const rate = (ci, freq) => spec.fees.reduce((n, f) => n + (f[1] === freq ? f[2](ci) : 0), 0);
     const paid = [], monthStart = today.slice(0, 8) + '01';
     const quarters = y => [[y, 4], [y, 7], [y, 10], [y + 1, 1]];

@@ -34,6 +34,7 @@
     const friendly = { 23505: t('errUnique'), 42501: t('errNoAccess'), 23514: t('errInvalid'), 23502: t('errRequired'), 23503: t('inUseText') }[code];
     const err = new Error(friendly || (data && (data.msg || data.message || data.error_description)) || String(status));
     err.code = code === '23503' ? 'in_use' : code;
+    err.raw = String((data && (data.message || data.msg)) || ''); /* which rule refused it */
     err.refs = [];
     err.status = status;
     return err;
@@ -89,22 +90,50 @@
     }
   }
 
-  /* attendance grows fastest, so only the school year on screen is fetched */
-  function since(t) {
+  /* the school year on screen and the running one, from a list of years that may not be on screen yet */
+  function years(sessions) {
+    const live = (sessions || DB.cache.sessions || []).filter(x => x.active !== false);
+    const now = live.find(x => x.is_current) || live[0] || null;
+    const picked = DB.viewYear && DB.viewYear[DB.sid()];
+    const shown = live.find(x => x.id === picked) || now;
+    return { shown, past: now && shown && shown.id !== now.id && String(shown.start_date) < String(now.start_date) ? shown : null };
+  }
+
+  /* attendance and marks grow fastest, so only the school year on screen is fetched */
+  function since(t, sessions) {
+    if (t === 'marks') { const y = years(sessions).shown; return y ? '&session_id=eq.' + encodeURIComponent(y.id) : ''; }
     if (t !== 'student_attendance' && t !== 'staff_attendance') return '';
-    const past = DB.pastYear();
+    const past = years(sessions).past;
     if (past) return '&date=gte.' + past.start_date + '&date=lte.' + past.end_date;
     const year = Number(U.today().slice(0, 4)) - (U.today().slice(5, 7) < '04' ? 1 : 0);
     return '&date=gte.' + year + '-04-01';
   }
 
   /* the rows of the school on screen only */
-  function only(t) {
+  function only(t, sessions) {
     if (t === 'school') return '';
     const sid = encodeURIComponent(DB.sid());
     if (t === 'users') return '&or=(school_id.eq.' + sid + ',school_id.is.null)';
-    return '&school_id=eq.' + sid + since(t);
+    return '&school_id=eq.' + sid + since(t, sessions);
   }
+
+  /* teachers and office staff read children and parents from a view made for them: the database puts
+     address, Aadhaar and category in only when an admin has allowed that login */
+  const source = (t, role) => (role && S.viaView(role, t) ? S.E[t].view : table(t));
+  /* the office clerk cannot read those tables directly, so changes and removals go through the database's own functions */
+  const desk = t => !!(g.Auth.user && g.Auth.user.role === 'staff' && S.E[t].view);
+  async function atDesk(fn, body) {
+    const n = await call('/rest/v1/rpc/' + fn, { method: 'POST', body });
+    if (!n) throw failure(403, { code: '42501' });
+  }
+  /* an admin can switch the permission on or off while this person is signed in */
+  async function permission(user) {
+    if (user.role !== 'teacher' && user.role !== 'staff') return;
+    const mine = await call('/rest/v1/profiles?select=see_private&id=eq.' + encodeURIComponent(session.uid));
+    user.see_private = !!(mine[0] && mine[0].see_private);
+  }
+  /* how many changes this device has sent: a list fetched meanwhile may not have them */
+  let writes = 0;
 
   /* a school's people see their own school; the owner sees the one picked last */
   function pickSchool(user, list) {
@@ -119,21 +148,51 @@
 
   let loadedAt = 0;
   let watcher = null; /* told how much has arrived, so the waiting screen can show it */
-  async function loadAll(user) {
+  const diary = async () => (await call('/rest/v1/audit_log?select=*&order=at.desc&limit=200' + only('audit_log'))).reverse();
+  /* Marks of other school years are big and seldom looked at, so no screen waits for them at sign-in.
+     They follow right after; whoever needs them waits with history(). */
+  let older = { cache: null, done: Promise.resolve() };
+  function history() {
+    const cache = DB.cache;
+    if (!cache || !cache.marks) return Promise.resolve();
+    if (older.cache !== cache) {
+      const shown = years(cache.sessions).shown, sid = encodeURIComponent(DB.sid());
+      older = { cache, done: !shown ? Promise.resolve() : fetchAll(table('marks'), '&school_id=eq.' + sid + '&or=(session_id.is.null,session_id.neq.' + encodeURIComponent(shown.id) + ')')
+        .then(rows => { const have = new Set(cache.marks.map(r => r.id)); cache.marks = cache.marks.concat(rows.filter(r => !have.has(r.id))); })
+        .catch(() => { older.cache = null; }) };
+    }
+    return older.done;
+  }
+
+  async function loadAll(user, quietly) {
+    const before = writes;
     const schools = await fetchAll('school');
     pickSchool(user, schools);
-    const names = S.ORDER.filter(t => t !== 'school');
+    /* only what this person may read is asked for; the diary waits until its page is opened */
+    const names = S.ORDER.filter(t => t !== 'school' && (t === 'users' || S.can(user.role, t, 'r')));
     let done = 0;
-    const step = () => { done++; if (watcher) watcher(done, names.length + 1); };
+    const step = () => { done++; if (watcher && !quietly) watcher(done, names.length + 1); };
     step();
-    const parts = await Promise.all(names.map(async t => { const rows = await fetchAll(table(t), only(t)); step(); return rows; }));
+    /* the years first: they say which attendance and marks to ask for */
+    const sessions = names.includes('sessions') ? await fetchAll('sessions', only('sessions')) : [];
+    step();
+    const parts = await Promise.all(names.map(async t => {
+      if (t === 'sessions') return sessions;
+      const rows = await fetchAll(source(t, user.role), only(t, sessions));
+      step();
+      return rows;
+    }));
     const cache = { audit_log: [], school: schools };
+    S.ORDER.forEach(t => { if (t !== 'school') cache[t] = []; });
     names.forEach((t, i) => { cache[t] = parts[i]; });
     /* parents and children may see teachers' names, not their private details */
     if (user.role === 'parent' || user.role === 'student') cache.staff = await fetchAll('staff_names', only('staff'));
-    if (user.role === 'admin' || user.role === 'super_admin') cache.audit_log = (await call('/rest/v1/audit_log?select=*&order=at.desc&limit=200' + only('audit_log'))).reverse();
+    /* a change made while this was on its way is not thrown away by what was asked before it */
+    if (quietly && writes !== before) return false;
     DB.cache = cache;
     loadedAt = Date.now();
+    history();
+    return true;
   }
 
   async function open() {
@@ -151,6 +210,8 @@
       const err = new Error('waiting'); err.code = 'waiting'; throw err;
     }
     const user = DB.get('users', profile.id) || profile;
+    user.must_change = !!profile.must_change; /* still on the password the office gave */
+    user.see_private = !!profile.see_private;
     g.Auth.user = user; DB.actor = user;
     return user;
   }
@@ -264,7 +325,12 @@
 
     async changePassword(password) {
       await call('/auth/v1/user', { method: 'PUT', body: { password } });
+      /* a password from the office has now been replaced by the person's own */
+      try { await call('/rest/v1/rpc/password_changed', { method: 'POST', body: {} }); }
+      catch (e) { if (e.status !== 404) throw e; }
     },
+    /* the driver's children and phone numbers */
+    myBus: () => call('/rest/v1/rpc/my_bus', { method: 'POST', body: {} }),
 
     async signOut() {
       try { if (session) await call('/auth/v1/logout', { method: 'POST' }); } catch (e) { /* already signed out */ }
@@ -292,18 +358,39 @@
     /* the logins of some schools (only the owner is given other schools' rows) */
     loginsOf: ids => fetchAll('profiles', '&school_id=in.(' + ids.map(encodeURIComponent).join(',') + ')'),
 
-    reload: () => loadAll(g.Auth.user),
+    reload: () => permission(g.Auth.user).then(() => loadAll(g.Auth.user)),
+    /* fetch again without holding up the screen; true when the new lists are in */
+    refresh: () => permission(g.Auth.user).then(() => loadAll(g.Auth.user, true)),
+    diary: async () => { DB.cache.audit_log = await diary(); },
     /* a pop-up asked for by an e-mail link: it must open after the first screen is drawn, or the screen would close it */
     greet() { const show = afterPaint; afterPaint = null; if (show) show(); },
-    reloadTable: async t => { DB.cache[t] = await fetchAll(table(t), only(t)); },
+    reloadTable: async t => {
+      const rows = await fetchAll(source(t, g.Auth.user && g.Auth.user.role), only(t));
+      /* only the year on screen is asked for: the marks of other years stay */
+      const y = t === 'marks' && years().shown;
+      DB.cache[t] = y ? rows.concat((DB.cache.marks || []).filter(m => m.session_id !== y.id)) : rows;
+    },
+    history,
+    /* for a backup: the lists that are normally fetched only in part, whole */
+    everything: async () => {
+      const out = {}, sid = encodeURIComponent(DB.sid());
+      for (const t of ['student_attendance', 'staff_attendance', 'marks']) out[t] = await fetchAll(table(t), '&school_id=eq.' + sid);
+      return out;
+    },
     age: () => Date.now() - loadedAt,
 
     async insert(t, rec) {
+      writes++;
+      if (desk(t)) { /* the row cannot be read back from the table: what was sent is what is saved */
+        await call('/rest/v1/' + table(t), { method: 'POST', body: row(t, stamped(t, rec)), headers: { Prefer: 'return=minimal' } });
+        return { by_user: g.Auth.user.id };
+      }
       const out = await call('/rest/v1/' + table(t), { method: 'POST', body: row(t, stamped(t, rec)), headers: { Prefer: 'return=representation' } });
       return out && out[0] ? out[0] : {};
     },
     /* new records from a file: at most 200 to a request, each request saved whole or not at all */
     async insertMany(t, list, progress) {
+      writes++;
       const groups = new Map();
       for (const r of list.map(x => row(t, stamped(t, x)))) {
         const shape = Object.keys(r).sort().join(',');
@@ -321,14 +408,19 @@
       }
     },
     async update(t, id, patch) {
+      writes++;
+      if (desk(t)) return atDesk('desk_save', { p_table: table(t), p_id: id, p_patch: row(t, patch) });
       const out = await call('/rest/v1/' + table(t) + '?id=eq.' + encodeURIComponent(id), { method: 'PATCH', body: row(t, patch), headers: { Prefer: 'return=representation' } });
       if (!out || !out.length) throw failure(403, { code: '42501' });
     },
     async remove(t, id) {
+      writes++;
+      if (desk(t)) return atDesk('desk_delete', { p_table: table(t), p_id: id });
       const out = await call('/rest/v1/' + table(t) + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=representation' } });
       if (!out || !out.length) throw failure(403, { code: '42501' });
     },
     async upsert(t, list) {
+      writes++;
       /* one request can only hold records with the same set of boxes */
       const groups = new Map();
       for (const r of list.map(x => row(t, stamped(t, x)))) {

@@ -120,7 +120,11 @@
     if (!may(ctx, entity, 'r')) return null;
     const def = S.E[entity];
     const rows = await ctx.db.list(entity, {});
-    if (def.own === 'audience') return AUDIENCE[role] && role !== 'staff' ? rows.filter(r => AUDIENCE[role].includes(r.audience)) : rows;
+    if (def.own === 'audience') {
+      if (!AUDIENCE[role] || role === 'staff') return rows;
+      const classes = family(ctx) ? (await mine(ctx)).classes : null;
+      return rows.filter(r => AUDIENCE[role].includes(r.audience) && (!classes || !r.class_id || classes.includes(r.class_id)));
+    }
     if (!S.ownOnly(role, entity)) return rows;
     const m = await mine(ctx);
     const rule = {
@@ -130,7 +134,8 @@
       class_id: r => m.classes.includes(r.class_id),
       staff_id: r => !!ctx.user.staff_id && r.staff_id === ctx.user.staff_id,
       self_staff: r => r.id === ctx.user.staff_id,
-      guardian: r => r.id === ctx.user.guardian_id,
+      guardian: r => r.id === ctx.user.guardian_id || m.students.some(s => s.guardian_id === r.id),
+      route_vehicle: () => false,
       by_user: r => r.by_user === ctx.user.id,
       leave: r => r.by_user === ctx.user.id || m.ids.includes(r.student_id) || (!!ctx.user.staff_id && r.staff_id === ctx.user.staff_id)
     }[def.own];
@@ -239,8 +244,17 @@
     const section = await ctx.db.get('sections', s.section_id);
     return C.ledger({ student: s, classId: section ? section.class_id : '', session: await sessionNow(ctx), heads: await ctx.db.list('fee_heads', {}),
       structure: await ctx.db.list('fee_structure', {}), payments: await ctx.db.list('payments', { student_id: s.id }),
-      concessions: await ctx.db.list('concessions', { student_id: s.id }), certificates: await ctx.db.list('certificates', { student_id: s.id }), route: s.route_id ? await ctx.db.get('routes', s.route_id) : null, today: ctx.today });
+      concessions: await ctx.db.list('concessions', { student_id: s.id }), certificates: await ctx.db.list('certificates', { student_id: s.id }), route: s.route_id ? await ctx.db.get('routes', s.route_id) : null, today: ctx.today,
+      sessions: await ctx.db.list('sessions', {}), enrolments: await ctx.db.list('enrolments', { student_id: s.id }), sections: await ctx.db.list('sections', {}),
+      school: (await ctx.db.list('school', {}))[0] });
   }
+  /* a teacher writes only for their own classes, here as in the app */
+  async function teachesChild(ctx, s, subjectId) {
+    if (ctx.user.role !== 'teacher') return true;
+    return C.teaches({ staffId: ctx.user.staff_id, sectionId: s.section_id, subjectId, sections: await ctx.db.list('sections', {}), timetable: await ctx.db.list('timetable', {}) });
+  }
+  /* notices and the like that only their writer (or the office head) may change */
+  const othersWrote = (ctx, entity, rec) => (S.E[entity].mineToEdit || []).includes(ctx.user.role) && rec.by_user !== ctx.user.id;
   async function attText(ctx, s) {
     const year = await sessionNow(ctx);
     const rows = (await ctx.db.list('student_attendance', { student_id: s.id })).filter(r => !year || (r.date >= year.start_date && r.date <= year.end_date));
@@ -257,7 +271,7 @@
     if (!exams.length) return ctx.say('noresult', { name: s.name });
     const mine1 = marks.filter(m => m.exam_type_id === exams[0].id);
     const out = ['📄 ' + ctx.say('result', { name: s.name, exam: ctx.tv(exams[0].name) })];
-    for (const m of mine1) out.push('• ' + ctx.tv((await ctx.db.get('subjects', m.subject_id) || {}).name) + ': ' + m.score + '/' + m.max_marks);
+    for (const m of mine1) out.push('• ' + ctx.tv((await ctx.db.get('subjects', m.subject_id) || {}).name) + ': ' + (m.absent ? ctx.tl('absentShort') : m.score) + '/' + m.max_marks);
     const r = C.result(mine1, await ctx.db.list('grades', {}));
     out.push(ctx.say('total', { got: r.got, max: r.max, percent: r.percent, grade: r.grade }));
     return out.join('\n');
@@ -393,6 +407,7 @@
       }
     }
     if (!chosen.length) return no(ctx, 'notfound', { what: missing.join(', ') || list.join(' ') });
+    for (const s of chosen) if (!(await teachesChild(ctx, s))) return denied(ctx);
     for (const s of chosen) {
       const old = (await ctx.db.list('student_attendance', { student_id: s.id, date: ctx.today }))[0];
       if (old) { if (old.status !== status) await ctx.db.update('student_attendance', old.id, { status }); }
@@ -431,8 +446,9 @@
     if (!exam) return no(ctx, 'notfound', { what: ctx.tl('exam') });
     const score = Number(args[at]), max = Number(exam.max_marks) || 100;
     if (score > max) return no(ctx, 'badvalue', { value: score + ' / ' + max });
+    if (!(await teachesChild(ctx, found.rec, subject.id))) return denied(ctx);
     const old = (await ctx.db.list('marks', { student_id: found.rec.id, exam_type_id: exam.id, subject_id: subject.id })).filter(inYear)[0];
-    if (old) await ctx.db.update('marks', old.id, { score, max_marks: max });
+    if (old) await ctx.db.update('marks', old.id, { score, max_marks: max, absent: false });
     else await add(ctx, 'marks', Object.assign({ student_id: found.rec.id, exam_type_id: exam.id, subject_id: subject.id, score, max_marks: max, section_id: found.rec.section_id }, year ? { session_id: year.id } : {}));
     return yes('💯 ' + ctx.say('markssaved', { name: found.rec.name, subject: ctx.tv(subject.name), score, max, exam: ctx.tv(exam.name) }));
   }
@@ -453,7 +469,7 @@
     const s = await ctx.db.get('students', p.student);
     if (!s) return no(ctx, 'notfound', { what: ctx.tl('student') });
     const receipt_no = await nextNumber(ctx, 'payments', 'receipt_no', 'R-', 5);
-    await add(ctx, 'payments', { receipt_no, student_id: s.id, date: ctx.today, amount: p.amount, mode: p.mode, cancelled: false });
+    await add(ctx, 'payments', { receipt_no, student_id: s.id, date: ctx.today, amount: p.amount, mode: p.mode, cancelled: false, for_month: ctx.today.slice(0, 7) });
     const l = await ledger(ctx, s);
     return yes('💰 ' + ctx.say('paid', { no: receipt_no, amount: I.money(p.amount), name: s.name, balance: I.money(l.balance) }));
   }
@@ -462,9 +478,9 @@
     if (!may(ctx, 'payments', 'r') || S.ownOnly(ctx.user.role, 'payments')) return denied(ctx);
     const students = (await ctx.db.list('students', {})).filter(s => s.active !== false);
     /* read the money tables once, not once per child */
-    const [sessions, heads, structure, payments, concessions, certificates, routes, sections] = await Promise.all(['sessions', 'fee_heads', 'fee_structure', 'payments', 'concessions', 'certificates', 'routes', 'sections'].map(t => ctx.db.list(t, {})));
+    const [sessions, heads, structure, payments, concessions, certificates, routes, sections, enrolments, schools] = await Promise.all(['sessions', 'fee_heads', 'fee_structure', 'payments', 'concessions', 'certificates', 'routes', 'sections', 'enrolments', 'school'].map(t => ctx.db.list(t, {})));
     const session = sessions.find(x => x.is_current && x.active !== false) || sessions.find(x => x.active !== false);
-    const rows = students.map(s => ({ s, l: C.ledger({ student: s, classId: (sections.find(x => x.id === s.section_id) || {}).class_id, session, heads, structure, payments, concessions, certificates, route: routes.find(r => r.id === s.route_id), today: ctx.today }) }))
+    const rows = students.map(s => ({ s, l: C.ledger({ student: s, classId: (sections.find(x => x.id === s.section_id) || {}).class_id, session, heads, structure, payments, concessions, certificates, route: routes.find(r => r.id === s.route_id), today: ctx.today, sessions, enrolments, sections, school: schools[0] }) }))
       .filter(x => x.l.balance > 0).sort((a, b) => b.l.balance - a.l.balance);
     if (!rows.length) return yes('🎉 ' + ctx.say('nodues'));
     const total = rows.reduce((n, x) => n + x.l.balance, 0);
@@ -563,13 +579,24 @@
       const heads = (await ctx.db.list('fee_heads', {})).filter(h => h.active !== false);
       const head = headWord ? heads.find(h => norm(h.name).includes(norm(headWord))) : heads.find(h => h.freq === 'monthly');
       if (!head) return no(ctx, 'notfound', { what: headWord || ctx.tl('feeHead') });
-      const old = (await ctx.db.list('fee_structure', { class_id: c.id, fee_head_id: head.id }))[0];
+      const now = await sessionNow(ctx);
+      const rates = await ctx.db.list('fee_structure', { class_id: c.id });
+      const own = rates.filter(r => r.active !== false && (now ? r.session_id === now.id : !r.session_id));
+      if (now && !own.length) {
+        /* the running year still lives on an earlier year's rates: give it its own copy first, so the old year stays as it was */
+        const inherited = C.ratesFor({ structure: rates, sessions: await ctx.db.list('sessions', {}) }, c.id, now);
+        if (inherited.length) {
+          if (!may(ctx, 'fee_structure', 'c')) return denied(ctx);
+          for (const r of inherited) own.push(await add(ctx, 'fee_structure', { class_id: c.id, fee_head_id: r.fee_head_id, amount: r.amount, session_id: now.id }));
+        }
+      }
+      const old = own.find(r => r.fee_head_id === head.id);
       if (old) {
         if (!may(ctx, 'fee_structure', 'u')) return denied(ctx);
         await ctx.db.update('fee_structure', old.id, { amount: Number(amount) });
         return yes('✅ ' + ctx.say('saved', { what: await label(ctx, 'fee_structure', Object.assign({}, old, { amount: Number(amount) })) }));
       }
-      return done({ class_id: c.id, fee_head_id: head.id, amount: Number(amount) });
+      return done(Object.assign({ class_id: c.id, fee_head_id: head.id, amount: Number(amount) }, now ? { session_id: now.id } : {}));
     }
     if (entity === 'classes') {
       const name = p[0];
@@ -667,6 +694,7 @@
     if (!x.key) return usage(ctx, 'delete student 101');
     const found = await one(ctx, x.entity, x.key, x.kind);
     if (found.out) return found.out;
+    if (othersWrote(ctx, x.entity, found.rec)) return denied(ctx);
     const used = await refsOf(ctx, x.entity, found.rec.id);
     const name = await label(ctx, x.entity, found.rec);
     if (used.length) return { reply: '🛑 ' + ctx.say('inuse', { what: name, list: used.join(', '), cmd: offCommand(ctx, args.join(' ')) }), ok: false };
@@ -677,6 +705,7 @@
     if (!may(ctx, p.entity, 'd') || S.E[p.entity].keep) return denied(ctx);
     const rec = await ctx.db.get(p.entity, p.id);
     if (!rec) return no(ctx, 'notfound', { what: ctx.tl(S.E[p.entity].one) });
+    if (othersWrote(ctx, p.entity, rec)) return denied(ctx);
     const name = await label(ctx, p.entity, rec);
     const used = await refsOf(ctx, p.entity, p.id);
     const off = offCommand(ctx, p.words || '');
@@ -691,6 +720,7 @@
     if (!x.key) return usage(ctx, (on ? 'enable' : 'disable') + ' student 101');
     const found = await one(ctx, x.entity, x.key, x.kind);
     if (found.out) return found.out;
+    if (othersWrote(ctx, x.entity, found.rec)) return denied(ctx);
     await ctx.db.update(x.entity, found.rec.id, { active: on });
     const link = { students: 'student_id', staff: 'staff_id', guardians: 'guardian_id' }[x.entity];
     if (link) for (const u of await ctx.db.list('users', { [link]: found.rec.id })) if (u.id !== ctx.user.id) await ctx.db.update('users', u.id, { active: on });
@@ -778,15 +808,31 @@
   }
 
   /* ready-made messages shown as buttons under the practice chat */
-  function samples(role, db, lang) {
-    return pick(role, db).map(c => typed(lang, c));
+  function samples(role, db, lang, user) {
+    return pick(role, db, user).map(c => typed(lang, c));
   }
-  function pick(role, db) {
+  /* a teacher's buttons use their own class, the only one they may change */
+  function teacherPick(db, user) {
+    const me = user && user.staff_id, sections = db.live('sections'), slots = db.live('timetable');
+    const given = sections.some(c => c.teacher_id) || slots.some(x => x.teacher_id);
+    const own = !given ? sections[0]
+      : me && (sections.find(c => c.teacher_id === me) || sections.find(c => slots.some(x => x.section_id === c.id && x.teacher_id === me)));
+    if (!own) return ['help', 'homework', 'notices', 'holidays', 'lang hi'];
+    const name = ((db.live('classes').find(c => c.id === own.class_id) || {}).name || '') + own.name;
+    const kid = (db.live('students').find(x => x.section_id === own.id) || {}).adm_no;
+    /* one who only takes a period there enters marks for that subject */
+    const slot = given && own.teacher_id !== me ? slots.find(x => x.section_id === own.id && x.teacher_id === me && x.subject_id) : null;
+    const subject = ((slot && db.live('subjects').find(x => x.id === slot.subject_id)) || { name: 'Maths' }).name;
+    return ['help', 'present all ' + name, kid && 'absent ' + kid, kid && 'marks ' + kid + ' ' + subject.toLowerCase() + ' 22',
+      'add homework ' + name + ', ' + subject + ', Page 12', kid && 'result ' + kid, 'list students ' + name, 'timetable ' + name].filter(Boolean);
+  }
+
+  function pick(role, db, user) {
     const students = db.live('students');
     const adm = (students[0] || {}).adm_no || '101';
     const last = (students[students.length - 1] || {}).adm_no || '101';
     if (role === 'parent' || role === 'student') return ['help', 'my', 'attendance', 'fees', 'result', 'homework', 'holidays', 'notices'];
-    if (role === 'teacher') return ['help', 'present all 1A', 'absent ' + adm, 'marks ' + adm + ' maths 22', 'add homework 1A, Maths, Page 12', 'result ' + adm, 'list students 1A', 'timetable 1A'];
+    if (role === 'teacher') return teacherPick(db, user);
     if (role === 'other') return ['help', 'notices', 'holidays', 'lang hi'];
     if (role === 'staff') return ['help', 'info ' + adm, 'fees ' + last, 'pay ' + last + ' 500 upi', 'add enquiry Riya, Sunil, 9876500000, 1', 'dues', 'holidays'];
     return ['help', 'info ' + adm, 'absent ' + adm, 'fees ' + last, 'pay ' + last + ' 500 upi', 'dues', 'add student Riya, 1A, Sunil, 9876500011', 'add notice Sports day on Friday', 'delete student ' + adm, 'disable student ' + adm];

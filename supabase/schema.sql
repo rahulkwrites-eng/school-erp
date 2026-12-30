@@ -24,11 +24,19 @@ create table if not exists public."school" (
   "address" text check (char_length("address") <= 500),
   "pincode" text check ("pincode" ~ '^[1-9][0-9]{5}$'),
   "whatsapp" text check ("whatsapp" ~ '^[6-9][0-9]{9}$'),
+  "fee_due_day" integer check ("fee_due_day" between 1 and 28),
+  "late_fee" numeric(12,2) check ("late_fee" between 0 and 10000),
+  "late_fee_from" text check ("late_fee_from" ~ '^[0-9]{4}-[0-9]{2}$'),
+  "upi_id" text check ("upi_id" ~ '^[A-Za-z0-9._-]{2,40}@[A-Za-z]{2,20}$'),
   "active" boolean not null default true,
   "created_at" timestamptz not null default now(),
   "by_user" text
 );
 alter table public."school" add column if not exists "code" text check ("code" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("code") <= 12);
+alter table public."school" add column if not exists "fee_due_day" integer check ("fee_due_day" between 1 and 28);
+alter table public."school" add column if not exists "late_fee" numeric(12,2) check ("late_fee" between 0 and 10000);
+alter table public."school" add column if not exists "late_fee_from" text check ("late_fee_from" ~ '^[0-9]{4}-[0-9]{2}$');
+alter table public."school" add column if not exists "upi_id" text check ("upi_id" ~ '^[A-Za-z0-9._-]{2,40}@[A-Za-z]{2,20}$');
 create unique index if not exists "school_code_key" on public."school" (lower("code"));
 
 create table if not exists public."sessions" (
@@ -190,10 +198,12 @@ create table if not exists public."vehicles" (
   "capacity" integer check ("capacity" between 1 and 100),
   "driver" text check (char_length("driver") between 2 and 60 and "driver" !~ '[0-9<>@#$%^&*=+|~;:?!_]'),
   "driver_mobile" text check ("driver_mobile" ~ '^[6-9][0-9]{9}$'),
+  "staff_id" text references public."staff"(id) on delete restrict,
   "active" boolean not null default true,
   "created_at" timestamptz not null default now(),
   "by_user" text
 );
+alter table public."vehicles" add column if not exists "staff_id" text references public."staff"(id) on delete restrict;
 
 create table if not exists public."routes" (
   "id" text primary key default gen_random_uuid()::text,
@@ -225,10 +235,23 @@ create table if not exists public."students" (
   "pen" text check ("pen" ~ '^[0-9]{11}$'),
   "apaar" text check ("apaar" ~ '^[0-9]{12}$'),
   "join_date" date,
+  "opening_due" numeric(12,2) check ("opening_due" between 0 and 1000000),
   "photo" text check ("photo" like 'data:image/%' and char_length("photo") < 1500000),
   "active" boolean not null default true,
   "created_at" timestamptz not null default now(),
   "by_user" text
+);
+alter table public."students" add column if not exists "opening_due" numeric(12,2) check ("opening_due" between 0 and 1000000);
+
+create table if not exists public."enrolments" (
+  "id" text primary key default gen_random_uuid()::text,
+  "student_id" text not null references public."students"(id) on delete restrict,
+  "session_id" text not null references public."sessions"(id) on delete restrict,
+  "section_id" text references public."sections"(id) on delete restrict,
+  "active" boolean not null default true,
+  "created_at" timestamptz not null default now(),
+  "by_user" text,
+  constraint "enrolments_student_id_session_id_key" unique nulls not distinct ("student_id", "session_id")
 );
 
 create table if not exists public."rooms" (
@@ -269,11 +292,13 @@ create table if not exists public."fee_structure" (
   "class_id" text not null references public."classes"(id) on delete restrict,
   "fee_head_id" text not null references public."fee_heads"(id) on delete restrict,
   "amount" numeric(12,2) not null check ("amount" between 0 and 1000000),
+  "session_id" text references public."sessions"(id) on delete restrict,
   "active" boolean not null default true,
   "created_at" timestamptz not null default now(),
   "by_user" text,
-  constraint "fee_structure_class_id_fee_head_id_key" unique ("class_id", "fee_head_id")
+  constraint "fee_structure_class_id_fee_head_id_session_id_key" unique nulls not distinct ("class_id", "fee_head_id", "session_id")
 );
+alter table public."fee_structure" add column if not exists "session_id" text references public."sessions"(id) on delete restrict;
 
 create table if not exists public."documents" (
   "id" text primary key default gen_random_uuid()::text,
@@ -357,7 +382,8 @@ create table if not exists public."marks" (
   "student_id" text not null references public."students"(id) on delete restrict,
   "exam_type_id" text not null references public."exam_types"(id) on delete restrict,
   "subject_id" text not null references public."subjects"(id) on delete restrict,
-  "score" numeric(8,2) not null check ("score" between 0 and 1000),
+  "score" numeric(8,2) check ("score" between 0 and 1000),
+  "absent" boolean default false,
   "max_marks" integer not null check ("max_marks" between 1 and 1000),
   "session_id" text references public."sessions"(id) on delete restrict,
   "section_id" text references public."sections"(id) on delete restrict,
@@ -368,16 +394,30 @@ create table if not exists public."marks" (
 );
 alter table public."marks" add column if not exists "session_id" text references public."sessions"(id) on delete restrict;
 alter table public."marks" add column if not exists "section_id" text references public."sections"(id) on delete restrict;
+alter table public."marks" add column if not exists "absent" boolean default false;
+
+create table if not exists public."remarks" (
+  "id" text primary key default gen_random_uuid()::text,
+  "student_id" text not null references public."students"(id) on delete restrict,
+  "session_id" text not null references public."sessions"(id) on delete restrict,
+  "note" text not null check (char_length("note") <= 200),
+  "active" boolean not null default true,
+  "created_at" timestamptz not null default now(),
+  "by_user" text,
+  constraint "remarks_student_id_session_id_key" unique nulls not distinct ("student_id", "session_id")
+);
 
 create table if not exists public."concessions" (
   "id" text primary key default gen_random_uuid()::text,
   "student_id" text not null references public."students"(id) on delete restrict,
   "amount" numeric(12,2) not null check ("amount" between 1 and 1000000),
   "reason" text not null check (char_length("reason") <= 80),
+  "session_id" text references public."sessions"(id) on delete restrict,
   "active" boolean not null default true,
   "created_at" timestamptz not null default now(),
   "by_user" text
 );
+alter table public."concessions" add column if not exists "session_id" text references public."sessions"(id) on delete restrict;
 
 create table if not exists public."payments" (
   "id" text primary key default gen_random_uuid()::text,
@@ -389,6 +429,25 @@ create table if not exists public."payments" (
   "fee_head_id" text references public."fee_heads"(id) on delete restrict,
   "note" text check (char_length("note") <= 80),
   "cancelled" boolean default false,
+  "for_month" text check ("for_month" ~ '^[0-9]{4}-[0-9]{2}$'),
+  "cancel_reason" text check (char_length("cancel_reason") <= 80),
+  "active" boolean not null default true,
+  "created_at" timestamptz not null default now(),
+  "by_user" text
+);
+alter table public."payments" add column if not exists "for_month" text check ("for_month" ~ '^[0-9]{4}-[0-9]{2}$');
+alter table public."payments" add column if not exists "cancel_reason" text check (char_length("cancel_reason") <= 80);
+
+create table if not exists public."claims" (
+  "id" text primary key default gen_random_uuid()::text,
+  "student_id" text not null references public."students"(id) on delete restrict,
+  "amount" numeric(12,2) not null check ("amount" between 1 and 1000000),
+  "utr" text not null check ("utr" ~ '^[0-9]{12}$'),
+  "date" date not null default current_date,
+  "status" text default 'pending' check ("status" in ('pending', 'received', 'rejected')),
+  "reason" text check (char_length("reason") <= 80),
+  "payment_id" text references public."payments"(id) on delete restrict,
+  "decided_by" text check (char_length("decided_by") <= 60),
   "active" boolean not null default true,
   "created_at" timestamptz not null default now(),
   "by_user" text
@@ -458,10 +517,12 @@ create table if not exists public."notices" (
   "audience" text not null default 'all' check ("audience" in ('all', 'parents', 'students', 'teachers', 'staff')),
   "date" date not null default current_date,
   "pinned" boolean default false,
+  "class_id" text references public."classes"(id) on delete restrict,
   "active" boolean not null default true,
   "created_at" timestamptz not null default now(),
   "by_user" text
 );
+alter table public."notices" add column if not exists "class_id" text references public."classes"(id) on delete restrict;
 
 create table if not exists public."complaints" (
   "id" text primary key default gen_random_uuid()::text,
@@ -512,10 +573,14 @@ create table if not exists public."certificates" (
   "number" text not null check ("number" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("number") <= 20),
   "date" date not null default current_date,
   "reason" text check (char_length("reason") <= 100),
+  "left_date" date,
+  "conduct" text default 'good' check ("conduct" in ('excellent', 'good', 'fair')),
   "active" boolean not null default true,
   "created_at" timestamptz not null default now(),
   "by_user" text
 );
+alter table public."certificates" add column if not exists "left_date" date;
+alter table public."certificates" add column if not exists "conduct" text default 'good' check ("conduct" in ('excellent', 'good', 'fair'));
 
 create table if not exists public."issues" (
   "id" text primary key default gen_random_uuid()::text,
@@ -570,6 +635,8 @@ create table if not exists public."profiles" (
   "by_user" text
 );
 alter table public."profiles" add column if not exists "school_id" text references public."school"(id) on delete restrict;
+alter table public."profiles" add column if not exists "must_change" boolean not null default false;
+alter table public."profiles" add column if not exists "see_private" boolean default false;
 create unique index if not exists "profiles_username_key" on public."profiles" (lower("username"));
 create index if not exists "profiles_mobile_idx" on public."profiles" ("mobile");
 create index if not exists "profiles_school_id_idx" on public."profiles" ("school_id");
@@ -584,6 +651,7 @@ create table if not exists public."audit_log" (
   "school_id" text
 );
 alter table public."audit_log" add column if not exists "school_id" text;
+alter table public."audit_log" add column if not exists "changes" jsonb;
 create index if not exists "audit_log_at_idx" on public."audit_log" ("at" desc);
 create index if not exists "audit_log_school_idx" on public."audit_log" ("school_id", "at" desc);
 
@@ -604,6 +672,10 @@ create table if not exists public."wa_sessions" (
 create or replace function app.my_role() returns text language sql stable security definer set search_path = '' as $$
   select p.role from public.profiles p where p.id = auth.uid() and p.status = 'active' and p.active
     and (p.role = 'super_admin' or exists (select 1 from public.school s where s.id = p.school_id and s.active))
+$$;
+create or replace function app.sees_private() returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce(app.my_role() in ('super_admin', 'admin')
+    or (app.my_role() in ('teacher', 'staff') and exists (select 1 from public.profiles p where p.id = auth.uid() and p.see_private)), false)
 $$;
 create or replace function app.my_staff_id() returns text language sql stable security definer set search_path = '' as $$
   select p.staff_id from public.profiles p where p.id = auth.uid() and p.status = 'active' and p.active
@@ -628,6 +700,22 @@ $$;
 create or replace function app.is_owner() returns boolean language sql stable security definer set search_path = '' as $$
   select coalesce(app.my_role() = 'super_admin', false)
 $$;
+create or replace function app.my_guardians() returns setof text language sql stable security definer set search_path = '' as $$
+  select s.guardian_id from public.students s where s.id in (select app.my_students())
+$$;
+create or replace function app.my_vehicles() returns setof text language sql stable security definer set search_path = '' as $$
+  select r.vehicle_id from public.routes r join public.students s on s.route_id = r.id where s.id in (select app.my_students())
+$$;
+create or replace function app.teaches(p_student text, p_subject text) returns boolean language plpgsql stable security definer set search_path = '' as $$
+begin
+  return exists (
+    select 1 from public.students st join public.sections c on c.id = st.section_id
+    where st.id = p_student and st.school_id = app.my_school() and (
+      c.teacher_id = app.my_staff_id()
+      or exists (select 1 from public.timetable t where t.section_id = c.id and t.teacher_id = app.my_staff_id() and t.active and (p_subject is null or t.subject_id = p_subject))
+      or (not exists (select 1 from public.sections x where x.school_id = st.school_id and x.teacher_id is not null and x.active)
+          and not exists (select 1 from public.timetable y where y.school_id = st.school_id and y.teacher_id is not null and y.active))));
+end $$;
 revoke all on all functions in schema app from public;
 grant execute on all functions in schema app to authenticated, service_role;
 
@@ -874,9 +962,9 @@ create policy "remove" on public."sections" for delete to authenticated
 alter table public."guardians" enable row level security;
 drop policy if exists "read" on public."guardians";
 create policy "read" on public."guardians" for select to authenticated
-  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher', 'staff')
+  using ((select app.my_role()) in ('super_admin', 'admin')
     or ((select app.my_role()) in ('parent') and ("id" = (select app.my_guardian_id())))
-    or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
+    or ("by_user" = (select auth.uid())::text and (select app.my_role()) not in ('teacher', 'staff', 'student')));
 drop policy if exists "add" on public."guardians";
 create policy "add" on public."guardians" for insert to authenticated
   with check ((select app.my_role()) in ('super_admin', 'admin', 'staff'));
@@ -892,7 +980,8 @@ create policy "remove" on public."guardians" for delete to authenticated
 alter table public."vehicles" enable row level security;
 drop policy if exists "read" on public."vehicles";
 create policy "read" on public."vehicles" for select to authenticated
-  using ((select app.my_role()) in ('super_admin', 'admin', 'staff', 'parent', 'student')
+  using ((select app.my_role()) in ('super_admin', 'admin', 'staff')
+    or ((select app.my_role()) in ('parent', 'student') and ("id" in (select app.my_vehicles())))
     or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
 drop policy if exists "add" on public."vehicles";
 create policy "add" on public."vehicles" for insert to authenticated
@@ -926,9 +1015,9 @@ create policy "remove" on public."routes" for delete to authenticated
 alter table public."students" enable row level security;
 drop policy if exists "read" on public."students";
 create policy "read" on public."students" for select to authenticated
-  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher', 'staff')
+  using ((select app.my_role()) in ('super_admin', 'admin')
     or ((select app.my_role()) in ('parent', 'student') and ("id" in (select app.my_students())))
-    or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
+    or ("by_user" = (select auth.uid())::text and (select app.my_role()) not in ('teacher', 'staff')));
 drop policy if exists "add" on public."students";
 create policy "add" on public."students" for insert to authenticated
   with check ((select app.my_role()) in ('super_admin', 'admin', 'staff'));
@@ -939,6 +1028,24 @@ create policy "change" on public."students" for update to authenticated
 drop policy if exists "remove" on public."students";
 create policy "remove" on public."students" for delete to authenticated
   using ((select app.my_role()) in ('super_admin', 'admin', 'staff'));
+
+-- enrolments
+alter table public."enrolments" enable row level security;
+drop policy if exists "read" on public."enrolments";
+create policy "read" on public."enrolments" for select to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher', 'staff')
+    or ((select app.my_role()) in ('parent', 'student') and ("student_id" in (select app.my_students())))
+    or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
+drop policy if exists "add" on public."enrolments";
+create policy "add" on public."enrolments" for insert to authenticated
+  with check ((select app.my_role()) in ('super_admin', 'admin'));
+drop policy if exists "change" on public."enrolments";
+create policy "change" on public."enrolments" for update to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin'))
+  with check ((select app.my_role()) in ('super_admin', 'admin'));
+drop policy if exists "remove" on public."enrolments";
+create policy "remove" on public."enrolments" for delete to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin'));
 
 -- rooms
 alter table public."rooms" enable row level security;
@@ -1013,7 +1120,8 @@ create policy "remove" on public."fee_structure" for delete to authenticated
 alter table public."documents" enable row level security;
 drop policy if exists "read" on public."documents";
 create policy "read" on public."documents" for select to authenticated
-  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher', 'staff')
+  using ((select app.my_role()) in ('super_admin', 'admin')
+    or ((select app.my_role()) in ('teacher', 'staff') and (select app.sees_private()))
     or ((select app.my_role()) in ('parent', 'student') and ("student_id" in (select app.my_students())))
     or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
 drop policy if exists "add" on public."documents";
@@ -1080,6 +1188,13 @@ create policy "change" on public."student_attendance" for update to authenticate
 drop policy if exists "remove" on public."student_attendance";
 create policy "remove" on public."student_attendance" for delete to authenticated
   using ((select app.my_role()) in ('super_admin', 'admin'));
+drop policy if exists "teach_add" on public."student_attendance";
+create policy "teach_add" on public."student_attendance" as restrictive for insert to authenticated
+  with check ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", null) and "date" between (now() at time zone 'Asia/Kolkata')::date - 7 and (now() at time zone 'Asia/Kolkata')::date + 1));
+drop policy if exists "teach_change" on public."student_attendance";
+create policy "teach_change" on public."student_attendance" as restrictive for update to authenticated
+  using ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", null) and "date" between (now() at time zone 'Asia/Kolkata')::date - 7 and (now() at time zone 'Asia/Kolkata')::date + 1))
+  with check ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", null) and "date" between (now() at time zone 'Asia/Kolkata')::date - 7 and (now() at time zone 'Asia/Kolkata')::date + 1));
 
 -- staff_attendance
 alter table public."staff_attendance" enable row level security;
@@ -1133,7 +1248,39 @@ create policy "change" on public."marks" for update to authenticated
   with check ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
 drop policy if exists "remove" on public."marks";
 create policy "remove" on public."marks" for delete to authenticated
-  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
+  using ((select app.my_role()) in ('super_admin', 'admin'));
+drop policy if exists "teach_add" on public."marks";
+create policy "teach_add" on public."marks" as restrictive for insert to authenticated
+  with check ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", "subject_id")));
+drop policy if exists "teach_change" on public."marks";
+create policy "teach_change" on public."marks" as restrictive for update to authenticated
+  using ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", "subject_id")))
+  with check ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", "subject_id")));
+
+-- remarks
+alter table public."remarks" enable row level security;
+drop policy if exists "read" on public."remarks";
+create policy "read" on public."remarks" for select to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher', 'staff')
+    or ((select app.my_role()) in ('parent', 'student') and ("student_id" in (select app.my_students())))
+    or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
+drop policy if exists "add" on public."remarks";
+create policy "add" on public."remarks" for insert to authenticated
+  with check ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
+drop policy if exists "change" on public."remarks";
+create policy "change" on public."remarks" for update to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher'))
+  with check ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
+drop policy if exists "remove" on public."remarks";
+create policy "remove" on public."remarks" for delete to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin'));
+drop policy if exists "teach_add" on public."remarks";
+create policy "teach_add" on public."remarks" as restrictive for insert to authenticated
+  with check ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", null)));
+drop policy if exists "teach_change" on public."remarks";
+create policy "teach_change" on public."remarks" as restrictive for update to authenticated
+  using ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", null)))
+  with check ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", null)));
 
 -- concessions
 alter table public."concessions" enable row level security;
@@ -1168,6 +1315,23 @@ create policy "change" on public."payments" for update to authenticated
   using ((select app.my_role()) in ('super_admin', 'admin'))
   with check ((select app.my_role()) in ('super_admin', 'admin'));
 drop policy if exists "remove" on public."payments";
+
+-- claims
+alter table public."claims" enable row level security;
+drop policy if exists "read" on public."claims";
+create policy "read" on public."claims" for select to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'staff')
+    or ((select app.my_role()) in ('parent', 'student') and ("student_id" in (select app.my_students())))
+    or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
+drop policy if exists "add" on public."claims";
+create policy "add" on public."claims" for insert to authenticated
+  with check ((select app.my_role()) in ('super_admin')
+    or ((select app.my_role()) in ('parent', 'student') and ("by_user" = (select auth.uid())::text and ("student_id" is null or "student_id" in (select app.my_students())))));
+drop policy if exists "change" on public."claims";
+create policy "change" on public."claims" for update to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'staff'))
+  with check ((select app.my_role()) in ('super_admin', 'admin', 'staff'));
+drop policy if exists "remove" on public."claims";
 
 -- expenses
 alter table public."expenses" enable row level security;
@@ -1246,8 +1410,8 @@ alter table public."notices" enable row level security;
 drop policy if exists "read" on public."notices";
 create policy "read" on public."notices" for select to authenticated
   using ((select app.my_role()) in ('super_admin', 'admin', 'teacher', 'staff')
-    or ((select app.my_role()) = 'parent' and "audience" in ('all', 'parents'))
-    or ((select app.my_role()) = 'student' and "audience" in ('all', 'students'))
+    or ((select app.my_role()) = 'parent' and "audience" in ('all', 'parents') and ("class_id" is null or "class_id" in (select app.my_classes())))
+    or ((select app.my_role()) = 'student' and "audience" in ('all', 'students') and ("class_id" is null or "class_id" in (select app.my_classes())))
     or ((select app.my_role()) = 'other' and "audience" in ('all', 'staff'))
     or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
 drop policy if exists "add" on public."notices";
@@ -1260,6 +1424,13 @@ create policy "change" on public."notices" for update to authenticated
 drop policy if exists "remove" on public."notices";
 create policy "remove" on public."notices" for delete to authenticated
   using ((select app.my_role()) in ('super_admin', 'admin', 'teacher', 'staff'));
+drop policy if exists "own_change" on public."notices";
+create policy "own_change" on public."notices" as restrictive for update to authenticated
+  using ((select app.my_role()) not in ('teacher', 'staff') or "by_user" = (select auth.uid())::text)
+  with check ((select app.my_role()) not in ('teacher', 'staff') or "by_user" = (select auth.uid())::text);
+drop policy if exists "own_remove" on public."notices";
+create policy "own_remove" on public."notices" as restrictive for delete to authenticated
+  using ((select app.my_role()) not in ('teacher', 'staff') or "by_user" = (select auth.uid())::text);
 
 -- complaints
 alter table public."complaints" enable row level security;
@@ -1414,12 +1585,15 @@ end $$;
 -- receipts: the money facts never change; a wrong receipt is cancelled, not edited
 create or replace function app.lock_receipt() returns trigger language plpgsql set search_path = '' as $$
 begin
-  if auth.uid() is not null and (new.receipt_no, new.student_id, new.date, new.amount, new.mode)
-     is distinct from (old.receipt_no, old.student_id, old.date, old.amount, old.mode) then
+  if auth.uid() is not null and (new.receipt_no, new.student_id, new.date, new.amount, new.mode, new.for_month)
+     is distinct from (old.receipt_no, old.student_id, old.date, old.amount, old.mode, old.for_month) then
     raise exception 'A receipt cannot be changed. Cancel it and make a new one.' using errcode = '42501';
   end if;
   if auth.uid() is not null and old.cancelled and not new.cancelled then
     raise exception 'A cancelled receipt stays cancelled.' using errcode = '42501';
+  end if;
+  if auth.uid() is not null and new.cancelled and not coalesce(old.cancelled, false) and coalesce(trim(new.cancel_reason), '') = '' then
+    raise exception 'Write why the receipt is cancelled.' using errcode = '23514';
   end if;
   return new;
 end $$;
@@ -1438,6 +1612,36 @@ begin
   return new;
 end $$;
 
+-- online payments
+create or replace function app.guard_claim() returns trigger language plpgsql security definer set search_path = '' as $$
+declare r text := app.my_role(); may boolean;
+begin
+  if auth.uid() is null then return new; end if;
+  may := coalesce(r, '') in ('super_admin', 'admin', 'staff');
+  if tg_op = 'INSERT' then
+    if not may then new.status := 'pending'; new.reason := null; new.payment_id := null; new.decided_by := null; end if;
+    if new.status = 'pending' and (select count(*) from public.claims c where c.student_id = new.student_id and c.status = 'pending') >= 3 then
+      raise exception 'Three payments of this child are already waiting for the office.' using errcode = '23514';
+    end if;
+    return new;
+  end if;
+  if not may then raise exception 'Not allowed.' using errcode = '42501'; end if;
+  if old.status <> 'pending' then raise exception 'This payment is already decided.' using errcode = '42501'; end if;
+  if (new.student_id, new.amount, new.utr, new.date) is distinct from (old.student_id, old.amount, old.utr, old.date) then
+    raise exception 'What the family wrote cannot be changed.' using errcode = '42501';
+  end if;
+  if new.status = 'received' then
+    if not exists (select 1 from public.payments p where p.id = new.payment_id and p.student_id = new.student_id and p.amount = new.amount and not coalesce(p.cancelled, false)) then
+      raise exception 'Make the receipt first.' using errcode = '23514';
+    end if;
+  else
+    new.payment_id := null;
+    if new.status = 'rejected' and exists (select 1 from public.payments p where p.id = new.id and not coalesce(p.cancelled, false)) then
+      raise exception 'A receipt has already been made for this payment.' using errcode = '23514';
+    end if;
+  end if;
+  return new;
+end $$;
 -- complaints: the person who writes one cannot answer it themselves
 create or replace function app.guard_complaint() returns trigger language plpgsql security definer set search_path = '' as $$
 begin
@@ -1453,6 +1657,7 @@ create or replace function app.guard_profile() returns trigger language plpgsql 
 declare r text := app.my_role();
 begin
   if auth.uid() is null then return new; end if; -- SQL editor and server function
+  if old.id = auth.uid() and not new.must_change and (to_jsonb(new) - 'must_change') = (to_jsonb(old) - 'must_change') then return new; end if;
   if new.id <> old.id or coalesce(r, '') not in ('super_admin', 'admin') then
     raise exception 'Not allowed.' using errcode = '42501';
   end if;
@@ -1499,15 +1704,23 @@ create trigger erp_new_profile after insert on auth.users for each row execute f
 
 -- a diary of who changed what (seen by the office)
 create or replace function app.write_log() returns trigger language plpgsql security definer set search_path = '' as $$
-declare who text; j jsonb;
+declare who text; j jsonb; was jsonb; diff jsonb;
 begin
   if auth.uid() is null then return null; end if; -- the server function writes its own entries
   select p.username into who from public.profiles p where p.id = auth.uid();
   if tg_op = 'DELETE' then j := to_jsonb(old); else j := to_jsonb(new); end if;
-  insert into public.audit_log (by_user, action, entity, record_id, school_id)
+  if tg_op = 'UPDATE' then
+    was := to_jsonb(old);
+    -- what was changed, from what to what; private details and pictures are only named, never copied
+    select jsonb_object_agg(k, case when k = any(array['logo', 'photo', 'salary', 'address', 'aadhaar4', 'category', 'pincode', 'pen', 'apaar', 'image']) then 'true'::jsonb else jsonb_build_array(was -> k, j -> k) end)
+      into diff from jsonb_object_keys(j) as k
+      where (j -> k) is distinct from (was -> k) and k not in ('id', 'by_user', 'created_at', 'school_id');
+    if diff is null then return null; end if;
+  end if;
+  insert into public.audit_log (by_user, action, entity, record_id, school_id, changes)
   values (coalesce(who, ''), case tg_op when 'INSERT' then 'create' when 'UPDATE' then 'update' else 'delete' end,
           case tg_table_name when 'profiles' then 'users' else tg_table_name end, j ->> 'id',
-          case tg_table_name when 'school' then j ->> 'id' else j ->> 'school_id' end);
+          case tg_table_name when 'school' then j ->> 'id' else j ->> 'school_id' end, diff);
   return null;
 end $$;
 
@@ -1524,9 +1737,14 @@ create or replace function app.fill_session() returns trigger language plpgsql s
 declare day date;
 begin
   if new.session_id is null then
-    if tg_table_name = 'marks' then day := coalesce(new.created_at, now())::date; else day := new.date; end if;
-    select s.id into new.session_id from public.sessions s where s.school_id = new.school_id
-      order by (day between s.start_date and s.end_date) desc, s.is_current desc, s.start_date desc limit 1;
+    if tg_table_name in ('fee_structure', 'concessions') then
+      select s.id into new.session_id from public.sessions s where s.school_id = new.school_id
+        order by s.is_current desc, (coalesce(new.created_at, now())::date between s.start_date and s.end_date) desc, s.start_date desc limit 1;
+    else
+      if tg_table_name = 'marks' then day := coalesce(new.created_at, now())::date; else day := new.date; end if;
+      select s.id into new.session_id from public.sessions s where s.school_id = new.school_id
+        order by (day between s.start_date and s.end_date) desc, s.is_current desc, s.start_date desc limit 1;
+    end if;
   end if;
   if tg_table_name = 'marks' then
     if new.section_id is null then
@@ -1622,6 +1840,10 @@ drop trigger if exists erp_stamp on public."students";
 create trigger erp_stamp before insert or update on public."students" for each row execute function app.stamp();
 drop trigger if exists erp_log on public."students";
 create trigger erp_log after insert or update or delete on public."students" for each row execute function app.write_log();
+drop trigger if exists erp_stamp on public."enrolments";
+create trigger erp_stamp before insert or update on public."enrolments" for each row execute function app.stamp();
+drop trigger if exists erp_log on public."enrolments";
+create trigger erp_log after insert or update or delete on public."enrolments" for each row execute function app.write_log();
 drop trigger if exists erp_stamp on public."rooms";
 create trigger erp_stamp before insert or update on public."rooms" for each row execute function app.stamp();
 drop trigger if exists erp_log on public."rooms";
@@ -1666,6 +1888,10 @@ drop trigger if exists erp_stamp on public."marks";
 create trigger erp_stamp before insert or update on public."marks" for each row execute function app.stamp();
 drop trigger if exists erp_log on public."marks";
 create trigger erp_log after insert or update or delete on public."marks" for each row execute function app.write_log();
+drop trigger if exists erp_stamp on public."remarks";
+create trigger erp_stamp before insert or update on public."remarks" for each row execute function app.stamp();
+drop trigger if exists erp_log on public."remarks";
+create trigger erp_log after insert or update or delete on public."remarks" for each row execute function app.write_log();
 drop trigger if exists erp_stamp on public."concessions";
 create trigger erp_stamp before insert or update on public."concessions" for each row execute function app.stamp();
 drop trigger if exists erp_log on public."concessions";
@@ -1676,6 +1902,12 @@ drop trigger if exists erp_lock on public."payments";
 create trigger erp_lock before update on public."payments" for each row execute function app.lock_receipt();
 drop trigger if exists erp_log on public."payments";
 create trigger erp_log after insert or update or delete on public."payments" for each row execute function app.write_log();
+drop trigger if exists erp_stamp on public."claims";
+create trigger erp_stamp before insert or update on public."claims" for each row execute function app.stamp();
+drop trigger if exists erp_guard on public."claims";
+create trigger erp_guard before insert or update on public."claims" for each row execute function app.guard_claim();
+drop trigger if exists erp_log on public."claims";
+create trigger erp_log after insert or update or delete on public."claims" for each row execute function app.write_log();
 drop trigger if exists erp_stamp on public."expenses";
 create trigger erp_stamp before insert or update on public."expenses" for each row execute function app.stamp();
 drop trigger if exists erp_log on public."expenses";
@@ -1739,7 +1971,7 @@ do $many$
 declare
   t text; f record; first_school text; has boolean;
   mine text := '(select app.is_owner()) or school_id = (select app.my_school())';
-  tenant text[] := array['sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types', 'staff', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework', 'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'concessions', 'payments', 'expenses', 'salaries', 'leaves', 'events', 'notices', 'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves'];
+  tenant text[] := array['sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types', 'staff', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework', 'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'events', 'notices', 'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves'];
 begin
   foreach t in array tenant loop
     execute format('alter table public.%I add column if not exists school_id text references public.school(id) on delete restrict', t);
@@ -1763,6 +1995,25 @@ begin
   end loop;
 
   update public.school set code = upper(substr(md5(id || random()::text), 1, 6)) where code is null;
+  -- fee rates and concessions made before years were kept apart count for every year there already is
+  alter table public.fee_structure drop constraint if exists fee_structure_class_id_fee_head_id_key;
+  insert into public.fee_structure (class_id, fee_head_id, amount, session_id, school_id, active, created_at)
+    select old.class_id, old.fee_head_id, old.amount, s.id, old.school_id, old.active, old.created_at from public.fee_structure old
+    join public.sessions s on s.school_id = old.school_id
+    where old.session_id is null and s.id <> (select x.id from public.sessions x where x.school_id = old.school_id order by x.is_current desc, x.start_date desc limit 1);
+  update public.fee_structure old set session_id = (select s.id from public.sessions s where s.school_id = old.school_id order by s.is_current desc, s.start_date desc limit 1)
+    where old.session_id is null;
+  insert into public.concessions (student_id, amount, reason, session_id, school_id, active, created_at)
+    select old.student_id, old.amount, old.reason, s.id, old.school_id, old.active, old.created_at from public.concessions old
+    join public.sessions s on s.school_id = old.school_id
+    where old.session_id is null and s.id <> (select x.id from public.sessions x where x.school_id = old.school_id order by x.is_current desc, x.start_date desc limit 1);
+  update public.concessions old set session_id = (select s.id from public.sessions s where s.school_id = old.school_id order by s.is_current desc, s.start_date desc limit 1)
+    where old.session_id is null;
+  -- an absent child has no score
+  alter table public.marks alter column score drop not null;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.marks'::regclass and conname = 'marks_score_or_absent') then
+    alter table public.marks add constraint marks_score_or_absent check (coalesce(absent, false) or score is not null);
+  end if;
   update public.marks m set session_id = (select s.id from public.sessions s where s.school_id = m.school_id
       order by (m.created_at::date between s.start_date and s.end_date) desc, s.is_current desc, s.start_date desc limit 1)
     where m.session_id is null;
@@ -1780,7 +2031,7 @@ begin
     alter table public.profiles add constraint profiles_links_need_school check (school_id is not null or coalesce(staff_id, student_id, guardian_id) is null);
   end if;
 
-  for f in select * from (values ('designations','department_id','departments'),('staff','designation_id','designations'),('sections','class_id','classes'),('sections','teacher_id','staff'),('routes','vehicle_id','vehicles'),('students','section_id','sections'),('students','guardian_id','guardians'),('students','route_id','routes'),('fee_structure','class_id','classes'),('fee_structure','fee_head_id','fee_heads'),('documents','student_id','students'),('timetable','section_id','sections'),('timetable','period_id','periods'),('timetable','subject_id','subjects'),('timetable','teacher_id','staff'),('homework','section_id','sections'),('homework','subject_id','subjects'),('homework','teacher_id','staff'),('student_attendance','student_id','students'),('staff_attendance','staff_id','staff'),('exam_schedule','exam_type_id','exam_types'),('exam_schedule','class_id','classes'),('exam_schedule','subject_id','subjects'),('exam_schedule','session_id','sessions'),('marks','student_id','students'),('marks','exam_type_id','exam_types'),('marks','subject_id','subjects'),('marks','session_id','sessions'),('marks','section_id','sections'),('concessions','student_id','students'),('payments','student_id','students'),('payments','fee_head_id','fee_heads'),('expenses','expense_head_id','expense_heads'),('salaries','staff_id','staff'),('leaves','staff_id','staff'),('leaves','student_id','students'),('leaves','leave_type_id','leave_types'),('complaints','student_id','students'),('enquiries','class_id','classes'),('certificates','student_id','students'),('issues','book_id','books'),('issues','student_id','students'),('allocations','student_id','students'),('allocations','room_id','rooms'),('stock_moves','item_id','items'),('profiles','staff_id','staff'),('profiles','student_id','students'),('profiles','guardian_id','guardians')) v(t, c, r) loop
+  for f in select * from (values ('designations','department_id','departments'),('staff','designation_id','designations'),('sections','class_id','classes'),('sections','teacher_id','staff'),('vehicles','staff_id','staff'),('routes','vehicle_id','vehicles'),('students','section_id','sections'),('students','guardian_id','guardians'),('students','route_id','routes'),('enrolments','student_id','students'),('enrolments','session_id','sessions'),('enrolments','section_id','sections'),('fee_structure','class_id','classes'),('fee_structure','fee_head_id','fee_heads'),('fee_structure','session_id','sessions'),('documents','student_id','students'),('timetable','section_id','sections'),('timetable','period_id','periods'),('timetable','subject_id','subjects'),('timetable','teacher_id','staff'),('homework','section_id','sections'),('homework','subject_id','subjects'),('homework','teacher_id','staff'),('student_attendance','student_id','students'),('staff_attendance','staff_id','staff'),('exam_schedule','exam_type_id','exam_types'),('exam_schedule','class_id','classes'),('exam_schedule','subject_id','subjects'),('exam_schedule','session_id','sessions'),('marks','student_id','students'),('marks','exam_type_id','exam_types'),('marks','subject_id','subjects'),('marks','session_id','sessions'),('marks','section_id','sections'),('remarks','student_id','students'),('remarks','session_id','sessions'),('concessions','student_id','students'),('concessions','session_id','sessions'),('payments','student_id','students'),('payments','fee_head_id','fee_heads'),('claims','student_id','students'),('claims','payment_id','payments'),('expenses','expense_head_id','expense_heads'),('salaries','staff_id','staff'),('leaves','staff_id','staff'),('leaves','student_id','students'),('leaves','leave_type_id','leave_types'),('notices','class_id','classes'),('complaints','student_id','students'),('enquiries','class_id','classes'),('certificates','student_id','students'),('issues','book_id','books'),('issues','student_id','students'),('allocations','student_id','students'),('allocations','room_id','rooms'),('stock_moves','item_id','items'),('profiles','staff_id','staff'),('profiles','student_id','students'),('profiles','guardian_id','guardians')) v(t, c, r) loop
     execute format('alter table public.%I drop constraint if exists %I', f.t, f.t || '_' || f.c || '_fkey');
     if not exists (select 1 from pg_constraint where conrelid = format('public.%I', f.t)::regclass and conname = f.t || '_' || f.c || '_school_fkey') then
       execute format('alter table public.%I add constraint %I foreign key (school_id, %I) references public.%I (school_id, id) on delete restrict', f.t, f.t || '_' || f.c || '_school_fkey', f.c, f.r);
@@ -1793,6 +2044,14 @@ begin
     execute format('create unique index if not exists %I on public.%I (school_id, %s)', f.t || '_' || f.c || '_school_key', f.t,
       case when f.low then format('lower(%I)', f.c) else format('%I', f.c) end);
   end loop;
+  alter table public.enrolments drop constraint if exists enrolments_student_id_key;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.enrolments'::regclass and conname = 'enrolments_student_id_session_id_key') then
+    alter table public.enrolments add constraint enrolments_student_id_session_id_key unique nulls not distinct ("student_id", "session_id");
+  end if;
+  alter table public.fee_structure drop constraint if exists fee_structure_class_id_fee_head_id_key;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.fee_structure'::regclass and conname = 'fee_structure_class_id_fee_head_id_session_id_key') then
+    alter table public.fee_structure add constraint fee_structure_class_id_fee_head_id_session_id_key unique nulls not distinct ("class_id", "fee_head_id", "session_id");
+  end if;
   alter table public.exam_schedule drop constraint if exists exam_schedule_exam_type_id_class_id_subject_id_key;
   if not exists (select 1 from pg_constraint where conrelid = 'public.exam_schedule'::regclass and conname = 'exam_schedule_exam_type_id_class_id_subject_id_session_id_key') then
     alter table public.exam_schedule add constraint exam_schedule_exam_type_id_class_id_subject_id_session_id_key unique nulls not distinct ("exam_type_id", "class_id", "subject_id", "session_id");
@@ -1800,6 +2059,10 @@ begin
   alter table public.marks drop constraint if exists marks_student_id_exam_type_id_subject_id_key;
   if not exists (select 1 from pg_constraint where conrelid = 'public.marks'::regclass and conname = 'marks_student_id_exam_type_id_subject_id_session_id_key') then
     alter table public.marks add constraint marks_student_id_exam_type_id_subject_id_session_id_key unique nulls not distinct ("student_id", "exam_type_id", "subject_id", "session_id");
+  end if;
+  alter table public.remarks drop constraint if exists remarks_student_id_key;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.remarks'::regclass and conname = 'remarks_student_id_session_id_key') then
+    alter table public.remarks add constraint remarks_student_id_session_id_key unique nulls not distinct ("student_id", "session_id");
   end if;
 end $many$;
 
@@ -1823,6 +2086,15 @@ drop trigger if exists erp_fill on public."marks";
 create trigger erp_fill before insert or update on public."marks" for each row execute function app.fill_session();
 drop trigger if exists erp_fill on public."exam_schedule";
 create trigger erp_fill before insert or update on public."exam_schedule" for each row execute function app.fill_session();
+drop trigger if exists erp_fill on public."fee_structure";
+create trigger erp_fill before insert or update on public."fee_structure" for each row execute function app.fill_session();
+drop trigger if exists erp_fill on public."concessions";
+create trigger erp_fill before insert or update on public."concessions" for each row execute function app.fill_session();
+
+
+-- one UPI number pays once (one turned down may be sent again), and one receipt answers one payment
+create unique index if not exists "claims_utr_key" on public."claims" (school_id, "utr") where "status" <> 'rejected';
+create unique index if not exists "claims_payment_key" on public."claims" ("payment_id") where "payment_id" is not null;
 
 -- names of teachers for parents and children, without their private details
 create or replace view public."staff_names" as
@@ -1845,13 +2117,112 @@ $$;
 revoke all on function public.school_public(text) from public;
 grant execute on function public.school_public(text) to anon, authenticated;
 
+-- teachers and office staff read children and parents here: address, Aadhaar and category come
+-- only when an admin has allowed that login; a child sees their own parent without them
+drop view if exists public."student_basic";
+create view public."student_basic" as
+  select "id",
+    "name",
+    "section_id",
+    "guardian_id",
+    "adm_no",
+    "roll_no",
+    "gender",
+    "dob",
+    "mobile",
+    "blood",
+    case when (select app.sees_private()) then "category" end as "category",
+    "route_id",
+    case when (select app.sees_private()) then "address" end as "address",
+    case when (select app.sees_private()) then "pincode" end as "pincode",
+    case when (select app.sees_private()) then "aadhaar4" end as "aadhaar4",
+    case when (select app.sees_private()) then "pen" end as "pen",
+    case when (select app.sees_private()) then "apaar" end as "apaar",
+    "join_date",
+    case when (select app.my_role()) <> 'teacher' then "opening_due" end as "opening_due",
+    "photo",
+    "active",
+    "created_at",
+    "by_user",
+    "school_id"
+  from public."students"
+  where school_id = (select app.my_school()) and ((select app.my_role()) in ('teacher', 'staff'));
+drop view if exists public."guardian_basic";
+create view public."guardian_basic" as
+  select "id",
+    "name",
+    "relation",
+    "mobile",
+    "email",
+    "occupation",
+    case when (select app.sees_private()) then "address" end as "address",
+    case when (select app.sees_private()) then "aadhaar4" end as "aadhaar4",
+    "photo",
+    "active",
+    "created_at",
+    "by_user",
+    "school_id"
+  from public."guardians"
+  where school_id = (select app.my_school()) and ((select app.my_role()) in ('teacher', 'staff') or ((select app.my_role()) = 'student' and "id" in (select app.my_guardians())));
+
+create or replace function public.desk_save(p_table text, p_id text, p_patch jsonb) returns integer language plpgsql security definer set search_path = '' as $$
+declare keys text[]; cols text; n integer := 0;
+begin
+  keys := case p_table when 'students' then array['name', 'section_id', 'guardian_id', 'adm_no', 'roll_no', 'gender', 'dob', 'mobile', 'blood', 'route_id', 'join_date', 'opening_due', 'photo', 'active'] when 'guardians' then array['name', 'relation', 'mobile', 'email', 'occupation', 'photo', 'active'] end;
+  if coalesce(app.my_role(), '') <> 'staff' or keys is null then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  if app.sees_private() then keys := keys || case p_table when 'students' then array['category', 'address', 'pincode', 'aadhaar4', 'pen', 'apaar'] when 'guardians' then array['address', 'aadhaar4'] end; end if;
+  select string_agg(format('%I = r.%I', k, k), ', ') into cols from jsonb_object_keys(p_patch) as k where k = any(keys);
+  if cols is not null then
+    execute format('update public.%I t set %s from jsonb_populate_record(null::public.%I, $1) r where t.id = $2 and t.school_id = app.my_school()', p_table, cols, p_table)
+      using p_patch, p_id;
+    get diagnostics n = row_count;
+  end if;
+  return n;
+end $$;
+create or replace function public.desk_delete(p_table text, p_id text) returns integer language plpgsql security definer set search_path = '' as $$
+declare n integer := 0;
+begin
+  if coalesce(app.my_role(), '') <> 'staff' or p_table not in ('students', 'guardians') then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  execute format('delete from public.%I where id = $1 and school_id = app.my_school()', p_table) using p_id;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke all on function public.desk_save(text, text, jsonb) from public, anon;
+grant execute on function public.desk_save(text, text, jsonb) to authenticated;
+revoke all on function public.desk_delete(text, text) from public, anon;
+grant execute on function public.desk_delete(text, text) to authenticated;
+
+create or replace function public.my_bus() returns json language sql stable security definer set search_path = '' as $$
+  select coalesce(json_agg(json_build_object('id', v.id, 'number', v.number, 'routes', (
+    select coalesce(json_agg(json_build_object('id', r.id, 'name', r.name, 'stops', r.stops, 'children', (
+      select coalesce(json_agg(json_build_object('name', s.name, 'class', c.name || '-' || x.name, 'parent', g.name, 'mobile', coalesce(g.mobile, s.mobile)) order by c.order_no, x.name, s.name), '[]'::json)
+      from public.students s join public.sections x on x.id = s.section_id join public.classes c on c.id = x.class_id
+        left join public.guardians g on g.id = s.guardian_id
+      where s.route_id = r.id and s.active)) order by r.name), '[]'::json)
+    from public.routes r where r.vehicle_id = v.id and r.active)) order by v.number), '[]'::json)
+  from public.vehicles v where v.staff_id = app.my_staff_id() and v.school_id = app.my_school() and v.active
+$$;
+revoke all on function public.my_bus() from public, anon;
+grant execute on function public.my_bus() to authenticated;
+
+-- after the first sign-in with a password from the office, the person has set their own
+create or replace function public.password_changed() returns void language sql security definer set search_path = '' as $$
+  update public.profiles set must_change = false where id = auth.uid() and must_change
+$$;
+revoke all on function public.password_changed() from public, anon;
+grant execute on function public.password_changed() to authenticated;
+
 -- access for the API: signed-in people go through the row rules above; visitors get nothing but school_public()
 grant usage on schema public to anon, authenticated, service_role;
-revoke all on public."school", public."sessions", public."classes", public."departments", public."designations", public."subjects", public."periods", public."exam_types", public."grades", public."fee_heads", public."expense_heads", public."leave_types", public."staff", public."sections", public."guardians", public."vehicles", public."routes", public."students", public."rooms", public."books", public."items", public."fee_structure", public."documents", public."timetable", public."homework", public."student_attendance", public."staff_attendance", public."exam_schedule", public."marks", public."concessions", public."payments", public."expenses", public."salaries", public."leaves", public."events", public."notices", public."complaints", public."enquiries", public."visitors", public."certificates", public."issues", public."allocations", public."stock_moves", public."profiles", public."audit_log", public."wa_inbox", public."wa_sessions", public."staff_names" from anon, authenticated;
-grant select, insert, update, delete on public."school", public."sessions", public."classes", public."departments", public."designations", public."subjects", public."periods", public."exam_types", public."grades", public."fee_heads", public."expense_heads", public."leave_types", public."staff", public."sections", public."guardians", public."vehicles", public."routes", public."students", public."rooms", public."books", public."items", public."fee_structure", public."documents", public."timetable", public."homework", public."student_attendance", public."staff_attendance", public."exam_schedule", public."marks", public."concessions", public."payments", public."expenses", public."salaries", public."leaves", public."events", public."notices", public."complaints", public."enquiries", public."visitors", public."certificates", public."issues", public."allocations", public."stock_moves", public."profiles", public."audit_log", public."wa_inbox", public."wa_sessions", public."staff_names" to service_role;
-grant select, insert, update, delete on public."school", public."sessions", public."classes", public."departments", public."designations", public."subjects", public."periods", public."exam_types", public."grades", public."fee_heads", public."expense_heads", public."leave_types", public."staff", public."sections", public."guardians", public."vehicles", public."routes", public."students", public."rooms", public."books", public."items", public."fee_structure", public."documents", public."timetable", public."homework", public."student_attendance", public."staff_attendance", public."exam_schedule", public."marks", public."concessions", public."payments", public."expenses", public."salaries", public."leaves", public."events", public."notices", public."complaints", public."enquiries", public."visitors", public."certificates", public."issues", public."allocations", public."stock_moves" to authenticated;
+revoke all on public."school", public."sessions", public."classes", public."departments", public."designations", public."subjects", public."periods", public."exam_types", public."grades", public."fee_heads", public."expense_heads", public."leave_types", public."staff", public."sections", public."guardians", public."vehicles", public."routes", public."students", public."enrolments", public."rooms", public."books", public."items", public."fee_structure", public."documents", public."timetable", public."homework", public."student_attendance", public."staff_attendance", public."exam_schedule", public."marks", public."remarks", public."concessions", public."payments", public."claims", public."expenses", public."salaries", public."leaves", public."events", public."notices", public."complaints", public."enquiries", public."visitors", public."certificates", public."issues", public."allocations", public."stock_moves", public."profiles", public."audit_log", public."wa_inbox", public."wa_sessions", public."staff_names", public."student_basic", public."guardian_basic" from anon, authenticated;
+grant select, insert, update, delete on public."school", public."sessions", public."classes", public."departments", public."designations", public."subjects", public."periods", public."exam_types", public."grades", public."fee_heads", public."expense_heads", public."leave_types", public."staff", public."sections", public."guardians", public."vehicles", public."routes", public."students", public."enrolments", public."rooms", public."books", public."items", public."fee_structure", public."documents", public."timetable", public."homework", public."student_attendance", public."staff_attendance", public."exam_schedule", public."marks", public."remarks", public."concessions", public."payments", public."claims", public."expenses", public."salaries", public."leaves", public."events", public."notices", public."complaints", public."enquiries", public."visitors", public."certificates", public."issues", public."allocations", public."stock_moves", public."profiles", public."audit_log", public."wa_inbox", public."wa_sessions", public."staff_names", public."student_basic", public."guardian_basic" to service_role;
+grant select, insert, update, delete on public."school", public."sessions", public."classes", public."departments", public."designations", public."subjects", public."periods", public."exam_types", public."grades", public."fee_heads", public."expense_heads", public."leave_types", public."staff", public."sections", public."guardians", public."vehicles", public."routes", public."students", public."enrolments", public."rooms", public."books", public."items", public."fee_structure", public."documents", public."timetable", public."homework", public."student_attendance", public."staff_attendance", public."exam_schedule", public."marks", public."remarks", public."concessions", public."payments", public."claims", public."expenses", public."salaries", public."leaves", public."events", public."notices", public."complaints", public."enquiries", public."visitors", public."certificates", public."issues", public."allocations", public."stock_moves" to authenticated;
 grant select, update on public."profiles" to authenticated;
-grant select on public."audit_log", public."staff_names" to authenticated;
+grant select on public."audit_log", public."staff_names", public."student_basic", public."guardian_basic" to authenticated;
 
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;
@@ -1868,21 +2239,30 @@ revoke all on app.login_locks from public, anon, authenticated;
 create or replace function public.sign_in_check(p_login text, p_password text) returns json language plpgsql volatile security definer set search_path = '' as $$
 declare
   k text := lower(trim(coalesce(p_login, '')));
+  head json := nullif(current_setting('request.headers', true), '')::json;
+  place text := left(trim(coalesce(nullif(head ->> 'cf-connecting-ip', ''), split_part(head ->> 'x-forwarded-for', ',', 1), '')), 60);
+  here text;
+  everywhere text;
   l app.login_locks;
+  a app.login_locks;
   found_email text;
   found_hash text;
   n int;
+  m int;
 begin
   if char_length(k) not between 3 and 120 or char_length(coalesce(p_password, '')) not between 1 and 200 then
     return json_build_object('ok', false);
   end if;
+  here := k || ' | ' || place;
+  everywhere := k || ' *';
   delete from app.login_locks where seen_at < now() - interval '1 day';
   -- a stranger typing endless made-up names must not fill the database
   delete from app.login_locks where login in (select x.login from app.login_locks x where x.locked_until is null order by x.seen_at desc offset 5000);
-  insert into app.login_locks (login) values (k) on conflict (login) do nothing;
-  select * into l from app.login_locks where login = k for update;
-  if l.locked_until > now() then
-    return json_build_object('ok', false, 'wait', ceil(extract(epoch from l.locked_until - now()))::int);
+  insert into app.login_locks (login) values (here), (everywhere) on conflict (login) do nothing;
+  select * into l from app.login_locks where login = here for update;
+  select * into a from app.login_locks where login = everywhere for update;
+  if greatest(l.locked_until, a.locked_until) > now() then
+    return json_build_object('ok', false, 'wait', ceil(extract(epoch from greatest(l.locked_until, a.locked_until) - now()))::int);
   end if;
   if position('@' in k) > 0 then
     select u.email, u.encrypted_password into found_email, found_hash from auth.users u where lower(u.email) = k limit 1;
@@ -1894,13 +2274,16 @@ begin
   if coalesce(found_hash, '') = '' then
     perform extensions.crypt(p_password, extensions.gen_salt('bf', 10));
   elsif extensions.crypt(p_password, found_hash) = found_hash then
-    delete from app.login_locks where login = k;
+    delete from app.login_locks where login in (here, everywhere);
     return json_build_object('ok', true, 'email', found_email);
   end if;
   n := l.fails + 1;
   update app.login_locks set fails = case when n >= 3 then 0 else n end,
-    locked_until = case when n >= 3 then now() + interval '5 minutes' end, seen_at = now() where login = k;
-  if n >= 3 then return json_build_object('ok', false, 'wait', 300); end if;
+    locked_until = case when n >= 3 then now() + interval '5 minutes' end, seen_at = now() where login = here;
+  m := case when a.seen_at < now() - interval '15 minutes' then 1 else a.fails + 1 end;
+  update app.login_locks set fails = case when m >= 30 then 0 else m end,
+    locked_until = case when m >= 30 then now() + interval '5 minutes' end, seen_at = now() where login = everywhere;
+  if n >= 3 or m >= 30 then return json_build_object('ok', false, 'wait', 300); end if;
   return json_build_object('ok', false, 'left', 3 - n);
 end $$;
 revoke all on function public.sign_in_check(text, text) from public;
@@ -1908,7 +2291,7 @@ grant execute on function public.sign_in_check(text, text) to anon, authenticate
 
 -- a new password from the school office also opens a locked name
 create or replace function public.clear_login_lock(p_user uuid) returns void language sql security definer set search_path = '' as $$
-  delete from app.login_locks where login in (
+  delete from app.login_locks where split_part(login, ' ', 1) in (
     select lower(u.email) from auth.users u where u.id = p_user
     union select lower(p.username) from public.profiles p where p.id = p_user)
 $$;
