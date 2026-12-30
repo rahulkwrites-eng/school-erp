@@ -173,17 +173,31 @@
   }
 
   /* ---------- home ---------- */
+  let tickerOpen = false; /* the notice board stays as the person left it */
   function ticker() {
     const notes = scoped('notices', DB.live('notices')).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(b.date).localeCompare(a.date)).slice(0, 6);
     const coming = DB.live('events').filter(e => e.date >= U.today()).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3);
-    const lines = notes.map(n => ['📢', tv(n.title)]).concat(coming.map(e => ['🎉', tv(e.title) + ' · ' + g.I18N.date(e.date, true)]));
+    const day = d => g.I18N.date(d, true);
+    const lines = notes.map(n => ({ icon: '📢', table: 'notices', rec: n, text: tv(n.title), when: day(n.date) }))
+      .concat(coming.map(e => ({ icon: '🎉', table: 'events', rec: e, text: tv(e.title), when: day(e.date) + (e.end_date && e.end_date !== e.date ? ' – ' + day(e.end_date) : '') })));
     if (!lines.length) return null;
-    const run = h('div', { class: 'run' }, [0, 1].map(k => h('ul', { 'aria-hidden': k ? 'true' : null }, lines.map(([i, s]) => h('li', null, icon(i), ' ', s)))));
+    const run = h('div', { class: 'run' }, [0, 1].map(k => h('ul', { 'aria-hidden': k ? 'true' : null }, lines.map(x => h('li', null, icon(x.icon), ' ', x.table === 'events' ? x.text + ' · ' + day(x.rec.date) : x.text)))));
     run.style.animationDuration = Math.max(12, lines.length * 4) + 's';
+    /* opened: every line at once, standing still, and each one can be tapped to read it */
+    const all = h('div', { class: 'all rows' }, lines.map(x => h('button', { type: 'button', class: 'row', onclick: () => detail(x.table, x.rec, () => g.App.route()) },
+      h('span', { class: 'avatar', 'aria-hidden': 'true' }, x.icon), h('span', { class: 'grow' }, h('strong', null, x.text), h('small', null, x.when)), h('span', { class: 'go', 'aria-hidden': 'true' }, '›'))));
+    const more = h('button', { type: 'button', class: 'more', onclick: () => { beep('click'); tickerOpen = !tickerOpen; paint(); } });
     const box = h('section', { class: 'ticker' },
       h('button', { type: 'button', class: 'live', onclick: () => g.App.go('list-notices') }, icon('🔔'), h('span', null, t('noticeBoard'))),
       h('div', { class: 'window' }, run),
-      ibtn('⏸️', t('pause'), e => { const stop = box.classList.toggle('paused'); e.currentTarget.firstChild.textContent = stop ? '▶️' : '⏸️'; }));
+      ibtn('⏸️', t('pause'), e => { const stop = box.classList.toggle('paused'); e.currentTarget.firstChild.textContent = stop ? '▶️' : '⏸️'; }, 'pause'),
+      more, all); /* the close button stays where the thumb already is, above the long list */
+    const paint = () => {
+      box.classList.toggle('open', tickerOpen);
+      more.setAttribute('aria-expanded', String(tickerOpen));
+      clear(more).append(icon(tickerOpen ? '🔼' : '🔽'), ' ', tickerOpen ? t('close') : t('showMore') + ' (' + lines.length + ')');
+    };
+    paint();
     return box;
   }
 
@@ -246,10 +260,12 @@
         if (can('marks', 'r')) stats.append(stat('💯', g.Modules.markedExams(past.id).length, t('exams'), 'do-reportcard'));
       } else {
         const students = DB.live('students').length, staff = DB.live('staff').length;
-        const marked = DB.where('student_attendance', { date: U.today() });
+        /* how many came today: each card says whether it is about students or about staff */
+        const came = table => { const marked = DB.where(table, { date: U.today() }); return marked.length ? g.Calc.attendance(marked).percent + '%' : '—'; };
         if (can('students', 'r')) stats.append(stat('🧒', students, t('students'), 'list-students'));
+        if (can('student_attendance', 'c') || isBoss()) stats.append(stat('🙋', came('student_attendance'), t('studentsPresent'), 'do-attendance'));
         if (isBoss()) stats.append(stat('🧑‍🏫', staff, t('staffAll'), 'list-staff'));
-        if (can('student_attendance', 'c') || isBoss()) stats.append(stat('🙋', marked.length ? Math.round(marked.filter(x => x.status !== 'A').length * 100 / marked.length) + '%' : '—', t('presentToday'), 'do-attendance'));
+        if (can('staff_attendance', 'c') || isBoss()) stats.append(stat('🕘', came('staff_attendance'), t('staffPresent'), 'do-staffatt'));
         if (isBoss() || r === 'staff') {
           const month = U.today().slice(0, 7);
           stats.append(stat('💰', money(DB.all('payments').filter(p => !p.cancelled && String(p.date).startsWith(month))), t('thisMonth'), 'do-fees'));

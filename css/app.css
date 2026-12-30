@@ -199,13 +199,19 @@ img.logo { object-fit: cover; border-radius: 50%; }
 .hello { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 16px; border-radius: 22px; background: linear-gradient(135deg, color-mix(in srgb, var(--sun) 36%, var(--card)), color-mix(in srgb, var(--pri) 14%, var(--card))); }
 .hello h2 { margin: 0; }
 .hello p { margin: 0; color: var(--mut); }
-.ticker { display: flex; align-items: center; gap: 8px; padding: 6px; border: 2px solid var(--line); border-radius: 18px; background: var(--card); }
+.ticker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px; border: 2px solid var(--line); border-radius: 18px; background: var(--card); }
 .ticker .live { display: grid; justify-items: center; flex: none; min-width: 60px; max-width: 92px; padding: 6px; border: 0; border-radius: 12px; background: var(--coral); color: var(--on-strong); font-size: .7rem; font-weight: 700; line-height: 1.2; }
 .ticker .window { flex: 1; min-width: 0; height: 3.4rem; overflow: hidden; }
 .ticker .run { animation: scrollUp linear infinite; }
 .ticker.paused .run, .ticker .window:hover .run { animation-play-state: paused; }
 .ticker ul { margin: 0; padding: 0; list-style: none; }
 .ticker li { display: flex; align-items: center; gap: 4px; height: 1.7rem; overflow: hidden; white-space: nowrap; }
+.ticker .more { flex: 0 0 100%; display: flex; justify-content: center; align-items: center; gap: 6px; min-height: 40px; border: 0; border-top: 1px dashed var(--line); background: none; color: var(--pri); font-weight: 700; font-size: .86rem; }
+.ticker .all { display: none; flex: 0 0 100%; }
+.ticker.open .all { display: flex; }
+.ticker.open .more { border-top: 0; border-bottom: 1px dashed var(--line); }
+.ticker.open .window, .ticker.open .pause { display: none; }
+.ticker.open .live { display: flex; flex: 0 0 100%; max-width: none; justify-content: center; align-items: center; gap: 6px; font-size: .9rem; }
 /* cards sit in the middle of their row: a card left over on the last line is centred under the others */
 .stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .stats > * { flex: 0 0 calc(50% - 5px); min-width: 0; }
@@ -585,6 +591,7 @@ button.ring:hover { background: var(--soft); }
 @media (min-width: 760px) {
   #app { max-width: 900px; }
   .rows > * { flex-basis: calc(50% - 4px); }
+  .stats > * { flex: 1 1 0; }
   .rows > .empty, .rows > .wide { flex-basis: 100%; }
   .kids > * { flex-basis: calc(50% - 5px); }
   /* two boxes side by side are as tall as each other, so no hole is left under one of them */
