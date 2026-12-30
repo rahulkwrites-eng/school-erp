@@ -167,6 +167,8 @@
     const banner = past ? h('div', { class: 'pastbar' }, h('span', null, icon('🕰️'), ' ' + t('pastYear', { name: past.name })), btn('↩️', t('backToNow'), () => openYear(null), 'link', { id: 'backToNow' })) : null;
     const main = h('main', { class: 'page' }, demo, banner, o.hint ? guide(o.hint) : null, o.body);
     root.classList.add('inapp'); /* wide screens put the menu at the side */
+    root.classList.toggle('athome', !!o.home);
+    if (o.home && g.Doodles) { nav.classList.add('art'); g.Doodles.attach(main); } /* the children's drawings behind the home page */
     clear(root).append(top, main, nav);
     return main;
   }
@@ -192,6 +194,18 @@
     const year = DB.year();
     return h('section', { class: 'hello' }, h('div', null, h('h2', null, t('namaste') + ' ' + Auth.user.name.split(' ')[0] + ' 🙏'), h('p', null, t('o_' + role()) + ' · ' + g.I18N.date(U.today()) + (year ? ' · 📅 ' + year.name : ''))),
       h('span', { class: 'monkey wave', 'aria-hidden': 'true' }, '🐵'));
+  }
+
+  /* a row of tiles that never ends in an empty cell: on a wide screen all in one line,
+     on a narrow one in threes (or two by two), the last one stretching over what is left */
+  function tileRow(cls, tiles) {
+    const n = tiles.length;
+    const cols = n <= 4 ? (n === 4 ? 2 : Math.max(1, n)) : 3;
+    const box = h('div', { class: 'tiles even' + (cls ? ' ' + cls : '') }, tiles);
+    box.style.setProperty('--n', Math.max(1, n));
+    box.style.setProperty('--cols', cols);
+    if (n % cols) tiles[n - 1].classList.add('span' + (cols - (n % cols) + 1));
+    return h('div', { class: 'tilebox' }, box);
   }
 
   /* a new school sees what to do next; the box goes away when all is done */
@@ -222,7 +236,7 @@
           past ? h('span', { class: 'chip' }, '💰 ' + g.I18N.money(g.Fees.paidIn(s.id, past))) : h('span', { class: 'chip ' + (f.balance > 0 ? 'warn' : 'ok') }, f.balance > 0 ? '💰 ' + g.I18N.money(f.balance) : '✅ ' + t('paid')));
       })));
       if (!m.students.length) body.append(empty(t('noChild')));
-      body.append(h('div', { class: 'tiles' }, visible().filter(x => !['students', 'guardians', 'settings', 'help', 'whatsapp'].includes(x.id)).map(x => tile(x))));
+      body.append(h('div', { class: 'tiles flow' }, visible().filter(x => !['students', 'guardians', 'settings', 'help', 'whatsapp'].includes(x.id)).map(x => tile(x))));
     } else {
       const stats = h('div', { class: 'stats' });
       const money = rows => g.I18N.money(rows.reduce((n, p) => n + Number(p.amount), 0));
@@ -253,8 +267,8 @@
         staff: ['fees', 'students', 'enquiries', 'visitors', 'certificates', 'notices'],
         other: ['notices', 'staffatt', 'payroll', 'leaves', 'complaints', 'calendar']
       }[r] || [];
-      body.append(h('h3', null, '⚡ ' + t('quickWork')), h('div', { class: 'tiles' }, quick.map(moduleById).filter(x => x && x.show()).map(x => tile(x, true))));
-      body.append(h('h3', null, '🗂️ ' + t('allWork')), h('div', { class: 'tiles cats' }, GROUPS.filter(([id]) => visible(id).length).map(([id, ic]) =>
+      body.append(h('h3', null, '⚡ ' + t('quickWork')), tileRow('', quick.map(moduleById).filter(x => x && x.show()).map(x => tile(x, true))));
+      body.append(h('h3', null, '🗂️ ' + t('allWork')), tileRow('cats', GROUPS.filter(([id]) => visible(id).length).map(([id, ic]) =>
         h('button', { type: 'button', class: 'tile cat ' + id, 'data-go': 'cat-' + id, onclick: () => { beep('click'); g.App.go('cat-' + id); } },
           h('span', { class: 'tic', 'aria-hidden': 'true' }, ic), h('span', null, t('g_' + id)), h('small', null, String(visible(id).length))))));
     }

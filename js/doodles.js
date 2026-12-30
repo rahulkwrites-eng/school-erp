@@ -1,5 +1,5 @@
-/* doodles.js - the background of the sign-in page: a soft wallpaper of crayon drawings, the way children
-   draw them. All of them are original and written here. It is decoration only: it stays behind the page,
+/* doodles.js - the background of the sign-in and home pages: a soft wallpaper of crayon drawings, the way
+   children draw them. All of them are original and written here. It is decoration only: it stays behind the page,
    cannot be tapped, is not read aloud, and never moves anything. */
 (function (g) {
   'use strict';
@@ -108,14 +108,18 @@
   let image = '';
   g.Doodles = {
     tile,
-    /* front is the sign-in page's own box: the wallpaper goes away with it */
-    attach(front) {
-      if (!image) image = 'url("data:image/svg+xml,' + encodeURIComponent(tile()) + '")';
+    /* box is the page's own box (sign in, home): the wallpaper goes away with it.
+       The picture is also named --doodles, for the style sheet to use in an empty corner. */
+    attach(box) {
+      if (!image) {
+        image = 'url("data:image/svg+xml,' + encodeURIComponent(tile()) + '")';
+        document.documentElement.style.setProperty('--doodles', image);
+      }
       const wall = document.createElement('div');
       wall.className = 'wallpaper';
       wall.setAttribute('aria-hidden', 'true');
       wall.style.backgroundImage = image;
-      front.append(wall);
+      box.append(wall);
     }
   };
 })(globalThis);

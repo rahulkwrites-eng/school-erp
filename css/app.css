@@ -374,13 +374,63 @@ th { background: var(--soft); }
 
 /* ---------- home: what is going on ---------- */
 .widgets { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.widget { display: flex; flex-direction: column; }
 .widget .rows { grid-template-columns: minmax(0, 1fr); }
 .widget .row { margin-top: 0; }
-.widget .bars { grid-template-columns: max-content minmax(0, 1fr) max-content; column-gap: 8px; align-items: center; }
-.widget .bar { display: contents; }
-.widget .bar b { text-align: end; }
-.widget.attendanceToday .bars { grid-template-columns: repeat(2, max-content minmax(0, 1fr) max-content); }
-.widget.attendanceToday .bar:nth-child(even) .lbl { padding-inline-start: 10px; }
+
+/* fees: a standing column for each month */
+.cols { container-type: inline-size; display: flex; flex: 1; gap: 6px; min-height: 230px; margin-top: 6px; }
+.col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 0; border: 0; border-radius: 12px; background: none; color: var(--ink); text-align: center; }
+.col:hover { background: var(--soft); }
+.col .plot { position: relative; flex: 1; width: 100%; border-bottom: 2px solid var(--line); }
+.col i { position: absolute; bottom: 0; left: 50%; translate: -50% 0; width: min(74%, 46px); height: calc((100% - 1.7rem) * var(--v)); min-height: 5px; border-radius: 12px 12px 3px 3px; background: var(--pri); font-style: normal; animation: col-rise .6s ease-out; }
+.col.now i { background: var(--acc); }
+.col b { position: absolute; bottom: calc(100% + 2px); left: 50%; translate: -50% 0; font-size: .74rem; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.col .long { display: none; }
+.col .when { display: grid; width: 100%; overflow: hidden; font-size: .8rem; line-height: 1.2; white-space: nowrap; }
+.col .when small { color: var(--mut); }
+@container (min-width: 29rem) { .col .long { display: inline; } .col .short { display: none; } }
+@keyframes col-rise { from { height: 0; } }
+
+/* attendance: a ring for each class */
+.widget.attendanceToday { container-type: inline-size; }
+.rings { display: grid; flex: 1; grid-template-columns: repeat(var(--c4, 4), minmax(0, 1fr)); align-content: space-evenly; gap: 10px 4px; margin-top: 6px; }
+@container (min-width: 25rem) { .rings { grid-template-columns: repeat(var(--c6, 6), minmax(0, 1fr)); } }
+@container (min-width: 44rem) { .rings { grid-template-columns: repeat(var(--c8, 8), minmax(0, 1fr)); } }
+.ring { display: grid; justify-items: center; gap: 2px; min-width: 0; }
+.ring .dial { --c: var(--leaf); position: relative; display: grid; place-items: center; width: min(100%, 3.7rem); aspect-ratio: 1; border-radius: 50%; background: conic-gradient(var(--c) calc(var(--p, 0) * 1%), var(--soft) 0); }
+.ring .dial::before { content: ""; position: absolute; inset: 11%; border-radius: 50%; background: var(--card); }
+.ring .dial b { position: relative; font-size: .76rem; font-variant-numeric: tabular-nums; }
+.ring.fair .dial { --c: var(--acc); }
+.ring.low .dial { --c: var(--coral); }
+.ring.low .dial::before { background: color-mix(in srgb, var(--coral) 16%, var(--card)); }
+.ring.none .dial { border: 2px dashed var(--line); background: none; }
+.ring.none .dial::before { display: none; }
+.ring small { color: var(--mut); font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.ringkey { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; margin: 10px 0 0; color: var(--mut); font-size: .76rem; }
+.ringkey span::before { content: ""; display: inline-block; width: .7em; height: .7em; margin-right: 5px; border-radius: 50%; background: var(--leaf); }
+.ringkey .fair::before { background: var(--acc); }
+.ringkey .low::before { background: var(--coral); }
+
+/* tiles that fill their row, however many there are */
+.tilebox { container-type: inline-size; }
+.tiles.even { grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); }
+.tiles.even > .span2 { grid-column: span 2; }
+.tiles.even > .span3 { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 10px; padding-block: 8px; } /* a whole row by itself: lie it down */
+@container (min-width: 38rem) {
+  .tiles.even { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+  .tiles.even > .tile { display: grid; grid-column: auto; gap: 6px; padding-block: 12px; }
+}
+
+/* the home page wears the drawings too, fainter, with a clear patch behind its headings */
+.athome .wallpaper { opacity: calc(var(--wall, .34) * .6); }
+.athome .page .stack > h3 { width: fit-content; max-width: 100%; margin-inline-start: -6px; padding-inline: 6px; border-radius: 99px; background: var(--bg); box-shadow: 0 0 10px 6px var(--bg); }
+/* room left under a short list shows the drawings instead of blank card */
+.widget.art::after { content: ""; flex: 1 1 0; min-height: 0; border-radius: 14px; background: var(--doodles) center top / 320px; opacity: var(--wall, .34); -webkit-mask-image: linear-gradient(transparent 28px, #000 96px); mask-image: linear-gradient(transparent 28px, #000 96px); } /* faded in, so that a narrow strip shows nothing */
+/* parents and students have many tiles: the last line shares out the whole width */
+.tiles.flow { display: flex; flex-wrap: wrap; }
+.tiles.flow > .tile { flex: 1 1 96px; }
+:root[data-skin="contrast"] .widget.art::after { display: none; }
 .kids { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
 
 /* ---------- logins made for people ---------- */
@@ -434,13 +484,23 @@ th { background: var(--soft); }
   .logins { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
   .tiles { grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); }
+  .tiles.flow > .tile { flex-basis: 116px; }
 }
 @media (min-width: 760px) {
   #app { max-width: 900px; }
   .rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rows > .empty, .rows > .wide { grid-column: 1 / -1; }
-  .widgets { display: block; columns: 2; column-gap: 12px; } /* boxes of different heights, no holes between them */
-  .widgets > .widget { break-inside: avoid; margin-bottom: 12px; }
+  /* two boxes side by side are as tall as each other, so no hole is left under one of them */
+  .widgets { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+  .widgets > .feesChart { order: 1; }
+  .widgets > .comingUp { order: 2; }
+  .widgets > .attendanceToday { order: 3; }
+  .widgets > .birthdays { order: 4; }
+  .widgets > .full { grid-column: 1 / -1; }
+  .widget.full .rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .widget.full .rows > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  /* a list beside a taller box first gets roomier lines; what is still left over shows the drawings */
+  .widgets > .widget > .rows { flex: 100 1 auto; grid-auto-rows: 1fr; max-height: calc(var(--rows, 1) * 6rem); }
   .front { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; align-content: center; gap: 24px; max-width: none; min-height: calc(100vh - 210px); }
   .front .sky { max-width: none; }
   .front .sky svg { max-height: 320px; }
@@ -458,13 +518,19 @@ th { background: var(--soft); }
   .inapp > .bottom button { display: flex; flex: none; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; max-width: none; min-height: 46px; padding: 6px 12px; font-size: .95rem; text-align: start; }
   .inapp > .bottom button:not(.side) + .side { margin-top: 8px; border-top: 1px solid var(--line); border-start-start-radius: 0; border-start-end-radius: 0; padding-top: 12px; }
   .inapp .btn.sticky { bottom: 12px; }
+  /* the empty part under the menu carries the drawings on the home page */
+  .inapp > .bottom.art::after { content: ""; flex: 1 1 0; min-height: 0; margin: 0 -12px -16px; background: var(--doodles) center bottom / 320px; opacity: var(--wall, .34); -webkit-mask-image: linear-gradient(transparent, #000 56px); mask-image: linear-gradient(transparent, #000 56px); }
+  :root[data-skin="contrast"] .inapp > .bottom.art::after { display: none; }
   .tiles { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+  .tiles.flow > .tile { flex-basis: 132px; }
 }
 
 /* a phone showing the desktop site is wide but very tall: bigger writing, one column on the front page */
 @media (min-width: 760px) and (max-aspect-ratio: 3/5) {
   :root { font-size: 132%; }
   :root[data-big="1"] { font-size: 150%; }
+  .widgets { grid-template-columns: minmax(0, 1fr); } /* one below the other, so the charts have room for the bigger writing */
+  .widgets > .widget { order: 0; }
   .front { grid-template-columns: minmax(0, 1fr); max-width: 840px; margin-inline: auto; font-size: 1.2rem; }
   .front .sky svg { max-height: 420px; }
   .front .box input, .front .box select { min-height: 76px; padding-top: 30px; }

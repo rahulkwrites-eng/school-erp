@@ -65,7 +65,7 @@ for (const [name, def] of Object.entries(S.E)) {
     }
   }
 }
-for (let i = 1; i <= 12; i++) need('mon' + i, 'months');
+for (let i = 1; i <= 12; i++) { need('mon' + i, 'months'); need('mons' + i, 'months'); }
 for (let i = 0; i <= 6; i++) { need('wd' + i, 'weekdays'); need('wds' + i, 'weekdays'); }
 for (const o of ['P', 'A', 'L', 'H']) { need('o_' + o, 'attendance'); need('short_' + o, 'attendance'); }
 for (const k of ['tc', 'bonafide', 'character']) { need('cert_' + k, 'certificates'); need('certText_' + k, 'certificates'); }

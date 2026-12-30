@@ -137,7 +137,7 @@
       const [page, a, ...rest] = route.split('-');
       const user = Auth.user;
       g.UI.closeAll();
-      root.classList.remove('inapp'); /* pages with a menu add this again */
+      root.classList.remove('inapp', 'athome'); /* pages with a menu add these again */
       if (!user && DB.cloud()) {
         /* online there is one front page: choose the school, then sign in */
         if (page === 'signup' || page === 'forgot') Auth[page](root); else Auth.front(root);

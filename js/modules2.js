@@ -179,6 +179,40 @@
   }
 
   /* ---------- the home screen: what is going on ---------- */
+  /* rupees the way they are said here: ₹74.9K, ₹11.9L, ₹1.2Cr */
+  function shortMoney(n) {
+    const cut = (v, unit) => '₹' + (v >= 100 ? Math.round(v) : Math.round(v * 10) / 10) + unit;
+    return n >= 9950000 ? cut(n / 1e7, 'Cr') : n >= 99500 ? cut(n / 1e5, 'L') : n >= 1000 ? cut(n / 1e3, 'K') : money(n);
+  }
+
+  /* money month by month, as standing columns; a tap or a hover gives the full figure */
+  function columns(items, thisMonth) {
+    const max = Math.max(1, ...items.map(i => i.value));
+    return h('div', { class: 'cols' }, items.map(i => {
+      const say = g.I18N.monthName(i.month) + ': ' + money(i.value);
+      const stem = h('i', null, h('b', null, h('span', { class: 'long' }, money(i.value)), h('span', { class: 'short' }, shortMoney(i.value))));
+      stem.style.setProperty('--v', (i.value / max).toFixed(3));
+      return h('button', { type: 'button', class: 'col' + (i.month === thisMonth ? ' now' : ''), title: say, 'aria-label': say, onclick: () => { beep('click'); toast(say, '💰'); } },
+        h('span', { class: 'plot' }, stem), h('span', { class: 'when' }, t('mons' + Number(i.month.slice(5, 7))), h('small', null, i.month.slice(0, 4))));
+    }));
+  }
+
+  /* today's attendance, one ring for each class; the colour says how full the class is */
+  function rings(items) {
+    const box = h('div', { class: 'rings' }, items.map(i => {
+      const none = i.percent === null;
+      const level = none ? 'none' : i.percent >= 95 ? 'full' : i.percent >= 85 ? 'fair' : 'low';
+      const text = none ? '—' : i.percent + '%';
+      const dial = h('span', { class: 'dial' }, h('b', null, text));
+      if (!none) dial.style.setProperty('--p', i.percent);
+      return h('div', { class: 'ring ' + level, title: i.label + ': ' + text }, dial, h('small', { dir: 'auto' }, i.label)); /* "2-B" stays "2-B" in Urdu */
+    }));
+    /* never more columns than there are classes */
+    for (const n of [4, 6, 8]) box.style.setProperty('--c' + n, Math.max(1, Math.min(n, items.length)));
+    const key = h('p', { class: 'ringkey', dir: 'ltr' }, [['full', '95%+'], ['fair', '85–94%'], ['low', '<85%']].map(([c, s]) => h('span', { class: c }, s)));
+    return [box, key];
+  }
+
   const dayAfter = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return U.ymd(new Date(y, m - 1, d + n)); };
   const EVENT_ICON = { holiday: '🏖️', exam: '📝' };
 
@@ -220,32 +254,34 @@
   M.widgets = function () {
     const r = role(), family = r === 'parent' || r === 'student';
     const today = U.today();
-    const card = (ic, key, body) => h('section', { class: 'panel widget ' + key }, h('h3', null, icon(ic), ' ', t(key)), body);
+    /* a box with no chart gets the drawings in whatever room is left under its list */
+    const card = (ic, key, body, chart) => h('section', { class: 'panel widget ' + key + (chart ? '' : ' art') }, h('h3', null, icon(ic), ' ', t(key)), body);
     const line = (face, label, sub, onclick, extra) => h('button', Object.assign({ type: 'button', class: 'row', onclick: () => { beep('click'); onclick(); } }, extra || {}),
       face, h('span', { class: 'grow' }, h('strong', null, label), h('small', null, sub)), h('span', { class: 'go', 'aria-hidden': 'true' }, '›'));
     const cards = [];
+    const rowList = items => { const el = h('div', { class: 'rows' }, items); el.style.setProperty('--rows', items.length); return el; };
 
     if (isBoss() || r === 'staff') {
       const pays = DB.all('payments').filter(p => !p.cancelled && String(p.date) <= today);
       const months = [...new Set(pays.map(p => String(p.date).slice(0, 7)))].sort().slice(-6);
       cards.push(card('💰', 'feesChart', months.length
-        ? bars(months.map(m => ({ label: g.I18N.monthName(m), value: pays.filter(p => String(p.date).startsWith(m)).reduce((n, p) => n + Number(p.amount), 0) })), money)
-        : empty(t('nothingYet'))));
+        ? columns(months.map(m => ({ month: m, value: pays.filter(p => String(p.date).startsWith(m)).reduce((n, p) => n + Number(p.amount), 0) })), today.slice(0, 7))
+        : empty(t('nothingYet')), months.length));
     }
 
     const sections = M.sections();
     if (!family && can('student_attendance', 'r') && sections.length) {
       const sectionOf = new Map(DB.live('students').map(s => [s.id, s.section_id]));
       const marked = Sc.scoped('student_attendance', DB.where('student_attendance', { date: today }));
-      cards.push(card('🙋', 'attendanceToday', marked.length ? bars(sections.map(s => {
+      cards.push(card('🙋', 'attendanceToday', marked.length ? rings(sections.map(s => {
         const a = C.attendance(marked.filter(x => sectionOf.get(x.student_id) === s.id));
-        return { label: title('sections', s), value: a.total ? a.percent : 0, text: a.total ? a.percent + '%' : '—' };
-      }), null, 100) : empty(t('nothingYet'))));
+        return { label: title('sections', s), percent: a.total ? a.percent : null };
+      })) : empty(t('nothingYet')), marked.length));
     }
 
     const soon = comingUp(today, family);
     if (soon.length || !family) {
-      cards.push(card('📆', 'comingUp', soon.length ? h('div', { class: 'rows' }, soon.map(x => line(
+      cards.push(card('📆', 'comingUp', soon.length ? rowList(soon.map(x => line(
         h('span', { class: 'avatar', 'aria-hidden': 'true' }, x.icon), x.label,
         g.I18N.date(x.date, true) + (x.end && x.end !== x.date ? ' – ' + g.I18N.date(x.end, true) : ''),
         () => g.App.go(x.route)))) : empty(t('nothingYet'))));
@@ -253,10 +289,16 @@
 
     if (isBoss() || r === 'staff' || r === 'teacher') {
       const born = birthdays(today);
-      cards.push(card('🎂', 'birthdays', born.length ? h('div', { class: 'rows' }, born.slice(0, 6).map(x => line(
+      cards.push(card('🎂', 'birthdays', born.length ? rowList(born.slice(0, 6).map(x => line(
         avatar(x.person, x.at ? '🎂' : '🥳'), x.person.name, x.sub, x.open, { 'data-born': x.person.id }))) : empty(t('nothingYet'))));
     }
 
+    /* side by side on a wide screen, in pairs; a box left without a partner takes the whole row */
+    if (cards.length % 2) {
+      const order = ['feesChart', 'comingUp', 'attendanceToday', 'birthdays'];
+      const last = order.map(k => cards.find(c => c.classList.contains(k))).filter(Boolean).pop();
+      last.classList.add('full');
+    }
     return cards.length ? h('div', { class: 'widgets' }, cards) : null;
   };
 
