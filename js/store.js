@@ -1,8 +1,8 @@
 /* store.js
-   All records live here. A switch on the front page picks one of two sides:
+   All records live here. When config.js has a Supabase project they are in that online database.
+   Without one, the app keeps them in this browser, and a switch on the front page picks:
    - Demo: made-up schools, built on this device and kept in their own box (IndexedDB).
-   - Real: the school's own records, kept in this browser (localStorage) or, when
-     config.js has a Supabase project, in the online database.
+   - Real: the school's own records (localStorage).
    One installation can hold many schools. The screens see one school at a time
    (the one on screen); the logins and the list of schools are shared.
    Screens never talk to storage directly. */
@@ -34,6 +34,7 @@
 
   /* ?mode=demo or ?mode=real in a link picks the side; after that it is remembered */
   function startMode() {
+    if (g.CONFIG && g.CONFIG.SUPABASE_URL && g.CONFIG.SUPABASE_KEY) return false; /* a school with its own database has no demo side */
     let wanted = '';
     try { wanted = new URLSearchParams(g.location.search).get('mode') || ''; } catch (e) { /* no address bar */ }
     if (wanted === 'demo' || wanted === 'real') write('appmode', wanted);
@@ -171,6 +172,16 @@
       return list.find(s => s.id === picked) || list.find(s => s.is_current) || list[0] || null;
     },
     setYear(id) { this.viewYear = Object.assign({}, this.viewYear, { [this.sid()]: id }); },
+    /* the year the school is in now */
+    current() {
+      const list = this.live('sessions');
+      return list.find(s => s.is_current) || list[0] || null;
+    },
+    /* the year on screen when it is an earlier one: that one is only for looking */
+    pastYear() {
+      const now = this.current(), shown = this.year();
+      return now && shown && shown.id !== now.id && String(shown.start_date) < String(now.start_date) ? shown : null;
+    },
 
     /* Returns the name of the field that clashes with another record, or null. */
     clash(t, row, id) {

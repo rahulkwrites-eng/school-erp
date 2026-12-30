@@ -354,6 +354,41 @@ th { background: var(--soft); }
 .linkbox { width: 100%; min-width: 0; min-height: 46px; padding: 8px 12px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-size: .9rem; }
 .bottom .side { display: none; }
 
+/* ---------- the front page when the records are online: school, then sign in ---------- */
+.front { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; width: 100%; max-width: 470px; margin-inline: auto; }
+.front .sky svg { max-height: 140px; margin-inline: auto; }
+.front .school-photo { max-height: 150px; margin-top: 0; }
+.front .logo.big { width: 68px; height: 68px; font-size: 2.4rem; }
+.front .hero h1 { font-size: 1.6rem; }
+
+/* ---------- which school year is on screen ---------- */
+.yearpick { display: inline-flex; align-items: center; gap: 4px; flex: none; min-height: 44px; padding: 4px 10px; border: 2px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); font-size: .85rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.yearpick.past { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 26%, var(--card)); }
+.pastbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-bottom: 10px; padding: 6px 8px 6px 12px; border: 2px solid var(--acc); border-radius: 16px; background: color-mix(in srgb, var(--acc) 16%, var(--card)); font-size: .9rem; font-weight: 700; }
+.pastbar > span { flex: 1 1 180px; min-width: 0; }
+
+/* ---------- home: what is going on ---------- */
+.widgets { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.widget .rows { grid-template-columns: minmax(0, 1fr); }
+.widget .row { margin-top: 0; }
+.widget .bars { grid-template-columns: max-content minmax(0, 1fr) max-content; column-gap: 8px; align-items: center; }
+.widget .bar { display: contents; }
+.widget .bar b { text-align: end; }
+.widget.attendanceToday .bars { grid-template-columns: repeat(2, max-content minmax(0, 1fr) max-content); }
+.widget.attendanceToday .bar:nth-child(even) .lbl { padding-inline-start: 10px; }
+.kids { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+
+/* ---------- logins made for people ---------- */
+.dialog .rows { grid-template-columns: minmax(0, 1fr); }
+.logingroup h3 { margin: 8px 0 6px; }
+.row.made .secret { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.row.made code { padding: 2px 8px; border-radius: 8px; background: var(--soft); font-size: .92rem; overflow-wrap: anywhere; user-select: all; }
+.ibtn.wa { background: #136c3c; color: #fff; text-decoration: none; }
+.slips { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.slip { padding: 10px 12px; border: 2px dashed var(--line); border-radius: 12px; break-inside: avoid; }
+.slip p { margin: 2px 0; }
+.slip small { display: block; color: var(--mut); overflow-wrap: anywhere; }
+
 /* ---------- paper: mark sheets, receipts, cards (always light) ---------- */
 .paper { --card: #ffffff; --ink: #1b1c2e; --mut: #4c4f6b; --line: #b9bbd2; --soft: #eef0fb; --ok: #177245; --err: #b3261e; --warn: #8f4a00; margin-top: 8px; padding: 14px; border: 1px solid #d5d6e6; border-radius: 12px; background: #fff; color: #1b1c2e; text-align: start; overflow-x: auto; color-scheme: light; }
 .paper h1 { text-align: center; font-size: 1.15rem; }
@@ -385,6 +420,9 @@ th { background: var(--soft); }
 
 @media (max-width: 420px) {
   .seg { flex-basis: 100%; justify-content: flex-end; }
+  .yearpick .ic { display: none; }
+  .yearpick { padding-inline: 8px; }
+  .top .ttl strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: .95rem; line-height: 1.15; }
 }
 /* big phones and tablets */
 @media (min-width: 600px) {
@@ -396,17 +434,37 @@ th { background: var(--soft); }
   #app { max-width: 900px; }
   .rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rows > .empty, .rows > .wide { grid-column: 1 / -1; }
+  .widgets { display: block; columns: 2; column-gap: 12px; } /* boxes of different heights, no holes between them */
+  .widgets > .widget { break-inside: avoid; margin-bottom: 12px; }
+  .front { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; align-content: center; gap: 24px; max-width: none; min-height: calc(100vh - 210px); }
+  .front .sky { max-width: none; }
+  .front .sky svg { max-height: 320px; }
+  .front .school-photo { max-height: 380px; }
+  .front .logo.big { width: 84px; height: 84px; font-size: 3rem; }
+  .front .hero h1 { font-size: 2rem; }
 }
-/* computers and tablets held sideways: the menu moves to the side */
-@media (min-width: 1024px) {
+/* computers, tablets held sideways and phones asked for the desktop site: the menu moves to the side */
+@media (min-width: 900px) {
   #app { max-width: 1080px; }
   #app.inapp { max-width: none; margin: 0; padding-inline: 252px 24px; padding-bottom: 32px; }
   .inapp > .top, .inapp > .page { max-width: 1080px; margin-inline: auto; }
   .inapp > .bottom { inset-block: 0; inset-inline: 0 auto; flex-direction: column; justify-content: flex-start; gap: 4px; width: 228px; padding: calc(16px + env(safe-area-inset-top, 0px)) 12px 16px; overflow-y: auto; border-top: 0; border-inline-end: 1px solid var(--line); }
   .inapp > .bottom button { display: flex; flex: none; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; max-width: none; min-height: 46px; padding: 6px 12px; font-size: .95rem; text-align: start; }
-  .inapp > .bottom .side:nth-child(5) { margin-top: 8px; border-top: 1px solid var(--line); border-start-start-radius: 0; border-start-end-radius: 0; padding-top: 12px; }
+  .inapp > .bottom button:not(.side) + .side { margin-top: 8px; border-top: 1px solid var(--line); border-start-start-radius: 0; border-start-end-radius: 0; padding-top: 12px; }
   .inapp .btn.sticky { bottom: 12px; }
   .tiles { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+}
+
+/* a phone showing the desktop site is wide but very tall: bigger writing, one column on the front page */
+@media (min-width: 760px) and (max-aspect-ratio: 3/5) {
+  :root { font-size: 132%; }
+  :root[data-big="1"] { font-size: 150%; }
+  .front { grid-template-columns: minmax(0, 1fr); max-width: 840px; margin-inline: auto; font-size: 1.2rem; }
+  .front .sky svg { max-height: 420px; }
+  .front .box input, .front .box select { min-height: 76px; padding-top: 30px; }
+  .front :where(.box) > input:placeholder-shown:not(:focus) + label { top: 25px; }
+  .front .btn.big { min-height: 72px; }
+  .front .capimg { max-width: 360px; }
 }
 
 @keyframes pop { from { transform: scale(.82); opacity: .3; } }

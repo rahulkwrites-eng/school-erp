@@ -2,21 +2,16 @@
 
 Ek simple school app: students, parents, staff, attendance, marks, fees, library, transport, notices, aur WhatsApp se entry. 13 bhashayein. Ek hi app mein **kai school** aur har school ke **kai session** (saal). Phone, tablet aur computer, sab par.
 
-Pehle page par **🎭 Demo | 🏫 Real** switch hai:
+Pehle page par **school chuno** (drop-down), phir **username ya email** aur password se sign in. Sign in ke baad upar **📅 saal** dabao: purane saal sirf dekhne ke liye khulte hain.
 
-- **Demo:** 3 banaavati school, har role (Owner, Admin, Teacher, Staff, Student, Parent, Driver) ek tap se. Ye data usi phone/computer mein rehta hai aur asli database ko chhoota bhi nahi.
-- **Real:** tumhara apna school.
-
-Real side do tarike se chalta hai:
+App do tarike se chalta hai:
 
 | Mode | Data kahan rehta hai | Kab use karein |
 |---|---|---|
 | **Browser mode** (default) | Sirf usi phone/computer ke browser mein | Dekhne aur seekhne ke liye |
 | **Database mode** | Online Supabase database mein, sab devices par ek jaisa | Asli school ke liye |
 
-`js/config.js` khaali hai to browser mode. Usme 2 values daalte hi database mode.
-
-Computer par turant dekhna ho to zip kholo aur `index.html` par double-click karo, phir upar **Demo** dabao (password se sign in karna ho to `Demo@1234`).
+`js/config.js` khaali hai to browser mode. Usme 2 values daalte hi database mode. Neeche ke steps database mode ke liye hain.
 
 ## Phone ya computer par app ki tarah lagana
 
@@ -64,6 +59,12 @@ where email = 'tumhara@email.com';
 
 3. Website par **Sign in** karo.
 
+## Step 3b. Login banane wala function
+
+Iske bina **User access** aur sample school kaam nahi karte.
+
+Supabase → **Edge Functions → Deploy a new function → Via Editor**. Naam **`office`** hi rakho. File `supabase/functions/office/index.ts` ka poora text paste karo, **Deploy**. Phir us function mein **JWT verification band** karo (function khud check karta hai ki maangne wala super admin ya school admin hai).
+
 ## Step 4. School ka data
 
 **Do mein se ek hi rasta chuno.**
@@ -73,18 +74,27 @@ where email = 'tumhara@email.com';
 
 Restore logins ko chhod deta hai: har insaan ko database mode mein ek baar Sign up karna hota hai.
 
+**3 sample school (dekhne ke liye):** Super Admin se sign in karo, home par **Set up sample schools** dabao. Unke logins usi waqt ek baar dikhte hain, copy ya print kar lo. Tumhare apne school ko ye nahi chhedta.
+
 ## Step 5. Baaki logon ko jodna
 
-1. Teacher, parent, staff, student website par **Sign up** karte hain. Wo "waiting" mein chale jaate hain.
-2. Tum **Logins** mein jao, naam kholo, **Edit**: **Role** chuno, **Student / Parent / Staff** record se jodo, **Status: Active**, **Save**.
+**Sabse aasaan:** school admin ya owner **All work → People → Logins** kholo.
+
+- **New login:** role chuno, record se naam chuno. Username aur password ban jaate hain (email ki zaroorat nahi).
+- **Logins for a class:** poori class (chaaho to parents bhi) ke login ek saath, print parchi ke saath.
+- Koi password bhool jaaye to **Logins** mein uska naam kholo aur **🔑 New password** dabao. Purana password turant band ho jaata hai.
+
+Password sirf banate waqt dikhte hain; app unhe kahin se dobara nahi padh sakta. Galat password 3 baar daalne par wo naam 5 minute ke liye lock ho jaata hai.
+
+**Email wale log** khud bhi **Sign up** kar sakte hain. Wo "waiting" mein rehte hain jab tak tum **Logins** mein role, record aur **Status: Active** na chuno.
 
 Parent ko sirf apne bachche aur student ko sirf apna data dikhta hai. Teacher, office staff aur admin ko apne role ke hisaab se. Ye niyam database ke andar lage hain, sirf screen par nahi.
 
 ## Ek se zyada school
 
-Owner: **All work → Masters → Schools → Add school**, naam likho, phir wahi aasaan setup. Upar school ke naam par tap karke ek school se doosre mein jao. Har school ka data alag rehta hai; ek school ka admin doosre school ka kuch nahi dekh sakta.
+Owner: **All work → Masters → Schools → Add school**, naam likho, phir wahi aasaan setup. Upar school ke naam par tap karke ek school se doosre mein jao. Har school ka data alag rehta hai; ek school ka admin doosre school ka kuch nahi dekh sakta. Naya school pehle page ki list mein apne aap aa jaata hai.
 
-Har school ka ek **school code** hota hai (Schools page par dikhta hai). Do ya zyada school hon to naye log Sign up karte waqt ye code daalte hain. Ya unhe school ka link bhejo: `https://TUMHARA-USERNAME.github.io/school-erp/?school=CODE`.
+Har school ka ek **school code** hota hai (Schools page par dikhta hai). Email se Sign up karne wale ye code daalte hain, ya unhe school ka link bhejo: `https://TUMHARA-USERNAME.github.io/school-erp/?school=CODE`.
 
 ---
 
@@ -142,6 +152,7 @@ Log WhatsApp par message bhej kar entry kar sakte hain: `help`, `fees 101`, `abs
 |---|---|
 | "Invalid API key" | `config.js` mein URL aur publishable key dobara check karo |
 | Sign up ke baad sign in nahi hota | Owner ke liye Step 3 wali SQL line chalao; baaki logon ko **Logins** mein approve karo |
+| "New login" mein error | Step 3b wala `office` function deploy hai? JWT verification band hai? |
 | "Forgot password" ka email nahi aata | Supabase mein apna SMTP (jaise Brevo, Resend) lagana padega |
 | WhatsApp jawab nahi deta | Edge Function ke **Logs** dekho; JWT switch band hai? mobile number login wala hi hai? |
 | Website purani dikh rahi | 10 minute ruko, phir hard refresh |
@@ -154,6 +165,6 @@ Shabd `i18n/*.tsv` mein hain (har line: key | 13 bhashayein). Fields aur roles `
 node tools/build.mjs
 ```
 
-Isse `js/i18n-data.js`, `supabase/schema.sql` aur WhatsApp function dobara ban jaate hain. Schema badla ho to `schema.sql` phir chalao (naya column purani table mein apne aap nahi judta; uske liye `alter table` likhna hoga) aur function phir deploy karo.
+Isse `js/i18n-data.js`, `supabase/schema.sql` aur dono functions (`whatsapp`, `office`) dobara ban jaate hain. Schema badla ho to `schema.sql` phir chalao (naya column purani table mein apne aap nahi judta; uske liye `alter table` likhna hoga) aur function phir deploy karo.
 
 **Translations** machine se likhe gaye hain. Bade paimane par use se pehle har bhasha kisi jaankar se ek baar padhwa lo.

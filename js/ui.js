@@ -282,7 +282,7 @@
     if (type === 'money' || type === 'num') return value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1');
     if (type === 'name') return value.replace(/[^\p{L}\p{M} .'-]/gu, '').replace(/^\s+/, '');
     if (type === 'username') return value.replace(/[^A-Za-z0-9_.]/g, '');
-    if (type === 'email') return value.replace(/\s/g, '');
+    if (type === 'email' || type === 'login') return value.replace(/\s/g, '');
     if (type === 'code') return value.replace(/[^A-Za-z0-9 ./_+-]/g, '').replace(/^\s+/, '');
     if (type === 'text') return value.replace(/[<>]/g, '').replace(/^\s+/, '');
     return value;
@@ -301,6 +301,7 @@
       if (type === 'email') return t('errEmail');
       if (type === 'name') return t('errName');
       if (type === 'username') return t('errUsername');
+      if (type === 'login') return t('errLogin');
       if (DIGIT_ONLY.includes(type)) return t('errDigits', { n: S.MAXLEN[type] });
       return t('errInvalid');
     }
@@ -357,6 +358,11 @@
         if (DIGIT_ONLY.includes(f.type) || f.type === 'int') it.input.inputMode = f.signed ? 'text' : 'numeric';
         if (f.type === 'money' || f.type === 'num') it.input.inputMode = 'decimal';
         if (f.type === 'mobile') it.input.inputMode = 'tel';
+        if (f.type === 'login') { /* the browser may offer the saved name */
+          it.input.autocomplete = 'username';
+          it.input.setAttribute('autocapitalize', 'none');
+          it.input.spellcheck = false;
+        }
         if (f.past) it.input.max = g.U.today();
       }
       it.input.setAttribute('aria-describedby', id + 'e');

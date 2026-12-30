@@ -225,3 +225,73 @@ create or replace function public.school_public(p_code text default null) return
 $$;
 revoke all on function public.school_public(text) from public;
 grant execute on function public.school_public(text) to anon, authenticated;
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+
+create table if not exists app.login_locks (
+  login text primary key,
+  fails int not null default 0,
+  locked_until timestamptz,
+  seen_at timestamptz not null default now()
+);
+alter table app.login_locks enable row level security;
+revoke all on app.login_locks from public, anon, authenticated;
+
+create or replace function public.sign_in_check(p_login text, p_password text) returns json language plpgsql volatile security definer set search_path = '' as $$
+declare
+  k text := lower(trim(coalesce(p_login, '')));
+  l app.login_locks;
+  found_email text;
+  found_hash text;
+  n int;
+begin
+  if char_length(k) not between 3 and 120 or char_length(coalesce(p_password, '')) not between 1 and 200 then
+    return json_build_object('ok', false);
+  end if;
+  delete from app.login_locks where seen_at < now() - interval '1 day';
+  -- a stranger typing endless made-up names must not fill the database
+  delete from app.login_locks where login in (select x.login from app.login_locks x where x.locked_until is null order by x.seen_at desc offset 5000);
+  insert into app.login_locks (login) values (k) on conflict (login) do nothing;
+  select * into l from app.login_locks where login = k for update;
+  if l.locked_until > now() then
+    return json_build_object('ok', false, 'wait', ceil(extract(epoch from l.locked_until - now()))::int);
+  end if;
+  if position('@' in k) > 0 then
+    select u.email, u.encrypted_password into found_email, found_hash from auth.users u where lower(u.email) = k limit 1;
+  else
+    select u.email, u.encrypted_password into found_email, found_hash
+      from public.profiles p join auth.users u on u.id = p.id where lower(p.username) = k;
+  end if;
+  -- an unknown name costs the same work as a known one, so they cannot be told apart
+  if coalesce(found_hash, '') = '' then
+    perform extensions.crypt(p_password, extensions.gen_salt('bf', 10));
+  elsif extensions.crypt(p_password, found_hash) = found_hash then
+    delete from app.login_locks where login = k;
+    return json_build_object('ok', true, 'email', found_email);
+  end if;
+  n := l.fails + 1;
+  update app.login_locks set fails = case when n >= 3 then 0 else n end,
+    locked_until = case when n >= 3 then now() + interval '5 minutes' end, seen_at = now() where login = k;
+  if n >= 3 then return json_build_object('ok', false, 'wait', 300); end if;
+  return json_build_object('ok', false, 'left', 3 - n);
+end $$;
+revoke all on function public.sign_in_check(text, text) from public;
+grant execute on function public.sign_in_check(text, text) to anon, authenticated;
+
+-- a new password from the school office also opens a locked name
+create or replace function public.clear_login_lock(p_user uuid) returns void language sql security definer set search_path = '' as $$
+  delete from app.login_locks where login in (
+    select lower(u.email) from auth.users u where u.id = p_user
+    union select lower(p.username) from public.profiles p where p.id = p_user)
+$$;
+revoke all on function public.clear_login_lock(uuid) from public, anon, authenticated;
+grant execute on function public.clear_login_lock(uuid) to service_role;
+
+-- the schools to choose from on the front page: names and badges only
+create or replace function public.school_list() returns json language sql stable security definer set search_path = '' as $$
+  select coalesce(json_agg(json_build_object('id', s.id, 'code', s.code, 'name', s.name, 'tagline', s.tagline, 'logo', s.logo, 'logo_emoji', s.logo_emoji)
+    order by (s.id not in ('kv', 'sun', 'star')), s.created_at, s.name), '[]'::json)
+  from public.school s where s.active
+$$;
+revoke all on function public.school_list() from public;
+grant execute on function public.school_list() to anon, authenticated;

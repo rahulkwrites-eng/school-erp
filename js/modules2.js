@@ -15,7 +15,8 @@
       let [y, m] = start.split('-').map(Number);
       return Array.from({ length: 12 }, () => { const x = y + '-' + U.pad(m); if (++m > 12) { m = 1; y++; } return x; });
     }))].sort();
-    let month = months.includes(U.today().slice(0, 7)) ? U.today().slice(0, 7) : months[months.length - 1];
+    const past = DB.pastYear();
+    let month = past ? String(past.start_date).slice(0, 7) : months.includes(U.today().slice(0, 7)) ? U.today().slice(0, 7) : months[months.length - 1];
     const box = h('div', { class: 'stack' });
     function draw() {
       const [yy, mm] = month.split('-').map(Number);
@@ -166,18 +167,103 @@
         ibtn('🔗', t('shareLink'), () => share(s)),
         ibtn(s.active === false ? '✅' : '🚫', s.active === false ? t('enable') : t('disable'), () => toggle(s))))));
     shell(root, { title: t('schools'), icon: '🏘️', body: h('div', { class: 'stack' },
-      btn('➕', t('addNew', { what: t('school') }), add, 'primary big', { id: 'addSchool' }), rows) });
+      btn('➕', t('addNew', { what: t('school') }), add, 'primary big', { id: 'addSchool' }), rows,
+      DB.cloud() ? g.Access.samplesPanel(() => M.schools(root)) : null) });
+    if (g.App.wantNewSchool) { g.App.wantNewSchool = false; add(); }
   };
 
   /* ---------- reports ---------- */
-  function bars(items, fmt) {
-    const max = Math.max(1, ...items.map(i => i.value));
-    return h('div', { class: 'bars' }, items.map(i => h('div', { class: 'bar' }, h('span', { class: 'lbl' }, i.label), h('span', { class: 'track' }, (() => { const fill = h('i'); fill.style.width = Math.round(i.value * 100 / max) + '%'; return fill; })()), h('b', null, fmt ? fmt(i.value) : i.value))));
+  function bars(items, fmt, top) {
+    const max = top || Math.max(1, ...items.map(i => i.value));
+    return h('div', { class: 'bars' }, items.map(i => h('div', { class: 'bar' }, h('span', { class: 'lbl' }, i.label), h('span', { class: 'track' }, (() => { const fill = h('i'); fill.style.width = Math.round(i.value * 100 / max) + '%'; return fill; })()), h('b', null, i.text !== undefined ? i.text : fmt ? fmt(i.value) : i.value))));
   }
+
+  /* ---------- the home screen: what is going on ---------- */
+  const dayAfter = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return U.ymd(new Date(y, m - 1, d + n)); };
+  const EVENT_ICON = { holiday: '🏖️', exam: '📝' };
+
+  /* events and exams from today on, the nearest first */
+  function comingUp(today, family) {
+    const list = [];
+    if (can('events', 'r')) {
+      for (const e of DB.live('events')) {
+        if ((e.end_date || e.date) >= today) list.push({ date: e.date, end: e.end_date, icon: EVENT_ICON[e.kind] || '🎉', label: tv(e.title), route: 'do-calendar' });
+      }
+    }
+    if (can('exam_schedule', 'r')) {
+      const exams = new Map();
+      const rows = Sc.scoped('exam_schedule', DB.live('exam_schedule')).filter(x => x.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+      for (const x of rows) {
+        const type = DB.get('exam_types', x.exam_type_id) || {};
+        /* a family sees each paper of its own child; the school sees when each exam starts */
+        const key = family ? x.exam_type_id + '|' + x.subject_id + '|' + x.date : x.exam_type_id;
+        if (!exams.has(key)) exams.set(key, { date: x.date, icon: '📝', label: tv(type.name || '') + (family ? ' · ' + tv((DB.get('subjects', x.subject_id) || {}).name || '') : ''), route: 'list-exam_schedule' });
+      }
+      list.push(...exams.values());
+    }
+    return list.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5);
+  }
+
+  /* who has a birthday in the next seven days; only the day and month are shown */
+  function birthdays(today) {
+    const days = Array.from({ length: 7 }, (_, i) => dayAfter(today, i).slice(5));
+    const list = [];
+    const add = (entity, p, sub, open) => {
+      const at = p.dob ? days.indexOf(String(p.dob).slice(5, 10)) : -1;
+      if (at >= 0) list.push({ at, person: p, sub: sub + ' · ' + g.I18N.date(dayAfter(today, at), true), open });
+    };
+    for (const s of Sc.scoped('students', DB.live('students'))) add('students', s, t('class') + ' ' + M.sectionName(s.section_id), () => g.App.go('student-' + s.id));
+    for (const s of Sc.scoped('staff', DB.live('staff'))) add('staff', s, title('designations', DB.get('designations', s.designation_id)), () => Sc.detail('staff', s, () => {}));
+    return list.sort((a, b) => a.at - b.at || a.person.name.localeCompare(b.person.name));
+  }
+
+  M.widgets = function () {
+    const r = role(), family = r === 'parent' || r === 'student';
+    const today = U.today();
+    const card = (ic, key, body) => h('section', { class: 'panel widget ' + key }, h('h3', null, icon(ic), ' ', t(key)), body);
+    const line = (face, label, sub, onclick, extra) => h('button', Object.assign({ type: 'button', class: 'row', onclick: () => { beep('click'); onclick(); } }, extra || {}),
+      face, h('span', { class: 'grow' }, h('strong', null, label), h('small', null, sub)), h('span', { class: 'go', 'aria-hidden': 'true' }, '›'));
+    const cards = [];
+
+    if (isBoss() || r === 'staff') {
+      const pays = DB.all('payments').filter(p => !p.cancelled && String(p.date) <= today);
+      const months = [...new Set(pays.map(p => String(p.date).slice(0, 7)))].sort().slice(-6);
+      cards.push(card('💰', 'feesChart', months.length
+        ? bars(months.map(m => ({ label: g.I18N.monthName(m), value: pays.filter(p => String(p.date).startsWith(m)).reduce((n, p) => n + Number(p.amount), 0) })), money)
+        : empty(t('nothingYet'))));
+    }
+
+    const sections = M.sections();
+    if (!family && can('student_attendance', 'r') && sections.length) {
+      const sectionOf = new Map(DB.live('students').map(s => [s.id, s.section_id]));
+      const marked = Sc.scoped('student_attendance', DB.where('student_attendance', { date: today }));
+      cards.push(card('🙋', 'attendanceToday', marked.length ? bars(sections.map(s => {
+        const a = C.attendance(marked.filter(x => sectionOf.get(x.student_id) === s.id));
+        return { label: title('sections', s), value: a.total ? a.percent : 0, text: a.total ? a.percent + '%' : '—' };
+      }), null, 100) : empty(t('nothingYet'))));
+    }
+
+    const soon = comingUp(today, family);
+    if (soon.length || !family) {
+      cards.push(card('📆', 'comingUp', soon.length ? h('div', { class: 'rows' }, soon.map(x => line(
+        h('span', { class: 'avatar', 'aria-hidden': 'true' }, x.icon), x.label,
+        g.I18N.date(x.date, true) + (x.end && x.end !== x.date ? ' – ' + g.I18N.date(x.end, true) : ''),
+        () => g.App.go(x.route)))) : empty(t('nothingYet'))));
+    }
+
+    if (isBoss() || r === 'staff' || r === 'teacher') {
+      const born = birthdays(today);
+      cards.push(card('🎂', 'birthdays', born.length ? h('div', { class: 'rows' }, born.slice(0, 6).map(x => line(
+        avatar(x.person, x.at ? '🎂' : '🥳'), x.person.name, x.sub, x.open, { 'data-born': x.person.id }))) : empty(t('nothingYet'))));
+    }
+
+    return cards.length ? h('div', { class: 'widgets' }, cards) : null;
+  };
+
   M.reports = function (root) {
     const years = M.years();
-    const running = DB.year();
-    let year = running || { id: undefined, start_date: '0000', end_date: '9999' };
+    const running = DB.current();
+    let year = DB.year() || { id: undefined, start_date: '0000', end_date: '9999' };
     const box = h('div', { class: 'stack' });
     const card = (ic, label, body) => h('section', { class: 'panel report' }, h('h3', null, icon(ic), ' ', label), body);
     function draw() {
@@ -198,7 +284,7 @@
         const pays = DB.all('payments').filter(p => !p.cancelled && within(p.date));
         const months = [...new Set(pays.map(p => p.date.slice(0, 7)))].sort().slice(-9);
         box.append(card('💰', t('collection') + ' · ' + money(pays.reduce((n, p) => n + Number(p.amount), 0)), months.length ? bars(months.map(m => ({ label: g.I18N.monthName(m), value: pays.filter(p => p.date.startsWith(m)).reduce((n, p) => n + Number(p.amount), 0) })), money) : empty(t('empty'))));
-        if (now) {
+        if (now && !DB.pastYear()) {
           const due = students.map(s => ({ s, b: M.ledgerOf(s).balance })).filter(x => x.b > 0).sort((a, b) => b.b - a.b);
           box.append(card('📋', t('dueList') + ' (' + due.length + ')', h('div', null, bars(due.slice(0, 5).map(x => ({ label: x.s.name, value: x.b })), money), btn('🖨️', t('printList'), () => g.Print.dues(), 'soft'))));
         }
@@ -277,7 +363,7 @@
     const body = h('div', { class: 'stack' },
       h('section', { class: 'panel' }, h('h3', null, '🎨 ' + t('look')), g.App.controls()),
       h('section', { class: 'panel' }, h('h3', null, '🔐 ' + t('security')), idle, h('p', null, t('securityText'))),
-      h('section', { class: 'panel' }, h('h3', null, '🎭 ' + t('modeSwitch')),
+      g.Remote.configured() ? null : h('section', { class: 'panel' }, h('h3', null, '🎭 ' + t('modeSwitch')),
         h('div', { class: 'actions start' }, DB.demo
           ? [btn('🏫', t('modeReal'), () => g.App.switchMode('real'), 'primary'), btn('♻️', t('resetDemo'), () => g.App.resetDemo(), 'soft')]
           : btn('🎭', t('seeDemo'), () => g.App.switchMode('demo'), 'soft'))),
@@ -311,7 +397,7 @@
     const counts = Object.entries(DB.backup().tables).map(([k, v]) => h('li', null, icon(S.E[k].icon), ' ', t(S.E[k].label) + ': ' + v.length));
     shell(root, { title: t('backup'), icon: '💾', hint: t('hintBackup'), body: h('div', { class: 'stack' },
       btn('⬇️', t('downloadBackup'), () => g.Print.download('school-backup-' + String(DB.school().code || '').replace(/[^A-Za-z0-9]/g, '') + '-' + U.today() + '.json', JSON.stringify(DB.backup())), 'primary big', { id: 'backupBtn' }),
-      h('label', { class: 'btn soft big up', for: 'restoreFile' }, icon('⬆️'), h('span', null, t('restore'))), file,
+      DB.pastYear() ? null : [h('label', { class: 'btn soft big up', for: 'restoreFile' }, icon('⬆️'), h('span', null, t('restore'))), file],
       h('p', { class: 'note warn' }, '🔒 ' + t('backupPrivate')),
       h('ul', { class: 'refs' }, counts)) });
   };
@@ -330,7 +416,8 @@
 
   /* ---------- help ---------- */
   M.help = function (root) {
-    const items = [['🌱', 'q_setup', 'a_setup'], ['➕', 'q_add', 'a_add'], ['🗑️', 'q_delete', 'a_delete'], ['💰', 'q_fee', 'a_fee'], ['💬', 'q_wa', 'a_wa'], ['💻', 'q_db', 'a_db'], ['🔑', 'q_pass', 'a_pass']];
+    const online = g.Remote.configured(); /* with a database there is nothing left to connect */
+    const items = [['🌱', 'q_setup', online ? 'a_setupOnline' : 'a_setup'], ['➕', 'q_add', 'a_add'], ['🗑️', 'q_delete', 'a_delete'], ['💰', 'q_fee', 'a_fee'], ['💬', 'q_wa', 'a_wa'], online ? null : ['💻', 'q_db', 'a_db'], ['🔑', 'q_pass', 'a_pass']].filter(Boolean);
     shell(root, { title: t('help'), icon: '❓', body: h('div', { class: 'stack' }, items.map(([i, q, a]) => h('details', { class: 'panel' },
       h('summary', null, icon(i), ' ', t(q)), h('p', null, t(a)), ibtn('🔊', t('readAloud'), () => speak(t(q) + '. ' + t(a)))))) });
   };

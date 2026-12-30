@@ -642,6 +642,7 @@
   const PATTERN = {
     name: '^[\\p{L}\\p{M}][\\p{L}\\p{M} .\'-]{1,59}$',
     username: '^[A-Za-z0-9_.]{4,20}$',
+    login: '^([A-Za-z0-9_.]{4,20}|[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,})$',
     code: '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$',
     mobile: '^[6-9][0-9]{9}$',
     email: '^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$',
@@ -657,7 +658,7 @@
     time: '^[0-9]{2}:[0-9]{2}$',
     month: '^[0-9]{4}-[0-9]{2}$'
   };
-  const MAXLEN = { name: 60, text: 100, area: 500, code: 20, username: 20, mobile: 10, email: 64, int: 7, money: 11, num: 7, aadhaar4: 4, pin: 6, udise: 11, pen: 11, apaar: 12 };
+  const MAXLEN = { name: 60, text: 100, area: 500, code: 20, username: 20, login: 64, mobile: 10, email: 64, int: 7, money: 11, num: 7, aadhaar4: 4, pin: 6, udise: 11, pen: 11, apaar: 12 };
 
   function can(role, entity, action) {
     if (role === 'super_admin') return true;

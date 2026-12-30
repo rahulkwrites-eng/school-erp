@@ -27,7 +27,7 @@
   g.addEventListener('appinstalled', () => { installer = null; document.querySelectorAll('.install').forEach(el => el.remove()); });
 
   const App = {
-    SCENE, stack: [], idle: null, warned: false, linkedSchool: '',
+    SCENE, stack: [], idle: null, warned: false, linkedSchool: '', picked: '', wantNewSchool: false,
 
     canInstall() {
       const inside = (g.matchMedia && g.matchMedia('(display-mode: standalone)').matches) || g.navigator.standalone === true;
@@ -83,8 +83,9 @@
     /* the name and logo shown before anyone signs in */
     brand() { return DB.rows('school').length ? DB.school() : { name: 'Gyanodaya ERP' }; },
 
-    /* the Demo | Real switch on the pages before sign-in */
+    /* the Demo | Real switch on the pages before sign-in (only when there is no database) */
     modes() {
+      if (g.Remote && g.Remote.configured()) return document.createDocumentFragment();
       const now = DB.demo ? 'demo' : 'real';
       return h('div', { class: 'modes', role: 'group', 'aria-label': t('modeSwitch') },
         [['demo', '🎭', t('modeDemo')], ['real', '🏫', t('modeReal')]].map(([v, i, label]) =>
@@ -137,7 +138,10 @@
       const user = Auth.user;
       g.UI.closeAll();
       root.classList.remove('inapp'); /* pages with a menu add this again */
-      if (!user) {
+      if (!user && DB.cloud()) {
+        /* online there is one front page: choose the school, then sign in */
+        if (page === 'signup' || page === 'forgot') Auth[page](root); else Auth.front(root);
+      } else if (!user) {
         const pages = { signin: 1, signup: 1, forgot: 1, wizard: 1 };
         const hasSchool = DB.rows('school').length > 0;
         if (hasSchool && !DB.demo && !DB.cloud() && !DB.rows('users').length) return Auth.firstAdmin(root);
@@ -153,7 +157,13 @@
     enter() {
       this.stack = [];
       this.watchIdle();
-      if (location.hash.slice(1) === 'home') this.route(); else location.hash = 'home';
+      /* "Add a new school" on the front page leads the owner straight to it */
+      if (this.wantNewSchool && Auth.user.role !== 'super_admin') { this.wantNewSchool = false; }
+      const to = this.wantNewSchool ? 'do-schools' : 'home';
+      if (location.hash.slice(1) === to) this.route(); else location.hash = to;
+      /* say so when the login belongs to another school than the one picked */
+      if (this.picked && this.picked !== DB.sid()) toast(DB.school().name, DB.school().logo_emoji || '🏫');
+      this.picked = '';
       setTimeout(() => g.Screens.welcome(), 250);
     },
     async logout(silent) {
@@ -242,8 +252,9 @@
       } else DB.upgrade();
       /* ?school=CODE in a link picks that school (online, Remote.start has done it) */
       try { this.linkedSchool = new URLSearchParams(location.search).get('school') || ''; } catch (e) { this.linkedSchool = ''; }
-      if (this.linkedSchool && !DB.cloud()) {
-        const found = DB.rows('school').find(s => String(s.code || '').toLowerCase() === this.linkedSchool.toLowerCase());
+      if (this.linkedSchool) {
+        const list = DB.cloud() ? g.Remote.schools() : DB.rows('school');
+        const found = list.find(s => String(s.code || '').toLowerCase() === this.linkedSchool.toLowerCase());
         if (found) DB.setSchool(found.id);
       }
       await Auth.resume();

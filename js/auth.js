@@ -106,6 +106,41 @@
     g.App.enter();
   }
 
+  /* ---------- the front page when the records are online ---------- */
+  const SAMPLES = ['kv', 'sun', 'star'];
+  const full = {}; /* school id -> its photo, phone and address, fetched once */
+  const choices = () => (g.Remote.schools().length ? g.Remote.schools() : DB.rows('school').slice());
+  /* the school used last on this device; a new visitor starts at the school's own one */
+  function pickedSchool() {
+    const list = choices();
+    return list.find(s => s.id === DB.meta('sid', '')) || list.find(s => !SAMPLES.includes(s.id)) || list[0] || null;
+  }
+  /* put a school on screen before anyone signs in; paint() runs again when its photo arrives */
+  function showSchool(school, paint) {
+    DB.setSchool(school.id);
+    DB.cache.school = [Object.assign({}, school, full[school.id])];
+    paint();
+    if (full[school.id] || !school.code) return;
+    g.Remote.findSchool(school.code).then(found => {
+      if (!found) return;
+      full[school.id] = found;
+      if (!DB.remote && DB.sid() === school.id) { DB.cache.school = [Object.assign({}, school, found)]; paint(); }
+    }, () => { /* offline: the name and badge are enough */ });
+  }
+  function signInProblem(e, hearts) {
+    if (e.code === 'locked') {
+      beep('lock');
+      hearts.textContent = '🔒';
+      return tell('🔒', t('lockedTitle'), t('lockedText', { n: Math.max(1, Math.ceil((e.wait || 300) / 60)) }), 'shake');
+    }
+    if (e.code === 'waiting') return tell('⏳', t('waitTitle'), t('waitText'));
+    if (e.code === 'unconfirmed') return tell('📬', t('checkEmail'), t('confirmEmail'));
+    if (e.code !== 'wrong') return oops(t('oops'), e.code === 'network' ? t('errNetwork') : e.message || t('errInvalid'));
+    if (e.left === undefined) return oops(t('wrongTitle'));
+    hearts.textContent = '❤️'.repeat(e.left) + '🤍'.repeat(Math.max(0, MAX_TRIES - e.left));
+    oops(t('wrongTitle'), t('triesLeft', { n: e.left }));
+  }
+
   /* ---------- which school a login belongs to ---------- */
   const isOwner = u => u.role === 'super_admin';
   const schoolOff = u => !isOwner(u) && !!u.school_id && (DB.get('school', u.school_id) || {}).active === false;
@@ -182,10 +217,74 @@
         g.App.footer());
     },
 
+    /* the records are online: choose the school, then sign in (with a username or an e-mail) */
+    front(root) {
+      const list = choices();
+      let school = pickedSchool();
+      const hero = h('section', { class: 'hero' });
+      const hearts = h('div', { class: 'hearts', 'aria-live': 'polite' });
+      const paint = () => {
+        const s = DB.rows('school')[0] || { name: 'Gyanodaya ERP' };
+        clear(hero).append(
+          s.photo ? h('img', { class: 'school-photo', src: s.photo, alt: t('schoolPhoto') }) : h('div', { class: 'sky', svg: g.App.SCENE }),
+          g.App.logo(s, 'big'), h('h1', null, s.name), h('p', { class: 'tag' }, s.tagline ? tv(s.tagline) : t('tagline')));
+      };
+      const select = h('select', { id: 'schoolSel', onchange: () => choose(select.value) },
+        list.map(s => h('option', { value: s.id }, (s.logo_emoji || '🏫') + ' ' + s.name)),
+        h('option', { value: '+' }, '➕ ' + t('addSchoolNew')));
+      function choose(id) {
+        beep('pop');
+        if (id === '+') {
+          g.App.wantNewSchool = true;
+          if (school) select.value = school.id;
+          return tell('🏫', t('addSchoolNew'), t('addSchoolText'));
+        }
+        g.App.wantNewSchool = false;
+        school = list.find(s => s.id === id);
+        hearts.textContent = '';
+        showSchool(school, paint);
+      }
+      const f = form([
+        { n: 'username', type: 'login', l: 'usernameOrEmail', r: 1 },
+        { n: 'password', type: 'password', r: 1 },
+        { n: 'captcha', type: 'captcha', l: 'captcha', r: 1 }
+      ], {}, { isNew: true });
+      const go = btn('🚀', t('signIn'), () => submit(), 'primary big', { id: 'signinBtn' });
+      f.onchange = ok => { go.disabled = !ok; };
+      f.onenter = () => submit();
+      async function submit() {
+        const v = f.values();
+        if (!f.captcha.check()) { f.captcha.draw(); f.refresh(); f.setError('captcha', t('errCaptcha')); beep('err'); return; }
+        go.disabled = true;
+        g.App.picked = school ? school.id : '';
+        try {
+          Auth.remember(await g.Remote.signIn(v.username, v.password));
+          beep('ok');
+          return g.App.enter();
+        } catch (e) {
+          if (school) showSchool(school, paint); /* a half-made sign-in leaves nothing behind */
+          f.captcha.draw(); f.refresh();
+          signInProblem(e, hearts);
+        }
+      }
+      clear(root).append(g.App.controls(),
+        h('div', { class: 'front' }, hero,
+          h('section', { class: 'card' },
+            list.length ? h('div', { class: 'fld always' }, h('div', { class: 'box' }, select, h('label', { for: 'schoolSel' }, t('chooseSchool'))))
+              : g.Remote.listed() ? null : h('div', { class: 'note warn' }, t('errNetwork'), ' ', btn('🔄', t('retry'), () => g.location.reload(), 'soft')),
+            guide(t('guideFront'), '🐵'), f.el, hearts, h('div', { class: 'actions' }, go),
+            h('div', { class: 'links' },
+              btn('🆘', t('forgot'), () => g.App.go('forgot'), 'link'),
+              btn('📝', t('signUp'), () => g.App.go('signup'), 'link')))),
+        g.App.footer());
+      if (school) { select.value = school.id; showSchool(school, paint); } else paint();
+      /* a phone's keyboard would hide the school box, so only wide screens start in the first box */
+      if (g.matchMedia && g.matchMedia('(min-width: 760px)').matches) setTimeout(() => f.first() && f.first().focus(), 50);
+    },
+
     signin(root) {
-      const live = DB.cloud();
       const fields = [
-        { n: 'username', type: live ? 'email' : 'username', l: live ? 'email' : 'username', r: 1 },
+        { n: 'username', type: 'username', r: 1 },
         { n: 'password', type: 'password', r: 1 },
         { n: 'captcha', type: 'captcha', l: 'captcha', r: 1 }
       ];
@@ -203,18 +302,12 @@
         if (l.until > Date.now()) return locked(l);
         go.disabled = true;
         let user = null, why = 'wrong';
-        try {
-          if (live) {
-            user = await g.Remote.signIn(name, v.password);
-          } else {
-            const u = DB.rows('users').find(x => x.username.toLowerCase() === name.toLowerCase());
-            if (u && await matches(u, v.password)) {
-              if (u.status !== 'active' || u.active === false) why = 'waiting';
-              else if (schoolOff(u)) why = 'schoolOff';
-              else user = u;
-            }
-          }
-        } catch (e) { why = e.code || 'wrong'; }
+        const u = DB.rows('users').find(x => x.username.toLowerCase() === name.toLowerCase());
+        if (u && await matches(u, v.password)) {
+          if (u.status !== 'active' || u.active === false) why = 'waiting';
+          else if (schoolOff(u)) why = 'schoolOff';
+          else user = u;
+        }
         if (user) {
           setLock(name, null);
           Auth.remember(user);
@@ -225,8 +318,6 @@
         f.captcha.draw(); f.refresh();
         if (why === 'waiting') return tell('⏳', t('waitTitle'), t('waitText'));
         if (why === 'schoolOff') return tell('🏫', t('schoolOff'), t('schoolOffText'));
-        if (why === 'network') return oops(t('oops'), t('errNetwork'));
-        if (why === 'unconfirmed') return tell('📬', t('checkEmail'), t('confirmEmail'));
         const after = fail(name);
         if (after.until > Date.now()) return locked(after);
         const left = MAX_TRIES - after.fails;
@@ -250,8 +341,9 @@
 
     signup(root) {
       const live = DB.cloud();
-      /* with several schools the new person says which one, by its code */
-      const many = live ? g.Remote.schoolCount() > 1 : DB.rows('school').length > 1;
+      /* online the front page has already said which school; without a database the new person says it by its code */
+      const chosen = live ? pickedSchool() : null;
+      const many = !live && DB.rows('school').length > 1;
       const linked = g.App.linkedSchool;
       const fields = [
         many ? { n: 'code', type: 'code', l: 'schoolCode', r: 1, max: 12 } : null,
@@ -273,11 +365,10 @@
         if (!f.captcha.check()) { f.captcha.draw(); f.refresh(); f.setError('captcha', t('errCaptcha')); beep('err'); return; }
         go.disabled = true;
         let ready = false;
-        const code = String(v.code || linked || '').trim();
+        const code = String((live ? (chosen && chosen.code) : v.code) || linked || '').trim();
         const wrongCode = () => { go.disabled = false; f.setError('code', t('errSchoolCode')); beep('err'); };
         try {
           if (live) {
-            if (many && !(await g.Remote.findSchool(code))) return wrongCode();
             ready = await g.Remote.signUp(v.email, v.password, Object.assign({ name: v.name, mobile: v.mobile, wanted: v.role }, code ? { school: code } : {}));
           } else {
             const school = many ? DB.rows('school').find(s => s.active !== false && String(s.code || '').toLowerCase() === code.toLowerCase()) : DB.rows('school')[0];
@@ -290,7 +381,10 @@
           g.App.go('signin');
         } catch (e) { go.disabled = false; oops(t('oops'), e.code === 'network' ? t('errNetwork') : (e.message || t('errInvalid'))); }
       }
-      clear(root).append(g.App.controls(), g.App.modes(), g.App.authCard(t('signUp'), '📝', guide(t('guideSignup'), '🐵'), f.el, h('div', { class: 'actions' }, go)));
+      if (chosen) showSchool(chosen, () => {});
+      clear(root).append(g.App.controls(), g.App.modes(), g.App.authCard(t('signUp'), '📝', guide(t('guideSignup'), '🐵'),
+        chosen ? h('p', { class: 'note' }, (chosen.logo_emoji || '🏫') + ' ' + chosen.name) : null,
+        f.el, h('div', { class: 'actions' }, go)));
       setTimeout(() => f.first() && f.first().focus(), 50);
     },
 
@@ -307,7 +401,7 @@
           try { await g.Remote.recover(f.values().email); await tell('📬', t('checkEmail')); g.App.go('signin'); } catch (e) { oops(t('oops'), t('errNetwork')); }
         }, 'primary');
         f.onchange = ok => { go.disabled = !ok; };
-        body.append(f.el, h('div', { class: 'actions' }, go));
+        body.append(h('p', { class: 'note' }, '💡 ' + t('forgotNote')), f.el, h('div', { class: 'actions' }, go));
         return;
       }
       let mode = '';

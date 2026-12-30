@@ -2,3 +2,5 @@
 # Meta calls the WhatsApp function without a login, so the function checks Meta's signature itself.
 [functions.whatsapp]
 verify_jwt = false
+[functions.office]
+verify_jwt = false

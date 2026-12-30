@@ -74,7 +74,9 @@
   const addDays = (iso, n) => { const x = new Date(iso + 'T00:00'); x.setDate(x.getDate() + n); return U.ymd(x); };
   const picture = text => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#eef0fb"/><text x="160" y="80" font-size="48" text-anchor="middle">📄</text><text x="160" y="125" font-size="18" text-anchor="middle" fill="#1f2140">' + text + '</text><text x="160" y="170" font-size="26" text-anchor="middle" fill="#c0262d">SAMPLE ONLY</text></svg>');
 
-  function build(spec, index, today) {
+  /* opts.history also marks some attendance in earlier years. Only the real database asks for it:
+     it is far too much to keep inside a browser. */
+  function build(spec, index, today, opts) {
     const rnd = random(spec.seed);
     const pick = list => list[Math.floor(rnd() * list.length)];
     const P = spec.id + '-';
@@ -361,6 +363,20 @@
     }
     T.audit_log = [];
 
+    /* ---------- twelve school days in December of each earlier year ---------- */
+    if (opts && opts.history) {
+      const again = random(spec.seed + 1009); /* its own numbers, so everything above stays the same */
+      for (const y of years) {
+        if (y === curY) continue;
+        const days = [];
+        for (let d = y + '-12-01'; days.length < 12; d = addDays(d, 1)) if (new Date(d + 'T00:00').getDay() !== 0 && !holidays.has(d)) days.push(d);
+        for (const d of days) {
+          for (const p of pupils) if (yearsOf(p).includes(y)) { const x = again(), usual = p.n % 23 === 0 ? 0.72 : 0.93; add('student_attendance', { id: P + 'a' + p.n + '_' + d, student_id: p.row.id, date: d, status: x < usual ? 'P' : x < 0.96 ? 'A' : x < 0.985 ? 'L' : 'H' }); }
+          for (const s of staff) if (s.row.join_date <= d && (!s.left || y < s.left)) { const x = again(); add('staff_attendance', { id: P + 'b' + s.row.id + d, staff_id: s.row.id, date: d, status: x < 0.94 ? 'P' : x < 0.97 ? 'L' : 'A' }); }
+        }
+      }
+    }
+
     /* ---------- the school and its logins ---------- */
     const school = { id: spec.id, name: spec.name, code: spec.code, tagline: spec.tagline, logo_emoji: spec.emoji, board: spec.board, udise: '00000000000', affiliation: '0000000',
       principal: byDesignation('Principal').row.name, phone: spec.phone, email: 'office@' + spec.mail + '.example.com', address: spec.street + ', ' + spec.city, pincode: spec.pincode, whatsapp: spec.phone, active: true, created_at: stamp };
@@ -390,5 +406,5 @@
     return out;
   }
 
-  g.Demo = { make, VERSION, PASSWORD, SCHOOLS };
+  g.Demo = { make, build, VERSION, PASSWORD, SCHOOLS }; /* build: one school, used by the server too */
 })(typeof globalThis !== 'undefined' ? globalThis : this);

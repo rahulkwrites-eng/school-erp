@@ -49,10 +49,13 @@
     ledger: s => C.ledger({ student: s, classId: classOf(s), session: currentSession(), heads: DB.all('fee_heads'), structure: DB.all('fee_structure'),
       payments: DB.all('payments'), concessions: DB.all('concessions'), certificates: DB.all('certificates'), route: DB.get('routes', s.route_id), today: U.today() }),
     attendance: (id, month) => {
-      const y = currentSession() || {};
-      /* without a month: this school year */
+      const y = DB.year() || {};
+      /* without a month: the school year on screen */
       return C.attendance(DB.where('student_attendance', { student_id: id }).filter(r => month ? r.date.startsWith(month) : (!y.start_date || (r.date >= y.start_date && r.date <= y.end_date))));
-    }
+    },
+    /* one child's receipts of one school year, newest first */
+    receiptsIn: (id, y) => DB.where('payments', { student_id: id }).filter(p => !p.cancelled && Sc.inYear('payments', p, y)).sort((a, b) => String(b.date).localeCompare(a.date)),
+    paidIn: (id, y) => Fees.receiptsIn(id, y).reduce((n, p) => n + Number(p.amount), 0)
   };
 
   /* In the demo the numbers are made up, so WhatsApp opens without a number. */
@@ -94,7 +97,10 @@
       clear(chips);
       if (s.active === false) chips.append(h('span', { class: 'chip off' }, '🚫 ' + t('disabled')));
       if (can('student_attendance', 'r') && Fees.attendance(id).total) chips.append(h('span', { class: 'chip ok' }, '🙋 ' + Fees.attendance(id).percent + '%'));
-      if (can('payments', 'r')) { const l = Fees.ledger(s); chips.append(h('span', { class: 'chip ' + (l.balance > 0 ? 'warn' : 'ok') }, l.balance > 0 ? '💰 ' + money(l.balance) : '✅ ' + t('paid'))); }
+      if (can('payments', 'r')) {
+        const past = DB.pastYear(), l = past ? null : Fees.ledger(s);
+        chips.append(past ? h('span', { class: 'chip' }, '💰 ' + money(Fees.paidIn(id, past))) : h('span', { class: 'chip ' + (l.balance > 0 ? 'warn' : 'ok') }, l.balance > 0 ? '💰 ' + money(l.balance) : '✅ ' + t('paid')));
+      }
       clear(panel).append(views[current]());
     }
 
@@ -112,8 +118,9 @@
             btn('🪪', t('idCard'), () => g.Print.idCards([s]), 'soft')));
       },
       attendance() {
-        const all = DB.where('student_attendance', { student_id: id });
-        const months = [...new Set(all.map(r => r.date.slice(0, 7)).concat(U.today().slice(0, 7)))].sort().reverse();
+        const past = DB.pastYear();
+        const all = DB.where('student_attendance', { student_id: id }).filter(r => !past || Sc.inYear('student_attendance', r, past));
+        const months = [...new Set(all.map(r => r.date.slice(0, 7)).concat((past ? String(past.start_date) : U.today()).slice(0, 7)))].sort().reverse();
         const box = h('div');
         let month = months[0];
         const draw = () => {
@@ -139,7 +146,7 @@
         const had = markedYears(id);
         if (!had.length) return empty(t('noMarks'));
         const box = h('div'), examBox = h('div');
-        let year = had[0].id, exam;
+        let year = had.some(y => y.id === yearId()) ? yearId() : had[0].id, exam;
         const draw = () => clear(box).append(g.Print.resultTable(s, exam, year));
         const exams = () => {
           const list = markedExams(year, id);
@@ -258,6 +265,7 @@
   function attendance(root) {
     if (!can('student_attendance', 'c')) {
       if (['parent', 'student'].includes(role())) return childChooser(root, 'attendance', t('studentAttendance'), '🙋');
+      if (DB.pastYear()) return pastAttendance(root, DB.pastYear());
       return reportsView(root, 'attendance');
     }
     const group = defaultSection();
@@ -269,9 +277,43 @@
     });
   }
 
+  /* an earlier year: how often each child came, to look at only */
+  function pastAttendance(root, past) {
+    const days = new Map();
+    for (const r of Sc.scoped('student_attendance', DB.all('student_attendance'))) {
+      if (!Sc.inYear('student_attendance', r, past)) continue;
+      if (!days.has(r.student_id)) days.set(r.student_id, []);
+      days.get(r.student_id).push(r);
+    }
+    const came = DB.all('students').filter(p => days.has(p.id)).sort((a, b) => a.name.localeCompare(b.name));
+    /* their class of that year is written on their marks; today's class is the fallback */
+    const then = new Map(DB.where('marks', { session_id: past.id }).filter(m => m.section_id).map(m => [m.student_id, m.section_id]));
+    const sectionOf = p => then.get(p.id) || p.section_id;
+    let section = came.some(p => sectionOf(p) === defaultSection()) ? defaultSection() : '';
+    const box = h('div', { class: 'rows' });
+    function draw() {
+      const people = came.filter(p => !section || sectionOf(p) === section);
+      clear(box).append(...people.map(p => h('button', { type: 'button', class: 'row', onclick: () => { beep('click'); g.App.go('student-' + p.id + '-attendance'); } },
+        avatar(p, '🧒'), h('span', { class: 'grow' }, h('strong', null, p.name), h('small', null, sectionName(sectionOf(p)))), h('span', { class: 'chip ok' }, C.attendance(days.get(p.id)).percent + '%'))));
+      if (!people.length) box.append(empty(t('empty')));
+    }
+    draw();
+    shell(root, { title: t('studentAttendance'), icon: '🙋', body: h('div', { class: 'stack' },
+      h('div', { class: 'tools' }, picker('pastSection', t('class'), [['', t('allClasses')]].concat(sections().map(s => [s.id, title('sections', s)])), section, v => { section = v; draw(); })), box) });
+  }
+
   function staffatt(root) {
     if (!can('staff_attendance', 'c')) {
-      const own = DB.where('staff_attendance', { staff_id: Auth.user.staff_id }).sort((a, b) => b.date.localeCompare(a.date));
+      const past = DB.pastYear();
+      if (past && isBoss()) {
+        /* an earlier year: each person's attendance */
+        const days = new Map();
+        for (const r of DB.all('staff_attendance')) if (Sc.inYear('staff_attendance', r, past)) { if (!days.has(r.staff_id)) days.set(r.staff_id, []); days.get(r.staff_id).push(r); }
+        const people = DB.all('staff').filter(p => days.has(p.id)).sort((a, b) => a.name.localeCompare(b.name));
+        return shell(root, { title: t('staffAttendance'), icon: '🕘', body: people.length ? h('div', { class: 'rows' }, people.map(p => h('div', { class: 'row static' }, avatar(p, '🧑‍🏫'),
+          h('span', { class: 'grow' }, h('strong', null, p.name), h('small', null, show('staff', 'designation_id', p))), h('span', { class: 'chip ok' }, C.attendance(days.get(p.id)).percent + '%')))) : empty(t('empty')) });
+      }
+      const own = DB.where('staff_attendance', { staff_id: Auth.user.staff_id }).filter(r => !past || Sc.inYear('staff_attendance', r, past)).sort((a, b) => b.date.localeCompare(a.date));
       const stats = C.attendance(own);
       return shell(root, { title: t('staffAttendance'), icon: '🕘', body: h('div', { class: 'stack' },
         h('div', { class: 'stats' }, h('div', { class: 'stat' }, icon('📊'), h('strong', null, stats.percent + '%'), h('span', null, t('percent')))),
@@ -490,6 +532,15 @@
 
   /* ---------- fees ---------- */
   function feeView(s, repaint) {
+    const past = DB.pastYear();
+    if (past) {
+      /* an earlier year: what was received then */
+      const list = Fees.receiptsIn(s.id, past);
+      return h('div', { class: 'stack' },
+        h('dl', { class: 'sum' }, h('div', { class: 'paid' }, h('dt', null, t('paid')), h('dd', null, money(Fees.paidIn(s.id, past))))),
+        h('h3', null, '🧾 ' + t('receipts') + ' · ' + past.name),
+        list.length ? h('div', { class: 'rows' }, list.map(p => Sc.rowCard('payments', p, () => Sc.detail('payments', p, repaint)))) : empty(t('noPayments')));
+    }
     const l = Fees.ledger(s);
     const rows = l.lines.map(x => h('tr', null, h('td', null, tv(x.head)), h('td', null, money(x.amount) + ' × ' + x.times), h('td', null, money(x.total))));
     return h('div', { class: 'stack' },
@@ -543,35 +594,48 @@
   function fees(root) {
     if (['parent', 'student'].includes(role())) return childChooser(root, 'fees', t('fees'), '💰');
     let q = '', section = '', dues = false, limit = 30;
+    const past = DB.pastYear();
     const box = h('div', { class: 'rows' });
     const totals = h('p', { class: 'count' });
+    const sum = list => list.reduce((n, x) => n + Math.max(0, x.amount), 0);
+    /* this year: what each child still owes; an earlier year: what was received from each */
+    function rows() {
+      const match = s => (!section || s.section_id === section) && (!q || (s.name + ' ' + s.adm_no).toLowerCase().includes(q));
+      if (!past) return DB.live('students').filter(match).map(s => ({ s, amount: Fees.ledger(s).balance }));
+      const paid = new Map();
+      for (const p of DB.all('payments')) if (!p.cancelled && Sc.inYear('payments', p, past)) paid.set(p.student_id, (paid.get(p.student_id) || 0) + Number(p.amount));
+      return DB.all('students').filter(s => paid.has(s.id) && match(s)).map(s => ({ s, amount: paid.get(s.id) }));
+    }
     function draw() {
-      let list = DB.live('students').filter(s => (!section || s.section_id === section) && (!q || (s.name + ' ' + s.adm_no).toLowerCase().includes(q))).map(s => ({ s, l: Fees.ledger(s) }));
-      if (dues) list = list.filter(x => x.l.balance > 0).sort((a, b) => b.l.balance - a.l.balance);
+      let list = rows();
+      if (dues) list = list.filter(x => x.amount > 0).sort((a, b) => b.amount - a.amount);
       else list.sort((a, b) => a.s.name.localeCompare(b.s.name));
-      totals.textContent = t('found', { n: list.length }) + ' · ' + t('balance') + ': ' + money(list.reduce((n, x) => n + Math.max(0, x.l.balance), 0));
+      totals.textContent = t('found', { n: list.length }) + ' · ' + t(past ? 'paid' : 'balance') + ': ' + money(sum(list));
       clear(box);
-      list.slice(0, limit).forEach(({ s, l }) => box.append(h('button', { type: 'button', class: 'row', 'data-id': s.id, onclick: () => { beep('click'); g.App.go('student-' + s.id + '-fees'); } },
+      list.slice(0, limit).forEach(({ s, amount }) => box.append(h('button', { type: 'button', class: 'row', 'data-id': s.id, onclick: () => { beep('click'); g.App.go('student-' + s.id + '-fees'); } },
         avatar(s, '🧒'), h('span', { class: 'grow' }, h('strong', null, s.name), h('small', null, sectionName(s.section_id) + ' · ' + s.adm_no)),
-        h('span', { class: 'chip ' + (l.balance > 0 ? 'warn' : 'ok') }, l.balance > 0 ? money(l.balance) : '✅ ' + t('paid')), h('span', { class: 'go', 'aria-hidden': 'true' }, '›'))));
+        h('span', { class: 'chip ' + (!past && amount > 0 ? 'warn' : 'ok') }, past || amount > 0 ? money(amount) : '✅ ' + t('paid')), h('span', { class: 'go', 'aria-hidden': 'true' }, '›'))));
       if (list.length > limit) box.append(btn('⬇️', t('showMore'), () => { limit += 30; draw(); }, 'soft wide'));
       if (!list.length) box.append(empty(t('empty')));
     }
     const search = h('input', { type: 'search', id: 'feeSearch', placeholder: t('search'), 'aria-label': t('search'), oninput: e => { q = e.target.value.trim().toLowerCase(); draw(); } });
     draw();
-    shell(root, { title: t('fees'), icon: '💰', hint: t('hintFees'), body: h('div', { class: 'stack' },
+    shell(root, { title: t('fees'), icon: '💰', hint: past ? null : t('hintFees'), body: h('div', { class: 'stack' },
       h('div', { class: 'tools' }, h('label', { class: 'pick grow' }, icon('🔍'), search), picker('feeSection', t('class'), [['', t('allClasses')]].concat(sections().map(s => [s.id, title('sections', s)])), '', v => { section = v; draw(); })),
-      h('div', { class: 'actions start' }, btn('📋', t('dueList'), e => { dues = !dues; e.currentTarget.classList.toggle('on', dues); draw(); }, 'soft', { id: 'dueBtn' }),
-        btn('🧾', t('receipts'), () => g.App.go('list-payments'), 'soft'), btn('🖨️', t('printList'), () => g.Print.dues(), 'soft')),
+      h('div', { class: 'actions start' }, past ? null : btn('📋', t('dueList'), e => { dues = !dues; e.currentTarget.classList.toggle('on', dues); draw(); }, 'soft', { id: 'dueBtn' }),
+        btn('🧾', t('receipts'), () => g.App.go('list-payments'), 'soft'), past ? null : btn('🖨️', t('printList'), () => g.Print.dues(), 'soft')),
       totals, box) });
   }
 
   /* ---------- salaries ---------- */
   function payroll(root) {
     if (!can('salaries', 'c')) {
-      const own = DB.where('salaries', { staff_id: Auth.user.staff_id }).sort((a, b) => b.month.localeCompare(a.month));
-      return shell(root, { title: t('salaries'), icon: '💵', body: own.length ? h('div', { class: 'rows' }, own.map(r => h('button', { type: 'button', class: 'row', onclick: () => g.Print.salarySlip(r) },
-        h('span', { class: 'avatar', 'aria-hidden': 'true' }, '💵'), h('span', { class: 'grow' }, h('strong', null, g.I18N.monthName(r.month)), h('small', null, g.I18N.date(r.paid_date))), h('span', { class: 'chip ok' }, money(r.net))))) : empty(t('empty')) });
+      const past = DB.pastYear(), all = !!past && isBoss(); /* the office looks back at everyone's */
+      const list = (all ? DB.all('salaries') : DB.where('salaries', { staff_id: Auth.user.staff_id })).filter(r => !past || Sc.inYear('salaries', r, past))
+        .sort((a, b) => b.month.localeCompare(a.month));
+      const who = r => (DB.get('staff', r.staff_id) || {}).name || '—';
+      return shell(root, { title: t('salaries'), icon: '💵', body: list.length ? h('div', { class: 'rows' }, list.slice(0, 200).map(r => h('button', { type: 'button', class: 'row', onclick: () => g.Print.salarySlip(r) },
+        h('span', { class: 'avatar', 'aria-hidden': 'true' }, '💵'), h('span', { class: 'grow' }, h('strong', null, all ? who(r) : g.I18N.monthName(r.month)), h('small', null, all ? g.I18N.monthName(r.month) : g.I18N.date(r.paid_date))), h('span', { class: 'chip ok' }, money(r.net))))) : empty(t('empty')) });
     }
     const now = new Date();
     const list = [];

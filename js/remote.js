@@ -11,7 +11,7 @@
   const table = t => (t === 'users' ? 'profiles' : t);
   const here = () => g.location.origin + g.location.pathname;
 
-  let session = null, publicInfo = null, afterPaint = null;
+  let session = null, publicInfo = null, schools = [], listed = false, afterPaint = null;
 
   /* The secret (service role) key opens every record to anyone who views the page source. */
   function isSecret(key) {
@@ -89,9 +89,11 @@
     }
   }
 
-  /* attendance grows fastest, so only this school year is fetched */
+  /* attendance grows fastest, so only the school year on screen is fetched */
   function since(t) {
     if (t !== 'student_attendance' && t !== 'staff_attendance') return '';
+    const past = DB.pastYear();
+    if (past) return '&date=gte.' + past.start_date + '&date=lte.' + past.end_date;
     const year = Number(U.today().slice(0, 4)) - (U.today().slice(5, 7) < '04' ? 1 : 0);
     return '&date=gte.' + year + '-04-01';
   }
@@ -149,6 +151,13 @@
     return user;
   }
 
+  /* the names to choose from on the front page; a database set up earlier may not have the list yet */
+  async function loadSchools() {
+    try { schools = (await call('/rest/v1/rpc/school_list', { method: 'POST', body: {}, anon: true })) || []; }
+    catch (e) { if (e.status !== 404) throw e; schools = []; }
+    listed = true;
+  }
+
   /* after "forgot password", the e-mail link brings the person back here */
   function askNewPassword() {
     const { form, modal, beep, celebrate } = g.UI, t = g.I18N.t;
@@ -200,7 +209,11 @@
       try { code = new URLSearchParams(g.location.search).get('school') || ''; } catch (e) { /* no address bar */ }
       publicInfo = await call('/rest/v1/rpc/school_public', { method: 'POST', body: code ? { p_code: code } : {}, anon: true });
       if (publicInfo && publicInfo.name) DB.cache.school = [Object.assign({}, publicInfo, { id: publicInfo.id || 'school' })];
+      await loadSchools();
     },
+    /* every school's name and badge, as anyone may see them before signing in */
+    schools: () => schools,
+    listed: () => listed, /* false: the database has not answered yet */
 
     async resume(saved) {
       try {
@@ -213,7 +226,20 @@
       } catch (e) { keepSession(null); return false; }
     },
 
-    async signIn(email, password) {
+    /* A username or an e-mail. The database checks it first and counts the wrong tries:
+       three lock the name for five minutes, on every device. */
+    async signIn(login, password) {
+      let check = null;
+      try { check = await call('/rest/v1/rpc/sign_in_check', { method: 'POST', body: { p_login: login, p_password: password }, anon: true }); }
+      catch (e) { if (e.status !== 404 || !String(login).includes('@')) throw e; }
+      if (check && !check.ok) {
+        const err = new Error('refused');
+        err.code = check.wait ? 'locked' : 'wrong';
+        err.wait = check.wait || 0;
+        err.left = check.left;
+        throw err;
+      }
+      const email = check ? check.email : login;
       let data;
       try { data = await call('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password }, anon: true }); }
       catch (e) { if (e.code === 'email_not_confirmed') e.code = 'unconfirmed'; else if (e.code !== 'network') e.code = 'wrong'; throw e; }
@@ -244,8 +270,22 @@
       for (const t of S.ORDER.concat(['audit_log'])) DB.cache[t] = [];
       DB.cache.school = school;
       /* schools may have been added meanwhile: the sign-up page must know whether to ask for a code */
-      try { publicInfo = await call('/rest/v1/rpc/school_public', { method: 'POST', body: {}, anon: true }); } catch (e) { /* offline: keep what we knew */ }
+      try {
+        publicInfo = await call('/rest/v1/rpc/school_public', { method: 'POST', body: {}, anon: true });
+        await loadSchools();
+      } catch (e) { /* offline: keep what we knew */ }
     },
+
+    /* work that needs the secret key is done by the "office" server function */
+    async office(body) {
+      try { return await call('/functions/v1/office', { method: 'POST', body }); }
+      catch (e) {
+        if (e.status === 404) { const err = new Error(g.I18N.t('officeOff')); err.code = 'officeOff'; throw err; }
+        throw e;
+      }
+    },
+    /* the logins of some schools (only the owner is given other schools' rows) */
+    loginsOf: ids => fetchAll('profiles', '&school_id=in.(' + ids.map(encodeURIComponent).join(',') + ')'),
 
     reload: () => loadAll(g.Auth.user),
     /* a pop-up asked for by an e-mail link: it must open after the first screen is drawn, or the screen would close it */

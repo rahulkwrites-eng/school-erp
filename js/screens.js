@@ -7,8 +7,20 @@
   const S = g.SCHEMA, DB = g.DB, U = g.U, Auth = g.Auth;
 
   const role = () => Auth.user.role;
-  const can = (e, a) => S.can(role(), e, a);
+  /* an earlier school year can only be read; logins, school years and the school profile can still be changed */
+  const ALWAYS = ['users', 'school', 'sessions'];
+  const can = (e, a) => (a === 'r' || ALWAYS.includes(e) || !DB.pastYear()) && S.can(role(), e, a);
   const isBoss = () => role() === 'admin' || role() === 'super_admin';
+
+  /* the date that says which school year a record belongs to (records without one belong to every year) */
+  const DATE_OF = { homework: 'assigned', payments: 'date', expenses: 'date', salaries: 'month', leaves: 'from_date', certificates: 'date', events: 'date', notices: 'date',
+    enquiries: 'date', visitors: 'date', issues: 'issue_date', allocations: 'from_date', stock_moves: 'date', complaints: 'created_at', student_attendance: 'date', staff_attendance: 'date' };
+  function inYear(entity, r, y) {
+    const k = DATE_OF[entity];
+    if (!k || !r[k]) return true;
+    const n = k === 'month' ? 7 : 10, d = String(r[k]).slice(0, n);
+    return d >= String(y.start_date).slice(0, n) && d <= String(y.end_date).slice(0, n);
+  }
 
   /* ---------- whose records may this person see ---------- */
   function mine() {
@@ -54,7 +66,7 @@
     act('marks', 'study', '💯', 'marks', () => can('marks', 'r')),
     act('reportcard', 'study', '📄', 'reportCard', () => can('marks', 'r')),
     ent('exam_schedule'),
-    act('promote', 'study', '🎓', 'promotion', isBoss),
+    act('promote', 'study', '🎓', 'promotion', () => isBoss() && !DB.pastYear()),
     act('fees', 'money', '💰', 'fees', () => can('payments', 'r')),
     ent('payments'), ent('concessions'), ent('expenses'),
     act('payroll', 'money', '💵', 'salaries', () => can('salaries', 'r')),
@@ -66,13 +78,13 @@
     ent('books'),
     act('library', 'services', '🔖', 'bookIssues', () => can('issues', 'r')),
     ent('vehicles'), ent('routes'), ent('rooms'), ent('allocations'), ent('items'), ent('stock_moves'),
-    act('wizard', 'masters', '🪄', 'setupWizard', () => isBoss() && !DB.live('classes').length),
+    act('wizard', 'masters', '🪄', 'setupWizard', () => isBoss() && !DB.pastYear() && !DB.live('classes').length),
     act('schools', 'masters', '🏘️', 'schools', () => role() === 'super_admin'),
     act('school', 'masters', '🏫', 'school', isBoss),
     ...['sessions', 'classes', 'sections', 'subjects', 'departments', 'designations', 'periods', 'exam_types', 'grades', 'fee_heads', 'fee_structure', 'expense_heads', 'leave_types']
       .map(n => Object.assign(ent(n, 'masters'), { show: () => isBoss() && can(n, 'r') })),
     act('reports', 'system', '📊', 'reports', () => isBoss() || role() === 'staff' || role() === 'teacher'),
-    act('whatsapp', 'system', '💬', 'whatsapp', () => true),
+    act('whatsapp', 'system', '💬', 'whatsapp', () => !DB.pastYear()),
     act('settings', 'system', '🛠️', 'settings', () => true),
     act('backup', 'system', '💾', 'backup', isBoss),
     act('audit', 'system', '🕵️', 'auditLog', isBoss),
@@ -106,25 +118,54 @@
     toast(DB.school().name, DB.school().logo_emoji || '🏫');
   }
 
+  /* ---------- which school year is on screen ---------- */
+  const shortYear = name => String(name).replace(/^20(\d\d)(\s?[-–/]\s?)(\d\d)$/, '$1$2$3');
+  /* show another school year (null = the running one); online, that year's attendance is fetched now */
+  async function openYear(id) {
+    DB.setYear(id);
+    if (DB.cloud()) {
+      const wait = modal({ icon: '⏳', title: t('loading'), noX: true });
+      try { await g.Remote.reloadTable('student_attendance'); await g.Remote.reloadTable('staff_attendance'); }
+      catch (e) { toast(t('errNetwork'), '📡'); }
+      wait.close();
+    }
+    for (const k of Object.keys(listState)) delete listState[k];
+    g.App.route();
+    if (DB.year()) toast(DB.year().name, '📅');
+  }
+  function chooseYear() {
+    const shown = DB.year(), now = DB.current();
+    const list = DB.live('sessions').slice().sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)));
+    const m = modal({ icon: '📅', title: t('changeYear'), body: h('div', { class: 'stack' },
+      h('div', { class: 'rows' }, list.map(y => h('button', { type: 'button', class: 'row', 'data-year': y.id, onclick: () => { m.close(); if (!shown || y.id !== shown.id) openYear(now && y.id === now.id ? null : y.id); } },
+        h('span', { class: 'avatar', 'aria-hidden': 'true' }, shown && y.id === shown.id ? '✅' : '📅'), h('span', { class: 'grow' }, h('strong', null, y.name), h('small', null, now && y.id === now.id ? t('is_current') : ''))))),
+      can('sessions', 'c') ? btn('➕', t('addNew', { what: t('session') }), () => { m.close(); g.App.go('list-sessions'); }, 'soft') : null) });
+  }
+
   /* ---------- page frame ---------- */
   function shell(root, o) {
     const school = DB.school();
     const name = manySchools()
       ? h('button', { type: 'button', class: 'schoolpick', id: 'schoolPick', title: t('changeSchool'), onclick: () => { beep('click'); chooseSchool(); } }, h('strong', null, school.name), icon('🔽'))
       : h('strong', null, school.name);
+    const past = DB.pastYear(), year = DB.year();
+    const yearPill = o.home && year ? h('button', { type: 'button', class: 'yearpick' + (past ? ' past' : ''), id: 'yearPick', title: t('changeYear'), 'aria-label': t('changeYear') + ': ' + year.name,
+      onclick: () => { beep('click'); chooseYear(); } }, icon('📅'), h('span', null, shortYear(year.name))) : null;
     const top = h('header', { class: 'top' },
       o.home ? g.App.logo(school, 'small') : ibtn('⬅️', t('back'), () => { beep('click'); g.App.back('home'); }, 'back'),
       h('div', { class: 'ttl' }, o.home ? name : h('h1', null, o.icon ? icon(o.icon) : null, ' ', o.title)),
+      yearPill,
       ibtn('🎨', t('look'), () => modal({ icon: '🎨', title: t('look'), body: g.App.controls() }), 'look'),
       ibtn('🚪', t('signOut'), () => g.App.logout(), 'out'));
     const here = location.hash.slice(1) || 'home';
     const tab = (r, ic, k) => h('button', { type: 'button', class: here === r ? 'on' : '', 'data-nav': r, onclick: () => { beep('click'); g.App.go(r); } }, icon(ic), h('span', null, t(k)));
-    const nav = h('nav', { class: 'bottom', 'aria-label': t('menu') }, tab('home', '🏠', 'home'), tab('search', '🔍', 'search'), tab('do-whatsapp', '💬', 'whatsapp'), tab('me', '👤', 'me'),
+    const nav = h('nav', { class: 'bottom', 'aria-label': t('menu') }, tab('home', '🏠', 'home'), tab('search', '🔍', 'search'), past ? null : tab('do-whatsapp', '💬', 'whatsapp'), tab('me', '👤', 'me'),
       /* wide screens show the groups of work in the side bar too */
       GROUPS.filter(([id]) => visible(id).length).map(([id, ic]) =>
         h('button', { type: 'button', class: 'side' + (here === 'cat-' + id ? ' on' : ''), 'data-nav': 'cat-' + id, onclick: () => { beep('click'); g.App.go('cat-' + id); } }, icon(ic), h('span', null, t('g_' + id)))));
     const demo = DB.demo ? h('div', { class: 'demobar' }, h('span', null, icon('🎭'), ' ' + t('demoBar')), btn('🏫', t('modeReal'), () => g.App.switchMode('real'), 'link')) : null;
-    const main = h('main', { class: 'page' }, demo, o.hint ? guide(o.hint) : null, o.body);
+    const banner = past ? h('div', { class: 'pastbar' }, h('span', null, icon('🕰️'), ' ' + t('pastYear', { name: past.name })), btn('↩️', t('backToNow'), () => openYear(null), 'link', { id: 'backToNow' })) : null;
+    const main = h('main', { class: 'page' }, demo, banner, o.hint ? guide(o.hint) : null, o.body);
     root.classList.add('inapp'); /* wide screens put the menu at the side */
     clear(root).append(top, main, nav);
     return main;
@@ -169,31 +210,42 @@
 
   function home(root) {
     const r = role();
-    const body = h('div', { class: 'stack' }, greeting(), ticker());
+    const past = DB.pastYear();
+    const body = h('div', { class: 'stack' }, greeting(), past ? null : ticker());
     if (r === 'parent' || r === 'student') {
       const m = mine();
       body.append(h('div', { class: 'kids' }, m.students.map(s => {
-        const a = g.Fees.attendance(s.id), f = g.Fees.ledger(s);
+        const a = g.Fees.attendance(s.id), f = past ? null : g.Fees.ledger(s);
         return h('button', { type: 'button', class: 'kid', 'data-student': s.id, onclick: () => { beep('click'); g.App.go('student-' + s.id); } },
           avatar(s, '🧒'), h('span', { class: 'grow' }, h('strong', null, s.name), h('small', null, t('class') + ' ' + title('sections', DB.get('sections', s.section_id)))),
           h('span', { class: 'chip ' + (a.percent >= 75 ? 'ok' : 'warn') }, '🙋 ' + a.percent + '%'),
-          h('span', { class: 'chip ' + (f.balance > 0 ? 'warn' : 'ok') }, f.balance > 0 ? '💰 ' + g.I18N.money(f.balance) : '✅ ' + t('paid')));
+          past ? h('span', { class: 'chip' }, '💰 ' + g.I18N.money(g.Fees.paidIn(s.id, past))) : h('span', { class: 'chip ' + (f.balance > 0 ? 'warn' : 'ok') }, f.balance > 0 ? '💰 ' + g.I18N.money(f.balance) : '✅ ' + t('paid')));
       })));
       if (!m.students.length) body.append(empty(t('noChild')));
       body.append(h('div', { class: 'tiles' }, visible().filter(x => !['students', 'guardians', 'settings', 'help', 'whatsapp'].includes(x.id)).map(x => tile(x))));
     } else {
-      const students = DB.live('students').length, staff = DB.live('staff').length;
-      const marked = DB.where('student_attendance', { date: U.today() });
       const stats = h('div', { class: 'stats' });
-      if (can('students', 'r')) stats.append(stat('🧒', students, t('students'), 'list-students'));
-      if (isBoss()) stats.append(stat('🧑‍🏫', staff, t('staffAll'), 'list-staff'));
-      if (can('student_attendance', 'c') || isBoss()) stats.append(stat('🙋', marked.length ? Math.round(marked.filter(x => x.status !== 'A').length * 100 / marked.length) + '%' : '—', t('presentToday'), 'do-attendance'));
-      if (isBoss() || r === 'staff') {
-        const month = U.today().slice(0, 7);
-        stats.append(stat('💰', g.I18N.money(DB.all('payments').filter(p => !p.cancelled && String(p.date).startsWith(month)).reduce((n, p) => n + Number(p.amount), 0)), t('thisMonth'), 'do-fees'));
+      const money = rows => g.I18N.money(rows.reduce((n, p) => n + Number(p.amount), 0));
+      if (past) {
+        /* how that year went */
+        if (isBoss() || r === 'staff') stats.append(stat('💰', money(DB.all('payments').filter(p => !p.cancelled && inYear('payments', p, past))), t('collection'), 'list-payments'));
+        const att = g.Calc.attendance(DB.all('student_attendance').filter(x => inYear('student_attendance', x, past)));
+        if (can('student_attendance', 'r')) stats.append(stat('🙋', att.total ? att.percent + '%' : '—', t('studentAttendance'), 'do-attendance'));
+        if (can('marks', 'r')) stats.append(stat('💯', g.Modules.markedExams(past.id).length, t('exams'), 'do-reportcard'));
+      } else {
+        const students = DB.live('students').length, staff = DB.live('staff').length;
+        const marked = DB.where('student_attendance', { date: U.today() });
+        if (can('students', 'r')) stats.append(stat('🧒', students, t('students'), 'list-students'));
+        if (isBoss()) stats.append(stat('🧑‍🏫', staff, t('staffAll'), 'list-staff'));
+        if (can('student_attendance', 'c') || isBoss()) stats.append(stat('🙋', marked.length ? Math.round(marked.filter(x => x.status !== 'A').length * 100 / marked.length) + '%' : '—', t('presentToday'), 'do-attendance'));
+        if (isBoss() || r === 'staff') {
+          const month = U.today().slice(0, 7);
+          stats.append(stat('💰', money(DB.all('payments').filter(p => !p.cancelled && String(p.date).startsWith(month))), t('thisMonth'), 'do-fees'));
+        }
       }
       body.append(stats);
-      if (isBoss()) { const next = nextSteps(); if (next) body.append(next); }
+      if (r === 'super_admin' && !past && DB.cloud() && g.Access.missingSamples().length) body.append(g.Access.samplesPanel(() => g.App.route()));
+      if (isBoss() && !past) { const next = nextSteps(); if (next) body.append(next); }
       const quick = {
         super_admin: ['attendance', 'fees', 'students', 'notices', 'whatsapp', 'reports'],
         admin: ['attendance', 'fees', 'students', 'notices', 'whatsapp', 'reports'],
@@ -206,6 +258,9 @@
         h('button', { type: 'button', class: 'tile cat ' + id, 'data-go': 'cat-' + id, onclick: () => { beep('click'); g.App.go('cat-' + id); } },
           h('span', { class: 'tic', 'aria-hidden': 'true' }, ic), h('span', null, t('g_' + id)), h('small', null, String(visible(id).length))))));
     }
+    /* what is going on, in a grid that fills a wide screen */
+    const more = !past && g.Modules.widgets();
+    if (more) body.append(more);
     shell(root, { home: true, body });
   }
 
@@ -254,6 +309,8 @@
 
     function data() {
       let rows = scoped(entity, DB.all(entity));
+      const past = DB.pastYear();
+      if (past) rows = rows.filter(r => inYear(entity, r, past));
       if (!state.off) rows = rows.filter(r => r.active !== false);
       if (hasSection && state.section) rows = rows.filter(r => r.section_id === state.section);
       if (hasYear) rows = rows.filter(r => !r.session_id || r.session_id === state.year);
@@ -281,14 +338,17 @@
     if (hasYear && DB.live('sessions').length > 1) tools.append(g.Modules.yearPicker('listYear', state.year, v => { state.year = v; state.limit = 30; paint(); }));
     const bar = h('div', { class: 'actions start' },
       can(entity, 'c') && entity !== 'payments' && !(entity === 'users' && DB.remote) ? btn('➕', t('addNew', { what: t(def.one) }), () => { beep('click'); edit(entity, null, paint); }, 'primary big', { id: 'addBtn' }) : null,
-      entity === 'users' && DB.remote ? h('p', { class: 'note' }, '📝 ' + t('usersLive')) : null,
+      entity === 'users' && DB.remote && isBoss() ? btn('🔑', t('newLogin'), () => { beep('click'); g.Access.newLogin(paint); }, 'primary big', { id: 'newLogin' }) : null,
+      entity === 'users' && DB.remote && isBoss() ? btn('🧾', t('classSlips'), () => { beep('click'); g.Access.classSlips(paint); }, 'soft big', { id: 'classSlips' }) : null,
       entity === 'payments' && can(entity, 'c') ? btn('➕', t('collectFee'), () => g.App.go('do-fees'), 'primary big') : null);
     const extra = h('div', { class: 'actions start small' },
       can(entity, 'u') || can(entity, 'd') ? btn(state.off ? '🙈' : '👀', t('showDisabled'), e => { state.off = !state.off; e.currentTarget.firstChild.textContent = state.off ? '🙈' : '👀'; paint(); }, 'soft') : null,
       btn('🖨️', t('printList'), () => printList(entity, data()), 'soft'),
       isBoss() ? btn('📤', t('exportCsv'), () => g.Print.csv(entity, data()), 'soft') : null);
     paint();
-    shell(root, { title: t(def.label), icon: def.icon, hint: t('hintList', { what: t(def.one) }), body: h('div', { class: 'stack' }, bar, tools, counter, box, extra) });
+    /* online, logins are made with their own buttons, so the usual "press Add" hint would be wrong there */
+    const hint = entity === 'users' && DB.remote ? t('usersLive') : t('hintList', { what: t(def.one) });
+    shell(root, { title: t(def.label), icon: def.icon, hint, body: h('div', { class: 'stack' }, bar, tools, counter, box, extra) });
   }
 
   function printList(entity, rows) {
@@ -339,19 +399,20 @@
     certificates: (rec) => [{ icon: '🖨️', label: t('print'), kind: 'soft', run: () => { g.Print.certificate(rec); return false; } }],
     payments: (rec, done) => [
       { icon: '🖨️', label: t('print'), kind: 'soft', run: () => { g.Print.receipt(rec); return false; } },
-      !rec.cancelled && isBoss() ? { icon: '❌', label: t('cancelReceipt'), kind: 'danger', run: async () => {
+      !rec.cancelled && isBoss() && !DB.pastYear() ? { icon: '❌', label: t('cancelReceipt'), kind: 'danger', run: async () => {
         if (!(await confirm(t('cancelReceipt'), t('cancelReceiptText'), { danger: true }))) return false;
         await DB.update('payments', rec.id, { cancelled: true }); beep('del'); toast(t('cancelled'), '❌'); done();
       } } : null],
     enquiries: (rec, done) => [can('students', 'c') && rec.status !== 'admitted' ? { icon: '🎒', label: t('admit'), kind: 'primary', run: () => { g.Modules.admit(rec, done); } } : null],
     leaves: (rec, done) => {
-      const may = isBoss() || (role() === 'teacher' && rec.person === 'student');
+      const may = !DB.pastYear() && (isBoss() || (role() === 'teacher' && rec.person === 'student'));
       return may && rec.status === 'pending' ? [
         { icon: '👎', label: t('o_rejected'), kind: 'soft', run: async () => { await DB.update('leaves', rec.id, { status: 'rejected', decided_by: Auth.user.name }); saved(); done(); } },
         { icon: '👍', label: t('o_approved'), kind: 'primary', run: async () => { await DB.update('leaves', rec.id, { status: 'approved', decided_by: Auth.user.name }); await markLeave(rec); saved(); done(); } }
       ] : [];
     },
     users: (rec, done) => [!DB.remote && can('users', 'u') && (role() === 'super_admin' || rec.role !== 'super_admin') ? { icon: '🔑', label: t('newPassword'), kind: 'soft', run: () => { passwordFor(rec); return false; } } : null,
+      DB.remote && isBoss() && rec.role !== 'super_admin' && rec.id !== Auth.user.id ? { icon: '🔑', label: t('newPassword'), kind: 'soft', id: 'newPwBtn', run: () => { g.Access.newPassword(rec); return false; } } : null,
       rec.status === 'pending' && can('users', 'u') ? { icon: '👍', label: t('approve'), kind: 'primary', run: () => { edit('users', Object.assign({}, rec, { status: 'active' }), done, { id: rec.id }); } } : null],
     students: (rec) => [{ icon: '👀', label: t('moreDetails'), kind: 'primary', run: () => { g.App.go('student-' + rec.id); } }]
   };
@@ -378,7 +439,7 @@
       ...((EXTRA[entity] && EXTRA[entity](rec, done)) || []).filter(Boolean),
       mayEdit ? { icon: '✏️', label: t('edit'), kind: 'soft', id: 'editBtn', run: () => { m.close(); edit(entity, rec, after); return false; } } : null,
       mayEdit && !self ? { icon: rec.active === false ? '✅' : '🚫', label: rec.active === false ? t('enable') : t('disable'), kind: 'soft', id: 'toggleBtn', run: () => { toggleActive(entity, rec, done); return false; } } : null,
-      (can(entity, 'd') || (own && entity === 'leaves' && rec.status === 'pending')) && !def.keep && !locked && !self && !(entity === 'users' && DB.remote) ? { icon: '🗑️', label: t('delete'), kind: 'danger', id: 'deleteBtn', run: () => { removeFlow(entity, rec, done); return false; } } : null
+      (can(entity, 'd') || (own && entity === 'leaves' && rec.status === 'pending' && !DB.pastYear())) && !def.keep && !locked && !self && !(entity === 'users' && DB.remote) ? { icon: '🗑️', label: t('delete'), kind: 'danger', id: 'deleteBtn', run: () => { removeFlow(entity, rec, done); return false; } } : null
     ].filter(Boolean);
     beep('click');
     const m = modal({ icon: def.icon, title: title(entity, rec), body: details(entity, rec), actions });
@@ -604,5 +665,5 @@
     return home(root);
   }
 
-  g.Screens = { show: showScreen, shell, list, edit, detail, details, rowCard, sortRows, scoped, mine, can, isBoss, role, empty, ticker, welcome, removeFlow, toggleActive, markLeave, openSchool, chooseSchool, HOOKS, MODULES, visible, tile, nextNo, mayReveal };
+  g.Screens = { show: showScreen, shell, list, edit, detail, details, rowCard, sortRows, scoped, mine, can, isBoss, role, empty, ticker, welcome, removeFlow, toggleActive, markLeave, openSchool, chooseSchool, openYear, chooseYear, inYear, HOOKS, MODULES, visible, tile, nextNo, mayReveal };
 })(window);
