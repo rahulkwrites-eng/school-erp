@@ -156,7 +156,7 @@
       h('div', { class: 'ttl' }, o.home ? name : h('h1', null, o.icon ? icon(o.icon) : null, ' ', o.title)),
       yearPill,
       ibtn('🎨', t('look'), () => modal({ icon: '🎨', title: t('look'), body: g.App.controls() }), 'look'),
-      ibtn('🚪', t('signOut'), () => g.App.logout(), 'out'));
+      ibtn('🚪', t('signOut'), () => g.App.askLogout(), 'out'));
     const here = location.hash.slice(1) || 'home';
     const tab = (r, ic, k) => h('button', { type: 'button', class: here === r ? 'on' : '', 'data-nav': r, onclick: () => { beep('click'); g.App.go(r); } }, icon(ic), h('span', null, t(k)));
     const nav = h('nav', { class: 'bottom', 'aria-label': t('menu') }, tab('home', '🏠', 'home'), tab('search', '🔍', 'search'), past ? null : tab('do-whatsapp', '💬', 'whatsapp'), tab('me', '👤', 'me'),
@@ -181,14 +181,21 @@
     const lines = notes.map(n => ({ icon: '📢', table: 'notices', rec: n, text: tv(n.title), when: day(n.date) }))
       .concat(coming.map(e => ({ icon: '🎉', table: 'events', rec: e, text: tv(e.title), when: day(e.date) + (e.end_date && e.end_date !== e.date ? ' – ' + day(e.end_date) : '') })));
     if (!lines.length) return null;
+    const open = x => detail(x.table, x.rec, () => g.App.route());
+    const live = () => h('button', { type: 'button', class: 'live', onclick: () => g.App.go('list-notices') }, icon('🔔'), h('span', null, t('noticeBoard')));
+    /* two lines fit in the window: then all of them stand still, and there is nothing more to show */
+    if (lines.length <= 2) {
+      return h('section', { class: 'ticker few' }, live(),
+        h('div', { class: 'window' }, h('ul', null, lines.map(x => h('li', null, h('button', { type: 'button', class: 'line', onclick: () => { beep('click'); open(x); } },
+          icon(x.icon), h('span', null, x.table === 'events' ? x.text + ' · ' + day(x.rec.date) : x.text)))))));
+    }
     const run = h('div', { class: 'run' }, [0, 1].map(k => h('ul', { 'aria-hidden': k ? 'true' : null }, lines.map(x => h('li', null, icon(x.icon), ' ', x.table === 'events' ? x.text + ' · ' + day(x.rec.date) : x.text)))));
     run.style.animationDuration = Math.max(12, lines.length * 4) + 's';
     /* opened: every line at once, standing still, and each one can be tapped to read it */
-    const all = h('div', { class: 'all rows' }, lines.map(x => h('button', { type: 'button', class: 'row', onclick: () => detail(x.table, x.rec, () => g.App.route()) },
+    const all = h('div', { class: 'all rows' }, lines.map(x => h('button', { type: 'button', class: 'row', onclick: () => open(x) },
       h('span', { class: 'avatar', 'aria-hidden': 'true' }, x.icon), h('span', { class: 'grow' }, h('strong', null, x.text), h('small', null, x.when)), h('span', { class: 'go', 'aria-hidden': 'true' }, '›'))));
     const more = h('button', { type: 'button', class: 'more', onclick: () => { beep('click'); tickerOpen = !tickerOpen; paint(); } });
-    const box = h('section', { class: 'ticker' },
-      h('button', { type: 'button', class: 'live', onclick: () => g.App.go('list-notices') }, icon('🔔'), h('span', null, t('noticeBoard'))),
+    const box = h('section', { class: 'ticker' }, live(),
       h('div', { class: 'window' }, run),
       ibtn('⏸️', t('pause'), e => { const stop = box.classList.toggle('paused'); e.currentTarget.firstChild.textContent = stop ? '▶️' : '⏸️'; }, 'pause'),
       more, all); /* the close button stays where the thumb already is, above the long list */
@@ -300,6 +307,21 @@
 
   const empty = (text, face) => h('div', { class: 'empty' }, h('span', { class: 'monkey', 'aria-hidden': 'true' }, face || '🙉'), h('p', null, text));
 
+  /* a long list a few at a time; "show more" is there only while something is still hidden */
+  function paged(items, draw, step) {
+    const box = h('div', { class: 'rows' });
+    let shown = 0;
+    const more = btn('⬇️', t('showMore'), () => next(), 'soft wide');
+    function next() {
+      more.remove();
+      items.slice(shown, shown + step).forEach((x, i) => box.append(draw(x, shown + i)));
+      shown += step;
+      if (shown < items.length) box.append(more);
+    }
+    next();
+    return box;
+  }
+
   /* ---------- generic list ---------- */
   const listState = {};
   function sortRows(entity, rows) {
@@ -335,19 +357,23 @@
     const hasYear = entity === 'exam_schedule' && !!DB.year();
     if (hasYear && !DB.get('sessions', state.year)) state.year = DB.year().id;
 
-    function data() {
+    /* everything that fits the class, year and search boxes, disabled records included */
+    function fitting() {
       let rows = scoped(entity, DB.all(entity));
       const past = DB.pastYear();
       if (past) rows = rows.filter(r => inYear(entity, r, past));
-      if (!state.off) rows = rows.filter(r => r.active !== false);
       if (hasSection && state.section) rows = rows.filter(r => r.section_id === state.section);
       if (hasYear) rows = rows.filter(r => !r.session_id || r.session_id === state.year);
       const q = state.q.trim().toLowerCase();
       if (q) rows = rows.filter(r => (title(entity, r) + ' ' + subLine(entity, r) + ' ' + (r.mobile || '') + ' ' + (r.name || '') + ' ' + (r.adm_no || '') + ' ' + (r.receipt_no || '')).toLowerCase().includes(q));
-      return sortRows(entity, rows);
+      return rows;
     }
+    const data = (all) => sortRows(entity, (all || fitting()).filter(r => state.off || r.active !== false));
+    /* the button for disabled records is there only when there is one to show */
+    const offBtn = can(entity, 'u') || can(entity, 'd') ? btn(state.off ? '🙈' : '👀', t('showDisabled'), e => { state.off = !state.off; e.currentTarget.firstChild.textContent = state.off ? '🙈' : '👀'; paint(); }, 'soft', { id: 'showOff' }) : null;
     function paint() {
-      const rows = data();
+      const all = fitting(), rows = data(all);
+      if (offBtn) offBtn.hidden = !state.off && !all.some(r => r.active === false);
       counter.textContent = t('found', { n: rows.length });
       clear(box);
       if (!rows.length) box.append(empty(can(entity, 'c') ? t('emptyAdd') : t('empty')));
@@ -368,9 +394,10 @@
       can(entity, 'c') && entity !== 'payments' && !(entity === 'users' && DB.remote) ? btn('➕', t('addNew', { what: t(def.one) }), () => { beep('click'); edit(entity, null, paint); }, 'primary big', { id: 'addBtn' }) : null,
       entity === 'users' && DB.remote && isBoss() ? btn('🔑', t('newLogin'), () => { beep('click'); g.Access.newLogin(paint); }, 'primary big', { id: 'newLogin' }) : null,
       entity === 'users' && DB.remote && isBoss() ? btn('🧾', t('classSlips'), () => { beep('click'); g.Access.classSlips(paint); }, 'soft big', { id: 'classSlips' }) : null,
-      entity === 'payments' && can(entity, 'c') ? btn('➕', t('collectFee'), () => g.App.go('do-fees'), 'primary big') : null);
-    const extra = h('div', { class: 'actions start small' },
-      can(entity, 'u') || can(entity, 'd') ? btn(state.off ? '🙈' : '👀', t('showDisabled'), e => { state.off = !state.off; e.currentTarget.firstChild.textContent = state.off ? '🙈' : '👀'; paint(); }, 'soft') : null,
+      entity === 'payments' && can(entity, 'c') ? btn('➕', t('collectFee'), () => g.App.go('do-fees'), 'primary big') : null,
+      can(entity, 'c') && g.Bulk.can(entity) ? btn('📥', t('bulkUpload'), () => { beep('click'); g.Bulk.open(entity, paint); }, 'soft big', { id: 'bulkBtn' }) : null,
+      can(entity, 'u') && (entity === 'students' || entity === 'staff') ? btn('📸', t('bulkPhotos'), () => { beep('click'); g.Bulk.photos(entity, paint); }, 'soft big', { id: 'photosBtn' }) : null);
+    const extra = h('div', { class: 'actions start small' }, offBtn,
       btn('🖨️', t('printList'), () => printList(entity, data()), 'soft'),
       isBoss() ? btn('📤', t('exportCsv'), () => g.Print.csv(entity, data()), 'soft') : null);
     paint();
@@ -397,18 +424,33 @@
     return m.studentIds.includes(rec.student_id);
   }
 
-  function details(entity, rec) {
+  /* a person's picture that can be tapped to see it, take a selfie, change or delete it */
+  const PEOPLE = ['students', 'staff', 'guardians'];
+  function personFace(entity, id, fallback, after) {
+    const rec = DB.get(entity, id);
+    return g.Photo.face(rec, fallback, { title: title(entity, rec), canChange: can(entity, 'u'), onChange: async v => { await DB.update(entity, id, { photo: v }); saved(); if (after) after(); } });
+  }
+
+  function details(entity, rec, opt) {
     const def = S.E[entity];
     let open = false;
+    /* a picture here can be changed by whoever may change the record */
+    const tap = f => {
+      if (!can(entity, 'u')) return g.Photo.view(rec[f.n], fieldLabel(f));
+      g.Photo.menu({ title: fieldLabel(f), value: rec[f.n], keep: !!f.r, onChange: async v => {
+        await DB.update(entity, rec.id, { [f.n]: v });
+        rec = DB.get(entity, rec.id) || rec; saved(); paint(); if (opt && opt.after) opt.after();
+      } });
+    };
     const box = h('dl', { class: 'kv' });
     const hasPrivate = def.fields.some(f => f.pii && rec[f.n]);
     function paint() {
       clear(box);
       for (const f of def.fields) {
         const v = rec[f.n];
-        if (f.hidden || v === '' || v === undefined || v === null) continue;
+        if (f.hidden || v === '' || v === undefined || v === null || (opt && opt.skip && opt.skip.includes(f.n))) continue;
         let out;
-        if (f.type === 'image') out = f.pii && !open ? h('span', null, '🔒 ' + t('hidden')) : h('img', { class: 'doc', src: v, alt: fieldLabel(f) });
+        if (f.type === 'image') out = f.pii && !open ? h('span', null, '🔒 ' + t('hidden')) : h('button', { type: 'button', class: 'imgbtn', 'aria-label': t('photo') + ': ' + fieldLabel(f), onclick: () => { beep('click'); tap(f); } }, h('img', { class: 'doc', src: v, alt: fieldLabel(f) }));
         else out = f.pii && !open ? h('span', { class: 'masked' }, mask(v)) : show(entity, f.n, rec);
         box.append(h('div', null, h('dt', null, fieldLabel(f)), h('dd', null, out)));
       }
@@ -470,7 +512,17 @@
       (can(entity, 'd') || (own && entity === 'leaves' && rec.status === 'pending' && !DB.pastYear())) && !def.keep && !locked && !self && !(entity === 'users' && DB.remote) ? { icon: '🗑️', label: t('delete'), kind: 'danger', id: 'deleteBtn', run: () => { removeFlow(entity, rec, done); return false; } } : null
     ].filter(Boolean);
     beep('click');
-    const m = modal({ icon: def.icon, title: title(entity, rec), body: details(entity, rec), actions });
+    /* for people the picture stands at the top and can be changed right there */
+    const person = PEOPLE.includes(entity);
+    const body = h('div');
+    const paintBody = () => {
+      const now = DB.get(entity, rec.id) || rec;
+      clear(body);
+      if (person && (now.photo || mayEdit)) body.append(h('div', { class: 'facewrap' }, personFace(entity, rec.id, def.icon, () => { paintBody(); if (after) after(); })));
+      body.append(details(entity, now, { skip: person ? ['photo'] : [], after }));
+    };
+    paintBody();
+    const m = modal({ icon: person && (rec.photo || mayEdit) ? null : def.icon, title: title(entity, rec), body, actions });
     return m;
   }
 
@@ -777,13 +829,13 @@
     const link = u.staff_id ? ['staff', u.staff_id] : u.guardian_id ? ['guardians', u.guardian_id] : u.student_id ? ['students', u.student_id] : null;
     const rec = link && DB.get(link[0], link[1]);
     const body = h('div', { class: 'stack' },
-      h('section', { class: 'panel center' }, avatar(rec, '🐵'), h('h2', null, u.name), h('p', null, h('span', { class: 'chip' }, t('o_' + u.role)), ' @' + (u.username || ''))),
-      rec ? h('section', { class: 'panel' }, h('h3', null, icon(S.E[link[0]].icon), ' ', t('myRecord')), details(link[0], rec)) : null,
+      h('section', { class: 'panel center' }, rec ? h('div', { class: 'facewrap' }, personFace(link[0], rec.id, '🐵', () => me(root))) : avatar(null, '🐵'), h('h2', null, u.name), h('p', null, h('span', { class: 'chip' }, t('o_' + u.role)), ' @' + (u.username || ''))),
+      rec ? h('section', { class: 'panel' }, h('h3', null, icon(S.E[link[0]].icon), ' ', t('myRecord')), details(link[0], rec, { skip: ['photo'] })) : null,
       h('div', { class: 'actions' },
         btn('🔑', t('changePassword'), () => passwordFor(u), 'soft big'),
         btn('🛠️', t('settings'), () => g.App.go('do-settings'), 'soft big'),
         g.App.canInstall() ? btn('📲', t('installApp'), () => g.App.install(), 'soft big install') : null,
-        btn('🚪', t('signOut'), () => g.App.logout(), 'danger big', { id: 'logoutBtn' })));
+        btn('🚪', t('signOut'), () => g.App.askLogout(), 'danger big', { id: 'logoutBtn' })));
     shell(root, { title: t('me'), icon: '👤', body });
   }
 
@@ -813,5 +865,5 @@
     return home(root);
   }
 
-  g.Screens = { show: showScreen, shell, list, edit, detail, details, rowCard, sortRows, scoped, mine, can, isBoss, role, empty, ticker, welcome, removeFlow, toggleActive, markLeave, openSchool, chooseSchool, openYear, chooseYear, inYear, HOOKS, MODULES, visible, tile, nextNo, mayReveal };
+  g.Screens = { show: showScreen, shell, paged, list, edit, detail, details, personFace, rowCard, sortRows, scoped, mine, can, isBoss, role, empty, ticker, welcome, removeFlow, toggleActive, markLeave, openSchool, chooseSchool, openYear, chooseYear, inYear, HOOKS, MODULES, visible, tile, nextNo, mayReveal };
 })(window);

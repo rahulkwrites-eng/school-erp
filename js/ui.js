@@ -312,7 +312,7 @@
   }
 
   /* fields: schema fields. Returns {el, values, valid, first, setError, onchange}.
-     The next box stays locked until the boxes before it are right. */
+     The next box stays locked until the boxes before it are right (not with o.free). */
   function form(fields, record, o) {
     o = o || {};
     record = record || {};
@@ -332,7 +332,7 @@
 
       if (f.type === 'ref') {
         const list = DB.all(f.ref).filter(r => (r.active !== false || r.id === start) && (!f.filter || Object.keys(f.filter).every(k => r[k] === f.filter[k])) && (!o.scope || o.scope(f.ref, r)));
-        const options = list.map(r => [r.id, title(f.ref, r)]).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
+        const options = list.map(r => [r.id, (o.refText && o.refText(f, r)) || title(f.ref, r)]).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
         it.input = h('select', { id }, h('option', { value: '' }, ''), options.map(([v, l]) => h('option', { value: v }, l)));
         it.input.value = start;
       } else if (f.type === 'select') {
@@ -348,7 +348,7 @@
         it.input = h('input', { id, type: 'checkbox', checked: !!start });
       } else if (f.type === 'image') {
         it.value = start;
-        it.input = h('input', { id, type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', class: 'hide' });
+        it.input = h('button', { id, type: 'button', class: 'photofield' });
       } else if (f.type === 'area') {
         it.input = h('textarea', { id, rows: 3, maxLength: S.MAXLEN.area, placeholder: ' ', value: start });
       } else {
@@ -373,19 +373,20 @@
       else if (f.type === 'bool') {
         it.wrap = h('label', { class: 'fld switch', for: id }, it.input, h('span', { class: 'knob', 'aria-hidden': 'true' }), h('span', null, label), err);
       } else if (f.type === 'image') {
-        const preview = h('div', { class: 'preview' });
+        /* faces are cut square; papers and the school's own photo keep their shape */
+        const square = !(f.n === 'image' || f.l === 'schoolPhoto');
         const paint = () => {
-          clear(preview);
-          if (it.value) preview.append(h('img', { src: it.value, alt: label }), ibtn('🗑️', t('remove'), () => { it.value = ''; paint(); refresh(); }));
+          clear(it.input);
+          it.input.classList.toggle('free', !square);
+          it.input.append(it.value ? h('img', { src: it.value, alt: '' }) : h('span', { class: 'ph', 'aria-hidden': 'true' }, '📷'),
+            h('span', { class: 'phlabel' }, it.value ? t('photoChange') : t('photoAdd')));
         };
-        it.input.addEventListener('change', async () => {
-          const file = it.input.files[0];
-          if (!file) return;
-          try { it.value = await shrink(file); err.textContent = ''; beep('pop'); } catch (e) { err.textContent = t('errImage'); beep('err'); }
-          paint(); refresh();
+        it.input.addEventListener('click', () => {
+          beep('click');
+          g.Photo.menu({ title: fieldLabel(f), value: it.value, square, round: square, onChange: v => { it.value = v; it.touched = true; err.textContent = ''; paint(); refresh(); } });
         });
         paint();
-        it.wrap = h('div', { class: 'fld image' }, h('span', { class: 'cap' }, label), it.input, h('label', { class: 'btn soft up', for: id }, icon('📤'), h('span', null, t('upload'))), preview, err);
+        it.wrap = h('div', { class: 'fld image' }, h('span', { class: 'cap' }, label), it.input, err);
       } else {
         const always = ['ref', 'select', 'date', 'time', 'month'].includes(f.type);
         it.wrap = h('div', { class: 'fld' + (always ? ' always' : '') }, h('div', { class: 'box' }, it.input, h('label', { for: id }, label)), err);
@@ -409,7 +410,7 @@
         if (!on) continue;
         const v = valueOf(it);
         const bad = it.f.type === 'bool' ? '' : problem(it.f, v, values);
-        const lockedNow = locked && !(v && !bad);
+        const lockedNow = !o.free && locked && !(v && !bad);
         it.input.disabled = lockedNow;
         it.wrap.classList.toggle('locked', lockedNow);
         it.wrap.classList.toggle('filled', v !== '' && v !== false);
@@ -437,7 +438,7 @@
     el.addEventListener('change', e => { const it = items.find(x => x.input === e.target); if (it) { it.touched = true; refresh(); } });
     el.addEventListener('focusout', e => { const it = items.find(x => x.input === e.target); if (it && !['date', 'time', 'month'].includes(it.f.type)) { it.touched = true; refresh(); } });
     el.addEventListener('keydown', e => {
-      if (e.key !== 'Enter' || e.target.tagName === 'TEXTAREA') return;
+      if (e.key !== 'Enter' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'BUTTON') return;
       e.preventDefault();
       const open = items.filter(x => !x.input.disabled && !x.wrap.hidden && x.f.type !== 'image');
       const i = open.findIndex(x => x.input === e.target);
@@ -455,10 +456,12 @@
       }
       return out;
     };
-    api.setError = (n, message) => {
+    api.setError = (n, message, quiet) => { /* quiet: show it without taking the cursor there */
       const it = items.find(x => x.f.n === n);
       if (!it) return;
-      it.wrap.classList.add('bad'); it.err.textContent = message; it.input.disabled = false; it.input.focus();
+      it.wrap.classList.add('bad'); it.wrap.classList.remove('good'); it.err.textContent = message; it.input.disabled = false;
+      it.input.setAttribute('aria-invalid', 'true');
+      if (!quiet) it.input.focus();
     };
     api.first = () => (items.find(x => !x.input.disabled && x.f.type !== 'image' && !valueOf(x)) || items[0] || {}).input;
     api.refresh = refresh;

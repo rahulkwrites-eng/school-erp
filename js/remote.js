@@ -302,6 +302,24 @@
       const out = await call('/rest/v1/' + table(t), { method: 'POST', body: row(t, stamped(t, rec)), headers: { Prefer: 'return=representation' } });
       return out && out[0] ? out[0] : {};
     },
+    /* new records from a file: at most 200 to a request, each request saved whole or not at all */
+    async insertMany(t, list, progress) {
+      const groups = new Map();
+      for (const r of list.map(x => row(t, stamped(t, x)))) {
+        const shape = Object.keys(r).sort().join(',');
+        if (!groups.has(shape)) groups.set(shape, []);
+        groups.get(shape).push(r);
+      }
+      let done = 0;
+      for (const same of groups.values()) {
+        for (let i = 0; i < same.length; i += 200) {
+          const part = same.slice(i, i + 200);
+          await call('/rest/v1/' + table(t), { method: 'POST', body: part, headers: { Prefer: 'return=minimal' } });
+          done += part.length;
+          if (progress) progress(done);
+        }
+      }
+    },
     async update(t, id, patch) {
       const out = await call('/rest/v1/' + table(t) + '?id=eq.' + encodeURIComponent(id), { method: 'PATCH', body: row(t, patch), headers: { Prefer: 'return=representation' } });
       if (!out || !out.length) throw failure(403, { code: '42501' });

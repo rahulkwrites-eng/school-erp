@@ -289,8 +289,16 @@
 
     if (isBoss() || r === 'staff' || r === 'teacher') {
       const born = birthdays(today);
-      cards.push(card('🎂', 'birthdays', born.length ? rowList(born.slice(0, 6).map(x => line(
-        avatar(x.person, x.at ? '🎂' : '🥳'), x.person.name, x.sub, x.open, { 'data-born': x.person.id }))) : empty(t('nothingYet'))));
+      const person = x => line(avatar(x.person, x.at ? '🎂' : '🥳'), x.person.name, x.sub, x.open, { 'data-born': x.person.id });
+      let list = null;
+      if (born.length) {
+        list = rowList(born.slice(0, 6).map(person));
+        if (born.length > 6) {
+          const more = btn('⬇️', t('showMore') + ' (' + (born.length - 6) + ')', () => { more.remove(); list.append(...born.slice(6).map(person)); list.style.setProperty('--rows', born.length); }, 'soft wide');
+          list.append(more);
+        }
+      }
+      cards.push(card('🎂', 'birthdays', list || empty(t('nothingYet'))));
     }
 
     /* side by side on a wide screen, in pairs; a box left without a partner takes the whole row */
@@ -543,14 +551,14 @@
 
   /* ---------- activity log ---------- */
   M.audit = function (root) {
-    const list = DB.all('audit_log').slice(-200).reverse();
+    const list = DB.all('audit_log').slice().reverse();
     const what = e => { const def = S.E[e.entity]; const rec = def && DB.get(e.entity, e.record_id); return (def ? t(def.label) : e.entity) + (rec ? ' · ' + title(e.entity, rec) : ''); };
-    shell(root, { title: t('auditLog'), icon: '🕵️', body: list.length ? h('div', { class: 'rows' }, list.map(e => {
+    shell(root, { title: t('auditLog'), icon: '🕵️', body: list.length ? Sc.paged(list, e => {
       const d = new Date(e.at);
       return h('div', { class: 'row static' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, { create: '➕', update: '✏️', delete: '🗑️', login: '🔑', logout: '🚪' }[e.action] || '📝'),
         h('span', { class: 'grow' }, h('strong', null, (e.by_user || '—') + ' · ' + t('log_' + e.action)), h('small', null, what(e))),
         h('small', null, g.I18N.date(U.ymd(d), true) + ' ' + U.pad(d.getHours()) + ':' + U.pad(d.getMinutes())));
-    })) : empty(t('empty')) });
+    }, 50) : empty(t('empty')) });
   };
 
   /* ---------- help ---------- */

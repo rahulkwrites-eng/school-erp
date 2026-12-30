@@ -90,7 +90,7 @@
     const tabs = TABS.filter(([k]) => ({ details: true, attendance: can('student_attendance', 'r'), marks: can('marks', 'r'), fees: can('payments', 'r'), documents: can('documents', 'r') })[k]);
     const bar = h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([k, i, label]) => h('button', { type: 'button', role: 'tab', 'data-tab': k, onclick: () => { beep('click'); current = k; paint(); } }, icon(i), h('span', null, t(label)))));
     const chips = h('div', { class: 'chips' });
-    const head = h('section', { class: 'panel who' }, avatar(s, '🧒'), h('div', { class: 'grow' }, h('h2', null, s.name),
+    const head = h('section', { class: 'panel who' }, Sc.personFace('students', id, '🧒', () => student(root, id, current)), h('div', { class: 'grow' }, h('h2', null, s.name),
       h('p', null, t('class') + ' ' + sectionName(s.section_id) + (s.roll_no ? ' · ' + t('rollNo') + ' ' + s.roll_no : '') + ' · ' + t('admNo') + ' ' + s.adm_no), chips));
     function paint() {
       bar.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === current)));
@@ -108,8 +108,10 @@
       details() {
         const guardian = DB.get('guardians', s.guardian_id);
         const room = DB.all('allocations').find(a => a.student_id === id && !a.to_date);
-        return h('div', { class: 'stack' }, Sc.details('students', s),
-          guardian ? h('section', null, h('h3', null, icon('👨‍👩‍👧'), ' ', t('parent')), Sc.details('guardians', guardian),
+        return h('div', { class: 'stack' }, Sc.details('students', s, { skip: ['photo'] }),
+          guardian ? h('section', null, h('h3', null, icon('👨‍👩‍👧'), ' ', t('parent')),
+            guardian.photo || can('guardians', 'u') ? h('div', { class: 'facewrap' }, Sc.personFace('guardians', guardian.id, '🧑', () => student(root, id, current))) : null,
+            Sc.details('guardians', guardian, { skip: ['photo'] }),
             can('guardians', 'r') && role() !== 'parent' ? h('div', { class: 'actions' }, waButton(guardian.mobile, DB.school().name + ': ' + s.name)) : null) : null,
           room ? h('p', null, icon('🛏️'), ' ' + t('hostelStay') + ': ' + title('rooms', DB.get('rooms', room.room_id))) : null,
           h('div', { class: 'actions' },
@@ -160,18 +162,31 @@
       },
       fees() { return feeView(s, paint); },
       documents() {
-        const docs = DB.live('documents').filter(d => d.student_id === id);
+        const list = () => DB.live('documents').filter(d => d.student_id === id);
         let open = false;
         const box = h('div', { class: 'docs' });
+        /* one tap on a paper: see it, replace it, cut it or delete it (only look, without that right) */
+        const tap = (d, name) => {
+          if (!can('documents', 'u')) return g.Photo.view(d.image, name);
+          g.Photo.menu({ title: name, value: d.image, keep: !can('documents', 'd'), onChange: async v => {
+            if (v) await DB.update('documents', d.id, { image: v });
+            else await DB.remove('documents', d.id);
+            saved(); draw();
+          } });
+        };
         const draw = () => {
           clear(box);
+          const docs = list();
           if (!docs.length) box.append(empty(t('noDocs')));
-          docs.forEach(d => box.append(h('figure', null, open ? h('img', { src: d.image, alt: show('documents', 'kind', d) }) : h('div', { class: 'lockimg' }, '🔒'), h('figcaption', null, show('documents', 'kind', d) + (d.title ? ' · ' + d.title : '')))));
+          docs.forEach(d => {
+            const name = show('documents', 'kind', d) + (d.title ? ' · ' + d.title : '');
+            box.append(h('figure', null, open ? h('button', { type: 'button', class: 'imgbtn', 'aria-label': t('photo') + ': ' + name, onclick: () => { beep('click'); tap(d, name); } }, h('img', { src: d.image, alt: name })) : h('div', { class: 'lockimg' }, '🔒'), h('figcaption', null, name)));
+          });
         };
         draw();
         return h('div', { class: 'stack' }, h('p', { class: 'note' }, '🛡️ ' + t('noAadhaarCopy')), box,
           h('div', { class: 'actions' },
-            docs.length && Sc.mayReveal('students', s) ? btn('🙈', t('showPrivate'), e => { open = !open; e.currentTarget.firstChild.textContent = open ? '🐵' : '🙈'; draw(); }, 'soft') : null,
+            list().length && Sc.mayReveal('students', s) ? btn('🙈', t('showPrivate'), e => { open = !open; e.currentTarget.firstChild.textContent = open ? '🐵' : '🙈'; draw(); }, 'soft') : null,
             can('documents', 'c') ? btn('📤', t('upload'), () => Sc.edit('documents', null, () => student(root, id, 'documents'), { preset: { student_id: id } }), 'primary') : null));
       }
     };
@@ -317,7 +332,7 @@
       const stats = C.attendance(own);
       return shell(root, { title: t('staffAttendance'), icon: '🕘', body: h('div', { class: 'stack' },
         h('div', { class: 'stats' }, h('div', { class: 'stat' }, icon('📊'), h('strong', null, stats.percent + '%'), h('span', null, t('percent')))),
-        own.length ? h('div', { class: 'rows' }, own.slice(0, 40).map(r => h('div', { class: 'row static' }, h('span', { class: 'grow' }, g.I18N.date(r.date)), h('span', { class: 'chip att-' + r.status }, t('o_' + r.status))))) : empty(t('empty'))) });
+        own.length ? Sc.paged(own, r => h('div', { class: 'row static' }, h('span', { class: 'grow' }, g.I18N.date(r.date)), h('span', { class: 'chip att-' + r.status }, t('o_' + r.status))), 40) : empty(t('empty'))) });
     }
     register(root, { title: t('staffAttendance'), icon: '🕘', face: '🧑‍🏫', table: 'staff_attendance', key: 'staff_id',
       people: () => DB.live('staff').slice().sort((a, b) => a.name.localeCompare(b.name)), sub: p => show('staff', 'designation_id', p) });
@@ -455,9 +470,18 @@
       sel.value = subject || '';
     }
     const tools = h('div', { class: 'tools' }, sectionPicker(section, v => { section = v; fillSubjects(); load(); }), examPick, subjectPick);
+    /* marks written in a sheet drop into the boxes below; they are saved with the Save button */
+    const upload = () => {
+      if (!exam || !subject || !inputs.length) return toast(t('empty'), 'ℹ️');
+      beep('click');
+      g.Bulk.marks({ name: [sectionName(section), tv((DB.get('subjects', subject) || {}).name), tv((DB.get('exam_types', exam) || {}).name)].join(' '), students: inputs.map(x => x.s), max: maxOf(), fill: (id, text) => {
+        const x = inputs.find(y => y.s.id === id);
+        if (x) { x.input.value = text; x.input.dispatchEvent(new Event('input')); }
+      } });
+    };
     fillSubjects();
     load();
-    shell(root, { title: t('marks'), icon: '💯', hint: t('hintMarks'), body: h('div', { class: 'stack' }, tools, listBox, btn('💾', t('saveMarks'), save, 'primary big sticky', { id: 'saveMarks' })) });
+    shell(root, { title: t('marks'), icon: '💯', hint: t('hintMarks'), body: h('div', { class: 'stack' }, tools, h('div', { class: 'actions start' }, btn('📥', t('marksUpload'), upload, 'soft', { id: 'marksBtn' })), listBox, btn('💾', t('saveMarks'), save, 'primary big sticky', { id: 'saveMarks' })) });
   }
 
   /* ---------- report cards ---------- */
@@ -634,8 +658,8 @@
       const list = (all ? DB.all('salaries') : DB.where('salaries', { staff_id: Auth.user.staff_id })).filter(r => !past || Sc.inYear('salaries', r, past))
         .sort((a, b) => b.month.localeCompare(a.month));
       const who = r => (DB.get('staff', r.staff_id) || {}).name || '—';
-      return shell(root, { title: t('salaries'), icon: '💵', body: list.length ? h('div', { class: 'rows' }, list.slice(0, 200).map(r => h('button', { type: 'button', class: 'row', onclick: () => g.Print.salarySlip(r) },
-        h('span', { class: 'avatar', 'aria-hidden': 'true' }, '💵'), h('span', { class: 'grow' }, h('strong', null, all ? who(r) : g.I18N.monthName(r.month)), h('small', null, all ? g.I18N.monthName(r.month) : g.I18N.date(r.paid_date))), h('span', { class: 'chip ok' }, money(r.net))))) : empty(t('empty')) });
+      return shell(root, { title: t('salaries'), icon: '💵', body: list.length ? Sc.paged(list, r => h('button', { type: 'button', class: 'row', onclick: () => g.Print.salarySlip(r) },
+        h('span', { class: 'avatar', 'aria-hidden': 'true' }, '💵'), h('span', { class: 'grow' }, h('strong', null, all ? who(r) : g.I18N.monthName(r.month)), h('small', null, all ? g.I18N.monthName(r.month) : g.I18N.date(r.paid_date))), h('span', { class: 'chip ok' }, money(r.net))), 60) : empty(t('empty')) });
     }
     const now = new Date();
     const list = [];

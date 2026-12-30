@@ -220,6 +220,16 @@
       return rec;
     },
 
+    /* many records at once (from a file): online they travel in a few big requests */
+    async insertMany(t, list, progress) {
+      const recs = list.map(row => this.complete(t, Object.assign({ id: uid(), active: true, created_at: new Date().toISOString() }, row)));
+      if (this.remote) await this.remote.insertMany(t, recs, progress);
+      this.rows(t).push(...recs);
+      this.save(t);
+      this.log('create', t, '');
+      return recs;
+    },
+
     /* A receipt or admission number can be taken from another device in the meantime: look again and take the next one. */
     async insertNumbered(t, field, make, row, opt) {
       for (let tries = 0; ; tries++) {

@@ -1,7 +1,7 @@
 /* setup.js - builds a whole school by asking one easy question at a time. */
 (function (g) {
   'use strict';
-  const { h, btn, ibtn, clear, beep, modal, celebrate, oops, guide, form, shrink, icon } = g.UI;
+  const { h, btn, ibtn, clear, beep, modal, celebrate, oops, guide, form, icon } = g.UI;
   const { t, tv } = g.I18N;
   const DB = g.DB, U = g.U, Auth = g.Auth;
   const q = { quiet: true };
@@ -70,14 +70,13 @@
         name.addEventListener('input', () => { const c = g.UI.clean('text', name.value); if (c !== name.value) name.value = c; state.name = name.value.trim(); changed(); });
         name.addEventListener('keydown', e => { if (e.key === 'Enter' && okBtn && !okBtn.disabled) okBtn.click(); });
         const preview = h('div', { class: 'preview' });
-        const paint = () => { clear(preview); if (state.logo) preview.append(h('img', { src: state.logo, alt: t('logo') }), ibtn('🗑️', t('remove'), () => { state.logo = ''; paint(); changed(); })); };
-        const file = h('input', { id: 'wizLogo', type: 'file', accept: 'image/png,image/jpeg,image/webp', class: 'hide' });
-        file.addEventListener('change', async () => { if (!file.files[0]) return; try { state.logo = await shrink(file.files[0], 300); beep('ok'); } catch (e) { oops(t('oops'), t('errImage')); } paint(); changed(); });
+        const pickLogo = btn('📷', t('photoAdd'), () => { beep('click'); g.Photo.menu({ title: t('logo'), value: state.logo, square: true, round: true, onChange: v => { state.logo = v; paint(); changed(); } }); }, 'soft', { id: 'wizLogo' });
+        const paint = () => { clear(preview); if (state.logo) preview.append(h('img', { src: state.logo, alt: t('logo') })); pickLogo.lastChild.textContent = t(state.logo ? 'photoChange' : 'photoAdd'); };
         paint();
         return { icon: '🏫', title: t('schoolName'), say: t('wizSchool'), focus: name, ok: () => state.name.length >= 3,
           body: h('div', { class: 'stack' }, h('div', { class: 'fld' }, h('div', { class: 'box' }, name, h('label', { for: 'wizName' }, t('schoolName') + ' *'))),
             h('h3', null, t('logoEmoji')), chips(LOGOS, v => state.emoji === v && !state.logo, v => { state.emoji = v; state.logo = ''; paint(); changed(); }, null, 'huge'),
-            h('div', { class: 'actions start' }, h('label', { class: 'btn soft up', for: 'wizLogo' }, icon('📤'), h('span', null, t('upload'))), file), preview) };
+            h('div', { class: 'actions start' }, pickLogo), preview) };
       },
 
       classes: () => {

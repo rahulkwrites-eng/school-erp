@@ -170,6 +170,14 @@
       this.picked = '';
       setTimeout(() => g.Screens.welcome(), 250);
     },
+    /* the sign-out button asks first: one stray tap must not throw the person out */
+    async askLogout() {
+      if (this.asking) return;
+      this.asking = true;
+      const yes = await confirm(t('signOutAsk'), t('signOutText'), { icon: '🚪', yes: t('signOut'), yesIcon: '🚪', no: t('cancel') });
+      this.asking = false;
+      if (yes) await this.logout();
+    },
     async logout(silent) {
       clearInterval(this.idle);
       await Auth.logout();
