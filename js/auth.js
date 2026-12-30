@@ -267,17 +267,17 @@
           signInProblem(e, hearts);
         }
       }
-      clear(root).append(g.App.controls(),
-        h('div', { class: 'front' }, hero,
+      const front = h('div', { class: 'front' }, hero,
           h('section', { class: 'card' },
             list.length ? h('div', { class: 'fld always' }, h('div', { class: 'box' }, select, h('label', { for: 'schoolSel' }, t('chooseSchool'))))
               : g.Remote.listed() ? null : h('div', { class: 'note warn' }, t('errNetwork'), ' ', btn('🔄', t('retry'), () => g.location.reload(), 'soft')),
             guide(t('guideFront'), '🐵'), f.el, hearts, h('div', { class: 'actions' }, go),
             h('div', { class: 'links' },
               btn('🆘', t('forgot'), () => g.App.go('forgot'), 'link'),
-              btn('📝', t('signUp'), () => g.App.go('signup'), 'link')))),
-        g.App.footer());
+              btn('📝', t('signUp'), () => g.App.go('signup'), 'link'))));
+      clear(root).append(g.App.controls(), front, g.App.footer());
       if (school) { select.value = school.id; showSchool(school, paint); } else paint();
+      if (g.Doodles) g.Doodles.attach(front); /* the background of children's drawings */
       /* a phone's keyboard would hide the school box, so only wide screens start in the first box */
       if (g.matchMedia && g.matchMedia('(min-width: 760px)').matches) setTimeout(() => f.first() && f.first().focus(), 50);
     },
