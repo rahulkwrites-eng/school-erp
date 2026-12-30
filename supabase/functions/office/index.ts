@@ -65,7 +65,6 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
   'use strict';
   const U = g.U;
   const VERSION = 1; /* change it to rebuild the demo on every device */
-  const PASSWORD = 'Demo@1234';
   const BOYS = ['Aarav', 'Vivaan', 'Aditya', 'Vihaan', 'Arjun', 'Reyansh', 'Krishna', 'Ishaan', 'Kabir', 'Ansh', 'Dhruv', 'Atharv', 'Yash', 'Harsh', 'Kunal', 'Manav', 'Parth', 'Rohan', 'Tanmay', 'Utkarsh', 'Lakshya', 'Aryan', 'Shaurya', 'Devansh', 'Pranav'];
   const GIRLS = ['Aadhya', 'Ananya', 'Diya', 'Saanvi', 'Anika', 'Navya', 'Myra', 'Sara', 'Ira', 'Kiara', 'Riya', 'Ishita', 'Kavya', 'Meher', 'Nisha', 'Pooja', 'Sneha', 'Tanvi', 'Vanya', 'Shreya', 'Avni', 'Jiya', 'Mahi', 'Khushi', 'Tara'];
   const MEN = ['Ramesh', 'Suresh', 'Mahesh', 'Rajesh', 'Sanjay', 'Vijay', 'Anil', 'Sunil', 'Deepak', 'Manoj', 'Ashok', 'Vinod', 'Amit', 'Rakesh', 'Mukesh', 'Dinesh', 'Naresh', 'Prakash', 'Ravi', 'Satish', 'Sandeep', 'Harish'];
@@ -404,20 +403,7 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
     const users = logins.map(([username, role, who, link]) => ({ id: P + 'u' + username, username: username + n, role, name: who.name, mobile: who.mobile || mobile(), school_id: spec.id, [link]: who.id, status: 'active', active: true, created_at: stamp }));
     return { school, users, tables: T };
   }
-  async function make() {
-    const secret = await g.Auth.secret(PASSWORD); /* one shared salt: the password is public anyway */
-    const today = U.today();
-    const out = { schools: [], users: [{ id: 'demo-owner', username: 'super', role: 'super_admin', name: 'Owner Sir', mobile: '9000000000', school_id: null, status: 'active', active: true, created_at: new Date().toISOString() }], data: {} };
-    SCHOOLS.forEach((spec, i) => {
-      const b = build(spec, i, today);
-      out.schools.push(b.school);
-      out.users.push(...b.users);
-      out.data[spec.id] = b.tables;
-    });
-    out.users = out.users.map(u => Object.assign(u, secret));
-    return out;
-  }
-  g.Demo = { make, build, VERSION, PASSWORD, SCHOOLS }; /* build: one school, used by the server too */
+  g.Demo = { build, VERSION, SCHOOLS }; /* build: one school, used by the server too */
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 // ----- server/office.js -----

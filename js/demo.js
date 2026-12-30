@@ -4,7 +4,9 @@
   'use strict';
   const U = g.U;
   const VERSION = 1; /* change it to rebuild the demo on every device */
+  /* browser-only:start */
   const PASSWORD = 'Demo@1234';
+  /* browser-only:end */
 
   const BOYS = ['Aarav', 'Vivaan', 'Aditya', 'Vihaan', 'Arjun', 'Reyansh', 'Krishna', 'Ishaan', 'Kabir', 'Ansh', 'Dhruv', 'Atharv', 'Yash', 'Harsh', 'Kunal', 'Manav', 'Parth', 'Rohan', 'Tanmay', 'Utkarsh', 'Lakshya', 'Aryan', 'Shaurya', 'Devansh', 'Pranav'];
   const GIRLS = ['Aadhya', 'Ananya', 'Diya', 'Saanvi', 'Anika', 'Navya', 'Myra', 'Sara', 'Ira', 'Kiara', 'Riya', 'Ishita', 'Kavya', 'Meher', 'Nisha', 'Pooja', 'Sneha', 'Tanvi', 'Vanya', 'Shreya', 'Avni', 'Jiya', 'Mahi', 'Khushi', 'Tara'];
@@ -391,6 +393,7 @@
     return { school, users, tables: T };
   }
 
+  /* browser-only:start */
   /* everything the demo side needs: schools, logins and each school's records */
   async function make() {
     const secret = await g.Auth.secret(PASSWORD); /* one shared salt: the password is public anyway */
@@ -405,6 +408,10 @@
     out.users = out.users.map(u => Object.assign(u, secret));
     return out;
   }
+  /* browser-only:end */
 
-  g.Demo = { make, build, VERSION, PASSWORD, SCHOOLS }; /* build: one school, used by the server too */
+  g.Demo = { build, VERSION, SCHOOLS }; /* build: one school, used by the server too */
+  /* browser-only:start */
+  Object.assign(g.Demo, { make, PASSWORD }); /* the server has no use for these, so its copy leaves them out */
+  /* browser-only:end */
 })(typeof globalThis !== 'undefined' ? globalThis : this);
