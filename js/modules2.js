@@ -440,7 +440,7 @@
         if (months.length) chart.classList.add('year');
         box.append(card('💰', t('collection') + ' · ' + money(pays.reduce((n, p) => n + Number(p.amount), 0)), chart));
         if (now && !DB.pastYear()) {
-          const due = students.map(s => ({ s, l: M.ledgerOf(s) })).filter(x => x.l.balance > 0).sort((a, b) => b.l.balance - a.l.balance);
+          const due = M.billed().map(s => ({ s, l: M.ledgerOf(s) })).filter(x => x.l.balance > 0).sort((a, b) => b.l.balance - a.l.balance);
           box.append(card('📋', t('dueList') + ' (' + due.length + ')', due.length ? [dueCards(due.slice(0, 5)), h('div', { class: 'actions' }, btn('🖨️', t('printList'), () => g.Print.dues(), 'soft'))] : empty(t('empty'))));
         }
         /* a kind of spending keeps its own colour; past eight kinds, the smallest are added up */
@@ -643,7 +643,7 @@
 
   /* ---------- admission enquiry -> student ---------- */
   M.admit = function (enquiry, after) {
-    const sections = M.sections().filter(s => s.class_id === enquiry.class_id);
+    const sections = M.openSections().filter(s => s.class_id === enquiry.class_id);
     if (!sections.length) return oops(t('oops'), t('addFirst', { what: t('sections') }));
     const known = DB.one('guardians', { mobile: enquiry.mobile });
     const go = async guardian => {
@@ -721,7 +721,7 @@
     const lists = [['absent', '🙋', 'qfAbsent', students.filter(s => away.has(s.id)).map(s => ({ s, text: t('msgAbsent', { name: s.name, date: g.I18N.date(today), school }) }))]];
     if (mayFees) {
       const upi = DB.school().upi_id;
-      lists.push(['fees', '💰', 'qfFees', students.map(s => ({ s, due: g.Fees.ledger(s).balance })).filter(x => x.due > 0).sort((a, b) => b.due - a.due)
+      lists.push(['fees', '💰', 'qfFees', Sc.sortRows('students', M.billed().filter(s => !own || own.has(s.section_id))).map(s => ({ s, due: g.Fees.ledger(s).balance })).filter(x => x.due > 0).sort((a, b) => b.due - a.due)
         .map(x => Object.assign(x, { text: t('msgFee', { name: x.s.name, amount: money(x.due), school }) + (upi ? ' UPI: ' + upi : '') }))]);
     }
     let pick = lists[0][3].length || lists.length < 2 ? 'absent' : 'fees';

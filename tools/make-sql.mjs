@@ -17,7 +17,7 @@ const table = e => (e === 'users' ? 'profiles' : e);
 
 /* parents before children */
 const ORDER = ['school', 'sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types',
-  'staff', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework',
+  'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework',
   'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'events', 'notices',
   'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves'];
 const absent = S.ORDER.filter(t => t !== 'users' && !ORDER.includes(t));
@@ -35,7 +35,7 @@ const YEARLY = TENANT.flatMap(t => (S.E[t].uniq || []).filter(g => g.includes('s
 const NEW_COLUMNS = [['school', 'code'], ['marks', 'session_id'], ['marks', 'section_id'], ['exam_schedule', 'session_id'],
   ['school', 'fee_due_day'], ['school', 'late_fee'], ['school', 'late_fee_from'], ['school', 'upi_id'], ['students', 'opening_due'], ['marks', 'absent'],
   ['fee_structure', 'session_id'], ['concessions', 'session_id'], ['payments', 'for_month'], ['payments', 'cancel_reason'], ['notices', 'class_id'],
-  ['certificates', 'left_date'], ['certificates', 'conduct'], ['vehicles', 'staff_id']];
+  ['certificates', 'left_date'], ['certificates', 'conduct'], ['vehicles', 'staff_id'], ['students', 'disabled_on'], ['fee_heads', 'disabled_on'], ['routes', 'disabled_on']];
 
 const keyName = (t, g) => t + '_' + g.join('_') + '_key';
 const uniqueRule = g => (g.includes('session_id') ? 'unique nulls not distinct' : 'unique') + ` (${g.map(q).join(', ')})`;
@@ -128,6 +128,11 @@ begin
           and not exists (select 1 from public.timetable y where y.school_id = st.school_id and y.teacher_id is not null and y.active))));
 end $$;`,
 
+  /* the day a record was switched off (fees are counted up to it) */
+  mark_off: trigger('mark_off', `  if new.active is distinct from old.active then
+    new.disabled_on := case when new.active then null else coalesce(new.disabled_on, (now() at time zone 'Asia/Kolkata')::date) end;
+  end if;
+  return new;`, null, false),
   stamp: trigger('stamp', `  if auth.uid() is not null then
     if tg_op = 'INSERT' then new.by_user := auth.uid()::text;
     else new.by_user := old.by_user; end if;
@@ -422,6 +427,11 @@ begin
   if not exists (select 1 from pg_constraint where conrelid = 'public.profiles'::regclass and conname = 'profiles_links_need_school') then
     alter table public.profiles add constraint profiles_links_need_school check (school_id is not null or coalesce(staff_id, student_id, guardian_id) is null);
   end if;
+  -- every screen counts by the running year, so it can never be switched off
+  if not exists (select 1 from pg_constraint where conrelid = 'public.sessions'::regclass and conname = 'sessions_current_is_open') then
+    update public.sessions set active = true where is_current and not active;
+    alter table public.sessions add constraint sessions_current_is_open check (active or not coalesce(is_current, false));
+  end if;
 
   for f in select * from (values ${LINKS.map(([t, c, r]) => `(${lit(t)},${lit(c)},${lit(r)})`).join(',')}) v(t, c, r) loop
     execute format('alter table public.%I drop constraint if exists %I', f.t, f.t || '_' || f.c || '_fkey');
@@ -473,8 +483,9 @@ ${basicView('students', `${role} in ('teacher', 'staff')`)}
 ${basicView('guardians', `${role} in ('teacher', 'staff') or (${role} = 'student' and "id" in (select app.my_guardians()))`)}`;
 
 /* The office clerk cannot read those two tables directly, so changing and removing go through here.
-   Private columns are taken only from someone who may see them. */
-const columnsOf = (t, hidden) => S.E[t].fields.filter(f => !!f.pii === hidden).map(f => f.n).concat(hidden ? [] : ['active']);
+   Private columns are taken only from someone who may see them. The day a record was switched off
+   is not taken from the office at all: the database writes it, so it cannot be set back. */
+const columnsOf = (t, hidden) => S.E[t].fields.filter(f => !!f.pii === hidden && f.n !== 'disabled_on').map(f => f.n).concat(hidden ? [] : ['active']);
 const keysCase = hidden => `case p_table ${['students', 'guardians'].map(t => `when '${t}' then array[${columnsOf(t, hidden).map(lit).join(', ')}]`).join(' ')} end`;
 const DESK = `create or replace function public.desk_save(p_table text, p_id text, p_patch jsonb) returns integer language plpgsql security definer set search_path = '' as $$
 declare keys text[]; cols text; n integer := 0;
@@ -742,6 +753,9 @@ alter table public."wa_sessions" enable row level security;
 say(`-- remember who added each row
 ${fn.stamp}
 
+-- write down the day a student, a fee or a bus route is switched off: fees are counted up to it
+${fn.mark_off}
+
 -- receipts: the money facts never change; a wrong receipt is cancelled, not edited
 ${fn.lock_receipt}
 
@@ -774,6 +788,7 @@ for (const t of ORDER.concat(['profiles'])) {
   const trig = (name, when, f) => say(`drop trigger if exists ${name} on public.${q(t)};\ncreate trigger ${name} ${when} on public.${q(t)} for each row execute function app.${f}();`);
   if (t !== 'profiles') trig('erp_stamp', 'before insert or update', 'stamp');
   if (t === 'payments') trig('erp_lock', 'before update', 'lock_receipt');
+  if (S.E[t] && S.E[t].fields.some(f => f.n === 'disabled_on')) trig('erp_off', 'before update', 'mark_off');
   if (t === 'leaves') trig('erp_guard', 'before insert or update', 'guard_leave');
   if (t === 'claims') trig('erp_guard', 'before insert or update', 'guard_claim');
   if (t === 'complaints') trig('erp_guard', 'before insert', 'guard_complaint');

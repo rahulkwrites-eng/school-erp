@@ -156,11 +156,14 @@
     return ctx.tv(r.title || r.name || r.number || r.child_name || r.id);
   }
 
-  async function findSection(ctx, token) {
+  /* a switched-off class takes nobody new (forNew); work for the children still in it goes on */
+  async function findSection(ctx, token, forNew) {
     const want = norm(token).replace(/class|kaksha|कक्षा/g, '').replace(/[\s\-_.]/g, '');
     if (!want) return null;
-    const sections = (await ctx.db.list('sections', {})).filter(s => s.active !== false);
     const classes = await ctx.db.list('classes', {});
+    const takesNew = s => s.active !== false && (classes.find(c => c.id === s.class_id) || {}).active !== false;
+    const busy = new Set(forNew ? [] : (await ctx.db.list('students', {})).filter(s => s.active !== false).map(s => s.section_id));
+    const sections = (await ctx.db.list('sections', {})).filter(s => takesNew(s) || busy.has(s.id));
     const name = s => norm((classes.find(c => c.id === s.class_id) || {}).name);
     let hit = sections.filter(s => (name(s) + norm(s.name)).replace(/[\s\-_.]/g, '') === want);
     if (!hit.length) hit = sections.filter(s => name(s).replace(/[\s\-_.]/g, '') === want);
@@ -476,7 +479,8 @@
 
   async function dues(ctx) {
     if (!may(ctx, 'payments', 'r') || S.ownOnly(ctx.user.role, 'payments')) return denied(ctx);
-    const students = (await ctx.db.list('students', {})).filter(s => s.active !== false);
+    /* children who left but still owe are asked too */
+    const students = await ctx.db.list('students', {});
     /* read the money tables once, not once per child */
     const [sessions, heads, structure, payments, concessions, certificates, routes, sections, enrolments, schools] = await Promise.all(['sessions', 'fee_heads', 'fee_structure', 'payments', 'concessions', 'certificates', 'routes', 'sections', 'enrolments', 'school'].map(t => ctx.db.list(t, {})));
     const session = sessions.find(x => x.is_current && x.active !== false) || sessions.find(x => x.active !== false);
@@ -526,7 +530,7 @@
       if (!nameOk(name)) return no(ctx, 'badvalue', { value: name });
       if (!nameOk(parent)) return no(ctx, 'badvalue', { value: parent });
       if (!fits('mobile', mobile)) return no(ctx, 'badvalue', { value: mobileRaw });
-      const sec = await findSection(ctx, cls);
+      const sec = await findSection(ctx, cls, true);
       if (!sec) return no(ctx, 'notfound', { what: cls });
       let guardian = (await ctx.db.list('guardians', { mobile }))[0];
       if (!guardian) guardian = await add(ctx, 'guardians', { name: parent, relation: 'guardian', mobile });
@@ -659,7 +663,7 @@
     }
     if (field === 'section_id') {
       if (target !== 'students') return usage(ctx, example);
-      const sec = await findSection(ctx, value);
+      const sec = await findSection(ctx, value, true);
       if (!sec) return no(ctx, 'notfound', { what: value });
       patch.section_id = sec.id;
     } else if (field === 'roll_no') {

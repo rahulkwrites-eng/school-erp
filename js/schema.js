@@ -151,6 +151,18 @@
     title: ['name'], sub: ['designation_id', 'mobile']
   });
 
+  /* anything else a person looks after: exam in-charge, sports, the fee counter */
+  def('duties', {
+    icon: '📌', group: 'people', label: 'duties', one: 'duty', own: 'staff_id',
+    acl: { admin: 'crud', staff: 'r', teacher: 'ro', other: 'ro' },
+    fields: [
+      F('staff_id', 'ref', { ref: 'staff', r: 1 }),
+      F('name', 'text', { l: 'duty', r: 1, max: 60 }),
+      F('note', 'text', { max: 100 })
+    ],
+    title: ['name'], sub: ['staff_id', 'note']
+  });
+
   def('guardians', {
     icon: '👨‍👩‍👧', group: 'people', label: 'parents', one: 'parent', own: 'guardian', view: 'guardian_basic', basic: ['student'], ask: ['teacher', 'staff'],
     acl: { admin: 'crud', staff: 'crud', teacher: 'r', parent: 'ro', student: 'ro' },
@@ -182,6 +194,7 @@
       F('blood', 'select', { opts: OPT.blood }),
       F('category', 'select', { opts: OPT.category, pii: 1 }),
       F('route_id', 'ref', { ref: 'routes', l: 'route' }),
+      F('disabled_on', 'date', { hidden: 1, l: 'disabled' }),
       F('address', 'area', { pii: 1 }),
       F('pincode', 'pin', { pii: 1 }),
       F('aadhaar4', 'aadhaar4', { pii: 1 }),
@@ -355,7 +368,8 @@
     icon: '🏷️', group: 'masters', label: 'feeHeads', one: 'feeHead', acl: MASTER,
     fields: [
       F('name', 'text', { l: 'feeHead', r: 1, u: 1, max: 40 }),
-      F('freq', 'select', { opts: OPT.freq, r: 1, d: 'monthly' })
+      F('freq', 'select', { opts: OPT.freq, r: 1, d: 'monthly' }),
+      F('disabled_on', 'date', { hidden: 1, l: 'disabled' })
     ],
     title: ['name'], sub: ['freq']
   });
@@ -619,7 +633,8 @@
       F('name', 'text', { l: 'route', r: 1, u: 1, max: 40 }),
       F('vehicle_id', 'ref', { ref: 'vehicles', l: 'vehicle' }),
       F('fee', 'money', { l: 'monthlyFee', min: 0, max: 100000 }),
-      F('stops', 'area')
+      F('stops', 'area'),
+      F('disabled_on', 'date', { hidden: 1, l: 'disabled' })
     ],
     title: ['name'], sub: ['vehicle_id', 'fee']
   });

@@ -174,7 +174,7 @@
   }
 
   function dues() {
-    const rows = DB.live('students').map(s => ({ s, l: g.Fees.ledger(s) })).filter(x => x.l.balance > 0).sort((a, b) => b.l.balance - a.l.balance);
+    const rows = M().billed().map(s => ({ s, l: g.Fees.ledger(s) })).filter(x => x.l.balance > 0).sort((a, b) => b.l.balance - a.l.balance);
     sheet(t('dueList'), table(['#', t('name'), t('class'), t('parent'), t('mobile'), t('balance')], rows.map((x, i) => {
       const gd = DB.get('guardians', x.s.guardian_id) || {};
       return [i + 1, x.s.name, M().sectionName(x.s.section_id), gd.name || '', gd.mobile || '', money(x.l.balance)];

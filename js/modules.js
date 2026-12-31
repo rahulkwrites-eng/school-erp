@@ -8,10 +8,17 @@
   const { can, isBoss, role, shell, mine, empty } = Sc;
 
   /* ---------- shared helpers ---------- */
-  const currentSession = () => DB.live('sessions').find(s => s.is_current) || DB.live('sessions')[0] || null;
+  const currentSession = () => DB.current();
   const classOf = s => (DB.get('sections', s.section_id) || {}).class_id;
   const sectionName = id => title('sections', DB.get('sections', id));
-  const sections = () => Sc.sortRows('sections', DB.live('sections').slice());
+  /* A switched-off class or section takes nobody new. The children already in it go on being taught,
+     so it stays on the work screens as long as someone is there. */
+  const takesNew = s => !!s && s.active !== false && (DB.get('classes', s.class_id) || {}).active !== false;
+  const peopled = () => new Set(DB.live('students').map(s => s.section_id));
+  const inUse = s => takesNew(s) || peopled().has(s.id);
+  const classInUse = c => c.active !== false || DB.all('sections').some(s => s.class_id === c.id && inUse(s));
+  const openSections = () => Sc.sortRows('sections', DB.all('sections').filter(takesNew));
+  const sections = () => { const busy = peopled(); return Sc.sortRows('sections', DB.all('sections').filter(s => takesNew(s) || busy.has(s.id))); };
   const studentsIn = id => DB.live('students').filter(s => s.section_id === id).sort((a, b) => (a.roll_no || 999) - (b.roll_no || 999) || a.name.localeCompare(b.name));
   const isDemo = () => DB.demo || DB.school().udise === '00000000000';
 
@@ -60,6 +67,10 @@
     paidIn: (id, y) => Fees.receiptsIn(id, y).reduce((n, p) => n + Number(p.amount), 0)
   };
 
+  /* who the office collects from: everyone on the rolls, and those who left but still owe */
+  const billed = () => DB.all('students').filter(s => s.active !== false || Fees.ledger(s).balance > 0);
+  const owingSections = rows => { const at = new Set(rows.map(x => x.s.section_id)); return Sc.sortRows('sections', DB.all('sections').filter(s => takesNew(s) || at.has(s.id))); };
+
   /* In the demo the numbers are made up, so WhatsApp opens without a number. */
   const waLink = (mobile, text) => 'https://wa.me/' + (mobile && !isDemo() ? '91' + mobile : '') + '?text=' + encodeURIComponent(text);
   const waButton = (mobile, text, label) => h('a', { class: 'btn wa', href: waLink(mobile, text), target: '_blank', rel: 'noopener noreferrer' }, icon('💬'), h('span', null, label || t('sendWhatsApp')));
@@ -69,7 +80,7 @@
     sel.value = value;
     return h('label', { class: 'pick' }, h('span', null, label), sel);
   }
-  const sectionPicker = (value, onchange, id, list) => picker(id || 'secPick', t('class'), (list || sections()).map(s => [s.id, title('sections', s)]), value, onchange);
+  const sectionPicker = (value, onchange, id, list) => picker(id || 'secPick', t('class'), (list || sections()).map(s => [s.id, title('sections', s) + (takesNew(s) ? '' : ' 🚫')]), value, onchange);
   /* A teacher writes only for their own classes (class teacher, or takes a period there); the office for every class. */
   const teaches = (sectionId, subjectId) => role() !== 'teacher' || C.teaches({ staffId: Auth.user.staff_id, sectionId, subjectId, sections: DB.all('sections'), timetable: DB.all('timetable') });
   const mySections = () => sections().filter(s => teaches(s.id));
@@ -420,7 +431,7 @@
     }
     draw();
     shell(root, { title: t('studentAttendance'), icon: '🙋', body: h('div', { class: 'stack' },
-      h('div', { class: 'tools' }, picker('pastSection', t('class'), [['', t('allClasses')]].concat(sections().map(s => [s.id, title('sections', s)])), section, v => { section = v; draw(); })), box) });
+      h('div', { class: 'tools' }, picker('pastSection', t('class'), [['', t('allClasses')]].concat(Sc.sortRows('sections', DB.all('sections').filter(s => came.some(p => sectionOf(p) === s.id))).map(s => [s.id, title('sections', s)])), section, v => { section = v; draw(); })), box) });
   }
 
   function staffatt(root) {
@@ -447,24 +458,26 @@
   /* ---------- timetable ---------- */
   function timetable(root) {
     const family = ['parent', 'student'].includes(role());
-    const periods = DB.live('periods').slice().sort((a, b) => a.start_time.localeCompare(b.start_time));
+    const periods = DB.all('periods').slice().sort((a, b) => a.start_time.localeCompare(b.start_time));
+    const off = r => (r && r.active === false ? ' 🚫' : '');
     const ids = family ? [...new Set(mine().sections)] : sections().map(s => s.id);
     let section = family ? ids[0] : defaultSection();
     let own = role() === 'teacher';
     const box = h('div', { class: 'scroll' });
-    const teacherShort = id => { const x = DB.get('staff', id); return x ? x.name.split(' ')[0] : ''; };
+    const teacherShort = id => { const x = DB.get('staff', id); return x ? x.name.split(' ')[0] + (x.active === false ? ' 🚫' : '') : ''; };
     /* on the screen today's column comes first, so nothing has to be pushed sideways to see it */
     const week = [1, 2, 3, 4, 5, 6], day = new Date().getDay();
     const fromToday = day ? week.slice(day - 1).concat(week.slice(0, day - 1)) : week;
     function grid(days) {
       const rows = own ? DB.all('timetable').filter(x => x.teacher_id === Auth.user.staff_id) : DB.all('timetable').filter(x => x.section_id === section);
-      const tbody = periods.map(p => {
-        const head = h('th', { scope: 'row' }, tv(p.name), h('small', null, p.start_time));
+      const tbody = periods.filter(p => p.active !== false || rows.some(x => x.period_id === p.id)).map(p => {
+        const head = h('th', { scope: 'row' }, tv(p.name) + off(p), h('small', null, p.start_time));
         if (p.is_break) return h('tr', { class: 'brk' }, head, h('td', { colSpan: 6 }, '🍱 ' + tv(p.name)));
         return h('tr', null, head, days.map(d => {
           const slot = rows.find(x => x.day === String(d) && x.period_id === p.id);
-          const content = slot ? [h('strong', null, tv((DB.get('subjects', slot.subject_id) || {}).name || '—')), h('small', null, own ? sectionName(slot.section_id) : teacherShort(slot.teacher_id))] : [h('span', { class: 'muted' }, can('timetable', 'c') && !own ? '➕' : '—')];
-          return h('td', { class: d === day ? 'today' : null }, can('timetable', 'c') && !own ? h('button', { type: 'button', class: 'cell', 'data-day': d, 'data-period': p.id, onclick: () => editSlot(slot, String(d), p) }, content) : h('div', { class: 'cell' }, content));
+          const sub = slot && DB.get('subjects', slot.subject_id), open = can('timetable', 'c') && !own && (slot || p.active !== false);
+          const content = slot ? [h('strong', null, tv((sub || {}).name || '—') + off(sub)), h('small', null, own ? sectionName(slot.section_id) : teacherShort(slot.teacher_id))] : [h('span', { class: 'muted' }, open ? '➕' : '—')];
+          return h('td', { class: d === day ? 'today' : null }, open ? h('button', { type: 'button', class: 'cell', 'data-day': d, 'data-period': p.id, onclick: () => editSlot(slot, String(d), p) }, content) : h('div', { class: 'cell' }, content));
         }));
       });
       return h('table', { class: 'tt' }, h('thead', null, h('tr', null, h('th', null, t('period')), days.map(d => h('th', { class: d === day ? 'today' : null }, g.I18N.weekdayShort(d))))), h('tbody', null, tbody));
@@ -498,6 +511,187 @@
     shell(root, { title: t('timetable'), icon: '🗓️', body: h('div', { class: 'stack' }, tools, box) });
   }
 
+  /* ---------- a member of staff's work, and who takes it over ---------- */
+  const slotOf = x => x.day + '|' + x.period_id;
+  const sectionUsed = id => { const s = DB.get('sections', id); return !!s && inUse(s); };
+  const WORK = [['class', '🧑‍🏫', 'classTeacher'], ['periods', '🗓️', 'periods'], ['vehicle', '🚌', 'vehicle'], ['duty', '📌', 'otherDuties']];
+
+  /* Everything a person looks after, one line for each thing that can go to somebody of its own. */
+  function workOf(id) {
+    const classes = Sc.sortRows('sections', DB.live('sections').filter(s => s.teacher_id === id && inUse(s))).map(s => ({ what: 'class', id: s.id }));
+    const groups = {};
+    for (const x of DB.live('timetable').filter(x => x.teacher_id === id && sectionUsed(x.section_id))) {
+      const k = x.section_id + '|' + x.subject_id;
+      (groups[k] = groups[k] || { what: 'periods', section_id: x.section_id, subject_id: x.subject_id, ids: [] }).ids.push(x.id);
+    }
+    const subject = w => (DB.get('subjects', w.subject_id) || {}).name || '';
+    const periods = Object.values(groups).sort((a, b) => sectionName(a.section_id).localeCompare(sectionName(b.section_id), undefined, { numeric: true }) || subject(a).localeCompare(subject(b)));
+    const buses = DB.live('vehicles').filter(v => v.staff_id === id).map(v => ({ what: 'vehicle', id: v.id }));
+    const other = DB.live('duties').filter(d => d.staff_id === id).map(d => ({ what: 'duty', id: d.id }));
+    return classes.concat(periods, buses, other);
+  }
+  function workName(w) {
+    if (w.what === 'class') return sectionName(w.id);
+    if (w.what === 'periods') return sectionName(w.section_id) + ' · ' + tv((DB.get('subjects', w.subject_id) || {}).name || '—');
+    if (w.what === 'vehicle') return title('vehicles', DB.get('vehicles', w.id));
+    return tv((DB.get('duties', w.id) || {}).name || '—');
+  }
+  const mayHandOver = () => isBoss() && can('sections', 'u') && can('timetable', 'u');
+
+  /* Asks who takes over: one person for everything, or a different one for each line.
+     Gives back the chosen lines, each with `to`, or null when the box is closed. */
+  function askTakeOver(from, o) {
+    o = o || {};
+    const work = workOf(from.id);
+    const people = Sc.sortRows('staff', DB.live('staff').filter(s => s.id !== from.id));
+    const teachers = people.filter(s => s.kind === 'teacher');
+    const job = s => tv((DB.get('designations', s.designation_id) || {}).name || '');
+    const full = s => title('staff', s) + (job(s) ? ' · ' + job(s) : '');
+    /* classes and periods only for teachers; a bus usually goes to a driver */
+    const offer = { class: teachers, periods: teachers, vehicle: people.slice().sort((a, b) => (a.kind !== 'support') - (b.kind !== 'support')), duty: people };
+    const choose = (list, label, id, name) => h('select', { id, 'aria-label': label }, h('option', { value: '' }, t('notNow')), list.map(s => h('option', { value: s.id }, name(s))));
+    /* beside a teacher's name: nothing else of theirs falls in any of these periods */
+    const sheets = {};
+    const sheet = id => sheets[id] || (sheets[id] = new Set(DB.live('timetable').filter(x => x.teacher_id === id && sectionUsed(x.section_id)).map(slotOf)));
+    const freeFor = (w, s) => w.ids.every(id => !sheet(s.id).has(slotOf(DB.get('timetable', id))));
+    const named = w => w.what === 'periods' ? s => title('staff', s) + (freeFor(w, s) ? ' · ✅ ' + t('freeThen') : '') : w.what === 'class' ? s => title('staff', s) : full;
+    const rows = work.map((w, i) => ({ w, sel: choose(offer[w.what], workName(w), 'give' + i, named(w)), hint: h('small', { class: 'hint' }) }));
+    const all = choose(people, t('giveAll'), 'giveAll', full);
+    let yes = null;
+    function update() {
+      const busy = {}, classes = {};
+      const takenBy = to => busy[to] || (busy[to] = new Set(DB.live('timetable').filter(x => x.teacher_id === to && sectionUsed(x.section_id)).map(slotOf)));
+      const classesOf = to => classes[to] || (classes[to] = DB.live('sections').filter(s => s.teacher_id === to && inUse(s)).map(s => s.id));
+      for (const r of rows) {
+        const to = r.sel.value;
+        let text = '';
+        if (to && r.w.what === 'periods') {
+          const taken = takenBy(to);
+          let n = 0;
+          for (const id of r.w.ids) { const k = slotOf(DB.get('timetable', id)); if (taken.has(k)) n++; else taken.add(k); }
+          if (n) text = '⚠️ ' + t('busyIn', { n });
+        } else if (to && r.w.what === 'class') {
+          const has = classesOf(to);
+          if (has.length) text = 'ℹ️ ' + t('alsoClassOf', { cls: has.map(sectionName).join(', ') });
+          has.push(r.w.id);
+        }
+        r.hint.textContent = text;
+      }
+      const any = rows.some(r => r.sel.value);
+      if (!yes) return;
+      if (o.off) yes.lastChild.textContent = any ? t('handAndDisable') : t('disable');
+      else yes.disabled = !any;
+    }
+    const give = (r, to) => { if (offer[r.w.what].some(s => s.id === to)) r.sel.value = to; };
+    all.onchange = () => { rows.forEach(r => { if (all.value) give(r, all.value); else r.sel.value = ''; }); update(); };
+    rows.forEach(r => { r.sel.onchange = update; if (o.to) give(r, o.to); });
+    if (o.to) all.value = o.to;
+    const body = h('div', { class: 'takeover' },
+      o.off ? h('p', null, t('disableText')) : null, o.note ? h('p', { class: 'note' }, o.note) : null,
+      rows.length > 1 ? h('label', { class: 'give all' }, h('span', null, t('giveAll')), all) : null,
+      WORK.map(([what, ic, label]) => {
+        const list = rows.filter(r => r.w.what === what);
+        return list.length ? h('section', null, h('h3', null, icon(ic), ' ', t(label)), list.map(r => h('div', { class: 'give' },
+          h('label', null, h('span', null, workName(r.w), what === 'periods' ? h('small', null, t('nPeriods', { n: r.w.ids.length })) : null), r.sel), r.hint))) : null;
+      }));
+    return new Promise(res => {
+      let answer = null;
+      const m = modal({ icon: o.off ? '⚠️' : '🔁', title: t('takeOver', { name: title('staff', from) }), body, onClose: () => res(answer), actions: [
+        { icon: '↩️', label: t('cancel'), id: 'confirmNo' },
+        { icon: o.off ? '🚫' : '🔁', label: o.off ? t('disable') : t('handWork'), kind: 'primary', id: 'confirmYes', run: () => { answer = rows.filter(r => r.sel.value).map(r => Object.assign({ to: r.sel.value }, r.w)); } }
+      ] });
+      yes = m.box.querySelector('#confirmYes');
+      update();
+    });
+  }
+
+  /* A period in which the new teacher already has a class stays where it is. A bus takes its new
+     driver's name and number. A duty the person already has is simply closed. */
+  async function handOver(plan) {
+    const busy = {};
+    const takenBy = to => busy[to] || (busy[to] = new Set(DB.live('timetable').filter(x => x.teacher_id === to && sectionUsed(x.section_id)).map(slotOf)));
+    const out = { classes: 0, periods: 0, other: 0, clash: 0 };
+    await DB.batch(async () => {
+      for (const p of plan) {
+        if (p.what === 'class') { await DB.update('sections', p.id, { teacher_id: p.to }); out.classes++; }
+        else if (p.what === 'periods') {
+          for (const id of p.ids) {
+            const k = slotOf(DB.get('timetable', id));
+            if (takenBy(p.to).has(k)) { out.clash++; continue; }
+            takenBy(p.to).add(k);
+            await DB.update('timetable', id, { teacher_id: p.to });
+            out.periods++;
+          }
+        } else if (p.what === 'vehicle') {
+          const s = DB.get('staff', p.to);
+          await DB.update('vehicles', p.id, { staff_id: p.to, driver: s.name, driver_mobile: s.mobile || '' });
+          out.other++;
+        } else {
+          const d = DB.get('duties', p.id), same = x => x.id !== d.id && x.staff_id === p.to && x.name.toLowerCase() === d.name.toLowerCase();
+          if (DB.live('duties').some(same)) await DB.setActive('duties', d.id, false);
+          else await DB.update('duties', d.id, { staff_id: p.to });
+          out.other++;
+        }
+      }
+    });
+    return out;
+  }
+
+  /* Hands over the chosen lines and says what moved. Periods that clashed can go to a second person. */
+  async function giveWork(from, plan) {
+    if (!plan.length) return;
+    const n = await handOver(plan);
+    toast(t('workMoved', n), '🔁');
+    if (n.clash && (await confirm(t('workLeft', { n: n.clash, name: title('staff', from) }), t('workLeftText'), { icon: '🗓️' }))) {
+      const more = await askTakeOver(from, {});
+      if (more) await giveWork(from, more);
+    }
+  }
+
+  /* A new member of staff may be stepping into somebody's place: ask whose, then show that work. */
+  async function offerWork(rec) {
+    if (!mayHandOver()) return;
+    const fits = w => rec.kind === 'teacher' || w.what === 'vehicle' || w.what === 'duty';
+    const others = DB.all('staff').filter(s => s.id !== rec.id && workOf(s.id).some(fits));
+    if (!others.length) return;
+    const off = Sc.sortRows('staff', others.filter(s => s.active === false)), here = Sc.sortRows('staff', others.filter(s => s.active !== false));
+    const sel = h('select', { id: 'takeFrom' }, h('option', { value: '' }, t('notNow')), off.concat(here).map(s => h('option', { value: s.id }, title('staff', s) + (s.active === false ? ' 🚫' : ''))));
+    if (off.length === 1) sel.value = off[0].id;
+    let from = '';
+    await new Promise(res => {
+      const m = modal({ icon: '🤝', title: t('takeNew', { name: title('staff', rec) }), body: h('div', null, h('label', { class: 'give' }, h('span', null, t('takeFrom')), sel)), onClose: res, actions: [
+        { icon: '↩️', label: t('notNow'), id: 'confirmNo' },
+        { icon: '🔁', label: t('handWork'), kind: 'primary', id: 'confirmYes', run: () => { from = sel.value; } }
+      ] });
+      const ok = m.box.querySelector('#confirmYes');
+      sel.onchange = () => { ok.disabled = !sel.value; };
+      ok.disabled = !sel.value;
+    });
+    if (!from) return;
+    const person = DB.get('staff', from);
+    const plan = await askTakeOver(person, { to: rec.id });
+    if (plan) await giveWork(person, plan);
+  }
+
+  /* On a person's page: what they look after, with buttons to add a duty or hand things over. */
+  function workPanel(person, redraw) {
+    const work = workOf(person.id);
+    const adds = can('duties', 'c') && person.active !== false;
+    if (!work.length && !adds) return null;
+    const line = ([what, ic, label]) => {
+      const list = work.filter(w => w.what === what);
+      return list.length ? h('li', null, h('span', null, icon(ic), ' ', t(label)), h('div', { class: 'chips' }, list.map(w => h('span', { class: 'chip' }, workName(w) + (what === 'periods' ? ' × ' + w.ids.length : ''))))) : null;
+    };
+    return h('section', { class: 'balance work' }, h('h3', null, icon('📌'), ' ', t('duties')),
+      work.length ? h('ul', null, WORK.map(line)) : h('p', { class: 'muted' }, t('none')),
+      h('div', { class: 'actions small' },
+        adds ? btn('➕', t('addNew', { what: t('duty') }), () => Sc.edit('duties', null, redraw, { preset: { staff_id: person.id } }), 'soft', { id: 'addDuty' }) : null,
+        work.length && mayHandOver() ? btn('🔁', t('handWork'), async () => {
+          const plan = await askTakeOver(person, {});
+          if (plan && plan.length) { await giveWork(person, plan); redraw(); }
+        }, 'soft', { id: 'handWork' }) : null));
+  }
+
   /* ---------- marks entry ---------- */
   const ABSENT = /^(ab|abs|absent|a\/b)$/i;
   function marks(root) {
@@ -505,8 +699,9 @@
       if (['parent', 'student'].includes(role())) return childChooser(root, 'marks', t('marks'), '💯');
       return reportcard(root);
     }
-    const exams = Sc.sortRows('exam_types', DB.live('exam_types').slice());
     const year = yearId();
+    const exams = Sc.sortRows('exam_types', DB.all('exam_types').filter(e => e.active !== false || DB.where('marks', { exam_type_id: e.id, session_id: year }).length));
+    const off = r => (r.active === false ? ' 🚫' : '');
     const mine = mySections();
     if (!mine.length) return shell(root, { title: t('marks'), icon: '💯', body: empty(t('noClassGiven')) });
     let section = (mine.find(s => s.id === defaultSection()) || mine[0]).id, exam, subject;
@@ -518,8 +713,9 @@
       const examined = DB.where('exam_schedule', { class_id: classId(), session_id: year }).map(x => x.subject_id);
       const both = taught.filter(id => examined.includes(id));
       const kids = new Set(studentsIn(section).map(s => s.id));
-      const ids = new Set((both.length ? both : examined.length ? examined : taught).concat(DB.where('marks', { exam_type_id: exam, session_id: year }).filter(m => kids.has(m.student_id)).map(m => m.subject_id)));
-      const all = DB.live('subjects');
+      const marked = new Set(DB.where('marks', { exam_type_id: exam, session_id: year }).filter(m => kids.has(m.student_id)).map(m => m.subject_id));
+      const ids = new Set((both.length ? both : examined.length ? examined : taught).concat([...marked]));
+      const all = DB.all('subjects').filter(s => s.active !== false || marked.has(s.id));
       return (ids.size ? all.filter(s => ids.has(s.id)) : all).filter(s => teaches(section, s.id));
     }
     /* the newest exam that has been held or marked for this class */
@@ -527,7 +723,8 @@
       const kids = new Set(studentsIn(section).map(s => s.id));
       const held = new Set(DB.where('exam_schedule', { class_id: classId(), session_id: year }).filter(x => x.date <= U.today()).map(x => x.exam_type_id)
         .concat(DB.where('marks', { session_id: year }).filter(m => kids.has(m.student_id)).map(m => m.exam_type_id)));
-      return (exams.slice().reverse().find(e => held.has(e.id)) || exams[0] || {}).id;
+      const open = exams.filter(e => e.active !== false);
+      return (open.slice().reverse().find(e => held.has(e.id)) || open[0] || exams[0] || {}).id;
     }
     exam = latestExam();
     const listBox = h('div', { class: 'rows' });
@@ -539,8 +736,11 @@
       if (!exam || !subject) return listBox.append(empty(t('addFirst', { what: t('examTypes') })));
       const max = maxOf();
       const here = new Map(DB.where('marks', { exam_type_id: exam, subject_id: subject, session_id: year }).map(m => [m.student_id, m]));
+      /* a switched-off exam or subject takes no new marks; the ones already written can be corrected */
+      const closed = [DB.get('exam_types', exam), DB.get('subjects', subject)].some(r => r && r.active === false);
+      if (closed) listBox.append(h('p', { class: 'note warn', id: 'closedMarks' }, '🚫 ' + t('closedMarks')));
       for (const s of studentsIn(section)) {
-        const old = here.get(s.id);
+        const old = here.get(s.id), locked = closed && !old;
         let away = !!(old && old.absent);
         const tag = h('span', { class: 'chip' });
         const input = h('input', { type: 'text', inputMode: 'decimal', class: 'num', maxLength: 6, value: old && !old.absent ? String(old.score ?? '') : '', disabled: away, 'aria-label': s.name, oninput: e => { e.target.value = g.UI.clean('num', e.target.value); grade(); } });
@@ -553,7 +753,8 @@
           tag.textContent = away ? t('absentShort') : v === '' ? '—' : bad ? '⚠️' : C.result([{ score: v, max_marks: max }], DB.all('grades')).grade;
         };
         grade();
-        inputs.push({ s, input, away: () => away, setAway });
+        if (locked) input.disabled = ab.disabled = true;
+        inputs.push({ s, input, locked, away: () => away, setAway });
         input.addEventListener('keydown', e => { if (e.key === 'Enter') { const i = inputs.findIndex(x => x.input === input); if (inputs[i + 1]) inputs[i + 1].input.focus(); } });
         listBox.append(h('div', { class: 'row static' }, avatar(s, '🧒'), h('span', { class: 'grow' }, h('strong', null, s.name), h('small', null, t('rollNo') + ' ' + (s.roll_no || '—'))), input, h('span', { class: 'of' }, '/ ' + max), ab, tag));
       }
@@ -585,11 +786,11 @@
       const best = inputs.filter(x => x.input.value !== '').sort((a, b) => Number(b.input.value) - Number(a.input.value))[0];
       celebrate(t('marksSaved', { n }), best ? t('topper', { name: best.s.name, score: best.input.value }) : '', '🏆');
     }
-    const examPick = picker('mExam', t('exam'), exams.map(e => [e.id, tv(e.name)]), exam, v => { exam = v; fillSubjects(); load(); });
+    const examPick = picker('mExam', t('exam'), exams.map(e => [e.id, tv(e.name) + off(e)]), exam, v => { exam = v; fillSubjects(); load(); });
     const subjectPick = picker('mSubject', t('subject'), [], '', v => { subject = v; load(); });
     function fillSubjects() {
       const list = subjectsHere(), sel = subjectPick.querySelector('select');
-      clear(sel).append(...list.map(s => h('option', { value: s.id }, tv(s.name))));
+      clear(sel).append(...list.map(s => h('option', { value: s.id }, tv(s.name) + off(s))));
       if (!list.some(s => s.id === subject)) subject = (list[0] || {}).id;
       sel.value = subject || '';
     }
@@ -600,7 +801,7 @@
       beep('click');
       g.Bulk.marks({ name: [sectionName(section), tv((DB.get('subjects', subject) || {}).name), tv((DB.get('exam_types', exam) || {}).name)].join(' '), students: inputs.map(x => x.s), max: maxOf(), fill: (id, text) => {
         const x = inputs.find(y => y.s.id === id);
-        if (!x) return;
+        if (!x || x.locked) return;
         x.setAway(ABSENT.test(text));
         if (!ABSENT.test(text)) { x.input.value = text; x.input.dispatchEvent(new Event('input')); }
       } });
@@ -660,6 +861,7 @@
 
   function reportcard(root) {
     if (['parent', 'student'].includes(role())) return childChooser(root, 'marks', t('reportCard'), '📄');
+    const everMarked = () => { const ids = new Set(sections().map(s => s.id).concat(DB.all('marks').map(x => x.section_id))); return Sc.sortRows('sections', DB.all('sections').filter(s => ids.has(s.id))); };
     const had = markedYears();
     let year = had.some(y => y.id === yearId()) ? yearId() : (had[0] || {}).id;
     let section = defaultSection(), exam, book = new Map();
@@ -698,7 +900,7 @@
     }
     exams();
     shell(root, { title: t('reportCard'), icon: '📄', body: h('div', { class: 'stack' },
-      h('div', { class: 'tools' }, had.length > 1 ? yearPicker('rcYear', year, v => { year = v; exams(); }) : null, sectionPicker(section, v => { section = v; draw(); }, 'rcSection'), examBox),
+      h('div', { class: 'tools' }, had.length > 1 ? yearPicker('rcYear', year, v => { year = v; exams(); }) : null, sectionPicker(section, v => { section = v; draw(); }, 'rcSection', everMarked()), examBox),
       extra, box, btn('🖨️', t('printAll'), () => g.Print.reportCards(ranked().filter(x => x.r.max).map(x => x.s), exam, year), 'soft big')) });
   }
 
@@ -714,7 +916,7 @@
     if (DB.where('fee_structure', { session_id: session.id }).length) return;
     const from = sessionsByDate().filter(y => y.start_date < session.start_date).reverse().find(y => DB.where('fee_structure', { session_id: y.id }).length);
     const rows = from ? DB.where('fee_structure', { session_id: from.id }) : DB.all('fee_structure').filter(r => !r.session_id);
-    for (const r of rows) if (r.active !== false) await DB.insert('fee_structure', { class_id: r.class_id, fee_head_id: r.fee_head_id, amount: r.amount, session_id: session.id }, { quiet: true });
+    for (const r of rows) if (r.active !== false && (DB.get('fee_heads', r.fee_head_id) || {}).active !== false) await DB.insert('fee_structure', { class_id: r.class_id, fee_head_id: r.fee_head_id, amount: r.amount, session_id: session.id }, { quiet: true });
   }
   /* discounts go along too, for children who have none in the new year yet */
   async function copyConcessions(session, from) {
@@ -758,10 +960,11 @@
           /* someone who had passed out comes back when the earlier year is made current again */
           if (x.active === false && before.has(x.id) && !before.get(x.id)) patch.active = true;
           if (Object.keys(patch).length) { await DB.update('students', x.id, patch, { quiet: true }); moved++; }
-        } else if (x.active !== false) { await DB.update('students', x.id, { active: false }, { quiet: true }); moved++; }
+        } else if (x.active !== false) { await DB.update('students', x.id, { active: false, disabled_on: target.start_date }, { quiet: true }); moved++; }
       }
-      for (const y of DB.all('sessions')) if (y.id !== id && y.is_current) await DB.update('sessions', y.id, { is_current: false }, { quiet: true });
+      /* mark the new year first: a school is never left without a running year */
       if (!DB.get('sessions', id).is_current) await DB.update('sessions', id, { is_current: true }, { quiet: true });
+      for (const y of DB.all('sessions')) if (y.id !== id && y.is_current) await DB.update('sessions', y.id, { is_current: false }, { quiet: true });
     });
     DB.setYear(id);
     return moved;
@@ -772,7 +975,7 @@
   function promote(root) {
     const now = currentSession();
     if (!now) return shell(root, { title: t('promotion'), icon: '🎓', body: empty(t('addFirst', { what: t('sessions') })) });
-    const classes = Sc.sortRows('classes', DB.live('classes').slice());
+    const classes = Sc.sortRows('classes', DB.all('classes').filter(classInUse));
     const rank = s => classes.findIndex(c => c.id === s.class_id);
     const order = sections().slice().sort((a, b) => rank(b) - rank(a) || String(a.name).localeCompare(String(b.name)));
     let next = yearAfter(now), from = (order.find(s => studentsIn(s.id).length) || order[0] || {}).id, to = '';
@@ -783,7 +986,7 @@
       if (!s) return '';
       const higher = classes[rank(s) + 1];
       if (!higher) return 'out';
-      const there = sections().filter(x => x.class_id === higher.id);
+      const there = openSections().filter(x => x.class_id === higher.id);
       return (there.find(x => x.name === s.name) || there[0] || {}).id || '';
     };
     const label = id => (!id || id === 'out' ? '🎓 ' + t('passedOut') : sectionName(id));
@@ -809,7 +1012,7 @@
         box.append(
           h('p', { class: 'note' }, '📅 ' + now.name + ' → ' + next.name + '. ' + t('untickStays')),
           h('div', { class: 'tools' }, picker('promoteFrom', t('class'), order.map(s => [s.id, (planned(s.id) ? '✅ ' : '') + title('sections', s)]), from, v => { from = v; draw(); }),
-            picker('promoteTo', t('moveTo'), sections().filter(s => s.id !== from).map(s => [s.id, title('sections', s)]).concat([['out', '🎓 ' + t('passedOut')]]), to, v => { to = v; sum(); })),
+            picker('promoteTo', t('moveTo'), openSections().filter(s => s.id !== from).map(s => [s.id, title('sections', s)]).concat([['out', '🎓 ' + t('passedOut')]]), to, v => { to = v; sum(); })),
           h('div', { class: 'rows' }, rows.length ? rows : empty(t('empty'))), rows.length ? summary : '',
           rows.length ? btn('💾', t('savePlan'), () => keep(kids, checks), 'primary big', { id: 'promoteBtn' }) : '',
           planned(from) ? btn('↩️', t('undoPlan'), () => undo(kids), 'soft', { id: 'undoPlan' }) : '',
@@ -1162,7 +1365,7 @@
     /* this year: what each child still owes; an earlier year: what was received from each */
     function rows() {
       const match = s => (!section || s.section_id === section) && (!q || (s.name + ' ' + s.adm_no).toLowerCase().includes(q));
-      if (!past) return DB.live('students').filter(match).map(s => ({ s, amount: Fees.ledger(s).balance }));
+      if (!past) return billed().filter(match).map(s => ({ s, amount: Fees.ledger(s).balance }));
       const paid = new Map();
       for (const p of DB.all('payments')) if (!p.cancelled && Sc.inYear('payments', p, past)) paid.set(p.student_id, (paid.get(p.student_id) || 0) + Number(p.amount));
       return DB.all('students').filter(s => paid.has(s.id) && match(s)).map(s => ({ s, amount: paid.get(s.id) }));
@@ -1174,7 +1377,7 @@
       totals.textContent = t('found', { n: list.length }) + ' · ' + t(past ? 'paid' : 'balance') + ': ' + money(sum(list));
       clear(box);
       list.slice(0, limit).forEach(({ s, amount }) => box.append(h('button', { type: 'button', class: 'row', 'data-id': s.id, onclick: () => { beep('click'); g.App.go('student-' + s.id + '-fees'); } },
-        avatar(s, '🧒'), h('span', { class: 'grow' }, h('strong', null, s.name), h('small', null, sectionName(s.section_id) + ' · ' + s.adm_no)),
+        avatar(s, '🧒'), h('span', { class: 'grow' }, h('strong', null, s.name), h('small', null, sectionName(s.section_id) + ' · ' + s.adm_no + (!past && s.active === false ? ' · 🚫 ' + t('disabled') : ''))),
         h('span', { class: 'chip ' + (!past && amount > 0 ? 'warn' : 'ok') }, past || amount > 0 ? money(amount) : '✅ ' + t('paid')), h('span', { class: 'go', 'aria-hidden': 'true' }, '›'))));
       if (list.length > limit) box.append(btn('⬇️', t('showMore'), () => { limit += 30; draw(); }, 'soft wide'));
       if (!list.length) box.append(empty(t('empty')));
@@ -1182,7 +1385,7 @@
     const search = h('input', { type: 'search', id: 'feeSearch', placeholder: t('search'), 'aria-label': t('search'), oninput: e => { q = e.target.value.trim().toLowerCase(); draw(); } });
     draw();
     shell(root, { title: t('fees'), icon: '💰', hint: past ? null : t('hintFees'), body: h('div', { class: 'stack' },
-      h('div', { class: 'tools' }, h('label', { class: 'pick grow' }, icon('🔍'), search), picker('feeSection', t('class'), [['', t('allClasses')]].concat(sections().map(s => [s.id, title('sections', s)])), '', v => { section = v; draw(); })),
+      h('div', { class: 'tools' }, h('label', { class: 'pick grow' }, icon('🔍'), search), picker('feeSection', t('class'), [['', t('allClasses')]].concat(owingSections(rows()).map(s => [s.id, title('sections', s)])), '', v => { section = v; draw(); })),
       past ? null : claimsNudge(),
       !past && isBoss() && !DB.school().upi_id ? h('p', { class: 'note' }, '📲 ' + t('setUpi') + ' ', btn('🏫', t('school'), () => g.App.go('do-school'), 'soft', { id: 'setUpiBtn' })) : null,
       h('div', { class: 'actions start' }, past ? null : btn('📋', t('dueList'), e => { dues = !dues; e.currentTarget.classList.toggle('on', dues); draw(); }, 'soft', { id: 'dueBtn' }),
@@ -1266,6 +1469,6 @@
   function reportsView(root) { return g.Modules.reports(root); }
 
   g.Fees = Fees;
-  g.Modules = { student, attendance, staffatt, timetable, marks, reportcard, promote, fees, claims, claimsNudge, payroll, collect, waLink, waButton, currentSession, studentsIn, sections, sectionName, picker, sectionPicker, classOf, isDemo, holidayName,
+  g.Modules = { student, attendance, staffatt, timetable, workOf, askTakeOver, handOver, giveWork, offerWork, workPanel, marks, reportcard, promote, fees, billed, claims, claimsNudge, payroll, collect, waLink, waButton, currentSession, studentsIn, sections, openSections, takesNew, inUse, classInUse, sectionName, picker, sectionPicker, classOf, isDemo, holidayName,
     years, yearPicker, markedExams, markBook, teaches, mySections, sendHeld, sectionThen, examSubjects, startSession, copyRates };
 })(window);

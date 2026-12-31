@@ -178,6 +178,12 @@
       const spare = mobile(), own = i === 0 && busDriver; /* the driver who signs in drives the first bus */
       add('vehicles', { id: P + 'v' + i, number, kind, capacity, driver: own ? busDriver.row.name : driver, driver_mobile: own ? busDriver.row.mobile : spare, staff_id: own ? busDriver.row.id : '' });
     });
+    /* ---------- other duties: somebody always looks after these ---------- */
+    const nth = (d, n) => staff.filter(s => s.designation === d && !s.left)[n || 0];
+    [['Morning Assembly', nth('Teacher')], ['Exam In-charge', nth('Teacher')], ['Sports In-charge', nth('Teacher', 1)], ['Discipline In-charge', nth('Teacher', 2)],
+      ['Fee Counter', nth('Accountant') || nth('Clerk')], ['Admission Desk', nth('Clerk') || nth('Accountant')], ['Gate Duty', nth('Guard') || nth('Peon')]]
+      .forEach(([name, s], i) => { if (s) add('duties', { id: P + 'du' + i, staff_id: s.row.id, name }); });
+
     spec.routes.forEach(([name, v, fee], i) => add('routes', { id: P + 'r' + i, name, vehicle_id: P + 'v' + v, fee, stops: name + ', ' + spec.areas[0] + ', School' }));
 
     /* ---------- children and their parents ---------- */

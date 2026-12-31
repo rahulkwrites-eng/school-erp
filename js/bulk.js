@@ -275,7 +275,7 @@
     v = v.replace(/^(\d+)(st|nd|rd|th)$/, '$1');
     return norm(ROMAN[v] || v);
   }
-  function lookups() {
+  function lookups(entity) {
     const by = (table, names) => {
       const map = new Map();
       for (const r of DB.live(table)) for (const name of names(r)) if (name) map.set(norm(name), r);
@@ -283,8 +283,10 @@
     };
     const words = v => CODES.map(c => tvl(c, v));
     const named = table => by(table, r => words(r.name));
-    const classes = new Map(DB.live('classes').map(c => [classKey(c.name), c]));
-    const sections = DB.live('sections');
+    /* a new child cannot join a switched-off class; homework can still be set for those already in one */
+    const M = g.Modules;
+    const classes = new Map(DB.all('classes').filter(c => (['students', 'enquiries'].includes(entity) ? c.active !== false : M.classInUse(c))).map(c => [classKey(c.name), c]));
+    const sections = DB.all('sections').filter(entity === 'students' ? M.takesNew : M.inUse);
     const students = new Map(), studentNames = new Map();
     for (const s of DB.live('students')) { students.set(norm(s.adm_no), s); studentNames.set(norm(s.name), studentNames.has(norm(s.name)) ? null : s); }
     const teachers = by('staff', r => (r.kind === 'teacher' ? [r.emp_code, r.name] : []));
@@ -314,7 +316,7 @@
     }
     if (data.length > MAX_ROWS) throw fail('errFileBig');
 
-    const look = lookups();
+    const look = lookups(entity);
     const existing = new Map();
     const guardianByMobile = new Map(DB.all('guardians').map(p => [p.mobile, p]));
     for (const r of DB.all(entity)) {
@@ -672,7 +674,7 @@
         if (!f) return;
         const value = valueFor(plan, row, key), raw = rawOf(plan, row, key);
         Object.assign(c.record, row.values, { [key]: value }); /* for checks that compare two boxes */
-        const ff = form([f], c.record, { free: true, refText: (rf, r) => (rf.ref === 'students' ? r.adm_no + ' · ' + r.name : '') });
+        const ff = form([f], c.record, { free: true, open: g.Screens.openFor(entity), refText: (rf, r) => (rf.ref === 'students' ? r.adm_no + ' · ' + r.name : '') });
         if (key === 'section_id') ff.el.querySelector('label').textContent = t('class') + ' / ' + t('section') + ' *';
         const x = {
           key, f, ff, raw, edited: false,

@@ -32,27 +32,40 @@
     return earlier ? mine.filter(r => r.session_id === earlier.id) : [];
   }
 
+  /* the day something was switched off (a student who left, a fee or a bus route that was stopped) */
+  const offFrom = r => (r && r.active === false && r.disabled_on) || null;
+
   /* what has to be paid for one school year, by the month it falls due */
   function oneYear(x, session, today) {
     const classId = classIn(x, session);
     const joined = x.student.join_date && x.student.join_date > session.start_date ? x.student.join_date : session.start_date;
-    /* no more fees after the day of a transfer certificate */
+    /* no more fees after the day of a transfer certificate, or after the student was switched off */
     const tc = (x.certificates || []).find(c => c.student_id === x.student.id && c.kind === 'tc' && alive(c));
     const left = tc && (tc.left_date || tc.date);
-    const upto = [today, session.end_date, left].filter(Boolean).sort()[0];
-    /* passed out: nothing is billed in that year */
-    const gone = (x.enrolments || []).some(r => r.student_id === x.student.id && r.session_id === session.id && !r.section_id);
-    const m = gone || joined > upto ? 0 : months(joined, upto);
+    const upto = [today, session.end_date, left || offFrom(x.student)].filter(Boolean).sort()[0];
+    /* passed out: nothing is billed in that year, nor later while they stay switched off */
+    const startOf = r => ((x.sessions || []).find(y => y.id === r.session_id) || {}).start_date || '';
+    const mine = (x.enrolments || []).filter(r => r.student_id === x.student.id);
+    const last = mine.filter(r => startOf(r) && startOf(r) < session.start_date).sort((a, b) => startOf(b).localeCompare(startOf(a)))[0];
+    const own = mine.find(r => r.session_id === session.id);
+    const gone = own ? !own.section_id : !!last && !last.section_id && x.student.active === false;
+    const count = until => {
+      const n = gone || joined > until ? 0 : months(joined, until);
+      return { m: n, monthly: n, quarterly: Math.ceil(n / 3), yearly: n ? 1 : 0, once: isNew && n ? 1 : 0 };
+    };
     const isNew = !!x.student.join_date && x.student.join_date >= session.start_date;
-    const times = { monthly: m, quarterly: Math.ceil(m / 3), yearly: m ? 1 : 0, once: isNew && m ? 1 : 0 };
+    const times = count(upto), m = times.m;
+    /* a fee or a route that was stopped is counted only up to that day */
+    const timesFor = r => { const off = offFrom(r); return off && off < upto ? count(off) : times; };
     const lines = [];
     for (const s of ratesFor(x, classId, session)) {
       const head = (x.heads || []).find(h => h.id === s.fee_head_id);
       if (!head) continue;
-      const n = times[head.freq] || 0;
+      const n = timesFor(head)[head.freq] || 0;
       if (n) lines.push({ head: head.name, freq: head.freq, amount: num(s.amount), times: n, total: num(s.amount) * n });
     }
-    if (x.route && num(x.route.fee) && m) lines.push({ head: 'Transport Fee', freq: 'monthly', amount: num(x.route.fee), times: m, total: num(x.route.fee) * m });
+    const rides = x.route && num(x.route.fee) ? timesFor(x.route).m : 0;
+    if (rides) lines.push({ head: 'Transport Fee', freq: 'monthly', amount: num(x.route.fee), times: rides, total: num(x.route.fee) * rides });
     const inSession = d => d >= session.start_date && d <= session.end_date;
     const receipts = (x.payments || []).filter(p => p.student_id === x.student.id && !p.cancelled && inSession(p.date));
     const paid = receipts.reduce((n, p) => n + num(p.amount), 0);
@@ -69,7 +82,7 @@
       for (let i = 0; i < m; i++) {
         const when = new Date(Date.UTC(y0, m0 - 1 + i, day)).toISOString().slice(0, 10);
         if (when >= today || when < joined || (school.late_fee_from && when.slice(0, 7) < school.late_fee_from)) continue;
-        const owed = lines.reduce((n, l) => n + l.amount * (l.freq === 'monthly' ? i + 1 : l.freq === 'quarterly' ? Math.ceil((i + 1) / 3) : 1), 0) - concession;
+        const owed = lines.reduce((n, l) => n + l.amount * Math.min(l.times, l.freq === 'monthly' ? i + 1 : l.freq === 'quarterly' ? Math.ceil((i + 1) / 3) : 1), 0) - concession;
         const given = receipts.filter(p => p.date <= when).reduce((n, p) => n + num(p.amount), 0);
         if (given < owed) late++;
       }
@@ -107,7 +120,8 @@
     const sections = (x.sections || []).filter(alive), slots = (x.timetable || []).filter(alive);
     if (!sections.some(c => c.teacher_id) && !slots.some(s => s.teacher_id)) return true;
     if (!x.staffId) return false;
-    const sec = sections.find(c => c.id === x.sectionId);
+    /* a switched-off class still has its teacher while children are in it */
+    const sec = (x.sections || []).find(c => c.id === x.sectionId);
     return !!sec && (sec.teacher_id === x.staffId || slots.some(s => s.section_id === sec.id && s.teacher_id === x.staffId && (!x.subjectId || s.subject_id === x.subjectId)));
   }
 

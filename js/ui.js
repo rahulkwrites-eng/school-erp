@@ -148,7 +148,7 @@
     beep('pop');
     return new Promise(res => {
       let answer = false;
-      modal({ icon: o.icon || '🤔', title, body: message ? h('p', null, message) : null, fun: 'shake', focusAction: true,
+      modal({ icon: o.icon || '🤔', title, body: message ? (message.nodeType ? message : h('p', null, message)) : null, fun: 'shake', focusAction: true,
         actions: [
           { icon: '↩️', label: o.no || t('no'), kind: 'soft', id: 'confirmNo' },
           { icon: o.yesIcon || '✅', label: o.yes || t('yes'), kind: o.danger ? 'danger' : 'primary', id: 'confirmYes', run: () => { answer = true; } }
@@ -183,7 +183,11 @@
     const f = S.E[entity].fields.find(x => x.n === n) || { n, type: 'text' };
     const v = row[n];
     if (v === undefined || v === null || v === '') return '';
-    if (f.type === 'ref') return (depth || 0) > 3 ? '' : title(f.ref, DB.get(f.ref, v), (depth || 0) + 1);
+    if (f.type === 'ref') {
+      if ((depth || 0) > 3) return '';
+      const to = DB.get(f.ref, v), name = title(f.ref, to, (depth || 0) + 1);
+      return f.ref === 'staff' && to && to.active === false ? name + ' 🚫' : name;
+    }
     if (f.type === 'date') return g.I18N.date(v);
     if (f.type === 'month') return g.I18N.monthName(v);
     if (f.type === 'money') return g.I18N.money(v);
@@ -360,8 +364,8 @@
       const it = { f, err };
 
       if (f.type === 'ref') {
-        const list = DB.all(f.ref).filter(r => (r.active !== false || r.id === start) && (!f.filter || Object.keys(f.filter).every(k => r[k] === f.filter[k])) && (!o.scope || o.scope(f.ref, r)));
-        const options = list.map(r => [r.id, (o.refText && o.refText(f, r)) || title(f.ref, r)]).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
+        const list = DB.all(f.ref).filter(r => ((o.open ? o.open(f, r) : r.active !== false) || r.id === start) && (!f.filter || Object.keys(f.filter).every(k => r[k] === f.filter[k])) && (!o.scope || o.scope(f.ref, r)));
+        const options = list.map(r => [r.id, ((o.refText && o.refText(f, r)) || title(f.ref, r)) + (r.active === false ? ' 🚫' : '')]).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
         it.input = h('select', { id }, h('option', { value: '' }, ''), options.map(([v, l]) => h('option', { value: v }, l)));
         it.input.value = start;
       } else if (f.type === 'select') {

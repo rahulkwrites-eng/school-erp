@@ -31,6 +31,7 @@
   const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   const today = () => ymd(new Date());
   const nowTime = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+  const currentYear = () => Object.assign(new Error('current_session'), { code: 'current_session' });
 
   /* ?mode=demo or ?mode=real in a link picks the side; after that it is remembered */
   function startMode() {
@@ -169,13 +170,16 @@
     year() {
       const list = this.live('sessions');
       const picked = this.viewYear && this.viewYear[this.sid()];
-      return list.find(s => s.id === picked) || list.find(s => s.is_current) || list[0] || null;
+      return list.find(s => s.id === picked) || this.current();
     },
     setYear(id) { this.viewYear = Object.assign({}, this.viewYear, { [this.sid()]: id }); },
     /* the year the school is in now */
     current() {
       const list = this.live('sessions');
-      return list.find(s => s.is_current) || list[0] || null;
+      if (list.some(s => s.is_current)) return list.find(s => s.is_current);
+      /* no year is marked: take the one today falls in, else the newest */
+      const day = today();
+      return list.find(s => String(s.start_date) <= day && day <= String(s.end_date)) || list.slice().sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)))[0] || null;
     },
     /* the year on screen when it is an earlier one: that one is only for looking */
     pastYear() {
@@ -253,6 +257,10 @@
       if (t === 'users' && 'school_id' in patch && !patch.school_id) {
         patch = Object.assign({}, patch, { school_id: (patch.role || rec.role) === 'super_admin' ? null : rec.school_id || this.sid() });
       }
+      if (this.losesCurrentYear(t, rec, patch)) throw currentYear();
+      if ('active' in patch && !!patch.active !== (rec.active !== false) && (g.SCHEMA.E[t] || { fields: [] }).fields.some(f => f.n === 'disabled_on')) {
+        patch = Object.assign({}, patch, { disabled_on: patch.active ? null : patch.disabled_on || today() });
+      }
       if (this.remote) await this.remote.update(t, id, patch);
       const changes = this.cloud() || (opt && opt.quiet) ? null : this.diff(t, rec, patch);
       Object.assign(rec, patch);
@@ -276,6 +284,15 @@
       return Object.keys(out).length ? out : null;
     },
 
+    /* Every screen counts by the running year: it may not be switched off or left with no year marked. */
+    losesCurrentYear(t, rec, patch) {
+      if (t !== 'sessions' || !('active' in patch || 'is_current' in patch)) return false;
+      const on = 'active' in patch ? !!patch.active : rec.active !== false;
+      const marked = 'is_current' in patch ? !!patch.is_current : !!rec.is_current;
+      if (marked) return !on;
+      return !!rec.is_current && !this.all('sessions').some(s => s.id !== rec.id && s.is_current);
+    },
+
     /* Which records still point at this one. */
     refs(t, id) {
       const out = [];
@@ -286,7 +303,18 @@
       return out;
     },
 
+    /* The people further down, told first: a class holds its children through its sections. */
+    people(t, id) {
+      const through = { classes: ['sections', 'class_id', 'students', 'section_id'], departments: ['designations', 'department_id', 'staff', 'designation_id'], vehicles: ['routes', 'vehicle_id', 'students', 'route_id'] }[t];
+      if (!through) return [];
+      const [mid, up, entity, field] = through;
+      const ids = new Set(this.rows(mid).filter(r => r[up] === id).map(r => r.id));
+      const n = this.rows(entity).filter(r => ids.has(r[field]) && r.active !== false).length;
+      return n ? [{ entity, n }] : [];
+    },
+
     async remove(t, id, opt) {
+      if (t === 'sessions' && (this.get(t, id) || {}).is_current) throw currentYear();
       /* a school is switched off, never deleted: all its records hang on it */
       const used = t === 'school' ? [] : this.refs(t, id);
       if (t === 'school' || used.length) { const e = new Error('in_use'); e.code = 'in_use'; e.refs = used; throw e; }
@@ -524,7 +552,7 @@
   };
 
   const IMPORT_ORDER = ['school', 'sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types',
-    'staff', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework',
+    'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework',
     'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'events', 'notices',
     'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves', 'users'];
 

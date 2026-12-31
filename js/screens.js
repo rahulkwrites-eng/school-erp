@@ -3,7 +3,7 @@
 (function (g) {
   'use strict';
   const { h, btn, ibtn, clear, beep, modal, tell, oops, celebrate, confirm, toast, saved, guide, form, title, show, fieldLabel, mask, avatar, icon } = g.UI;
-  const { t, tv } = g.I18N;
+  const { t, tv, money } = g.I18N;
   const S = g.SCHEMA, DB = g.DB, U = g.U, Auth = g.Auth;
 
   const role = () => Auth.user.role;
@@ -68,7 +68,7 @@
   const ent = (name, group) => ({ id: name, route: 'list-' + name, group: group || S.E[name].group, icon: S.E[name].icon, label: S.E[name].label, show: () => can(name, 'r') });
   const act = (id, group, ic, label, showIf) => ({ id, route: 'do-' + id, group, icon: ic, label, show: showIf });
   const MODULES = [
-    ent('students'), ent('guardians'), ent('staff'), ent('users', 'people'),
+    ent('students'), ent('guardians'), ent('staff'), ent('duties'), ent('users', 'people'),
     act('attendance', 'study', '🙋', 'studentAttendance', () => can('student_attendance', 'r')),
     act('staffatt', 'study', '🕘', 'staffAttendance', () => can('staff_attendance', 'r')),
     act('timetable', 'study', '🗓️', 'timetable', () => can('timetable', 'r')),
@@ -407,6 +407,8 @@
     const low = entity === 'items' && r.active !== false && Number(r.qty) <= Number(r.min_qty || 0);
     if (r.active === false) chips.push(h('span', { class: 'chip off' }, '🚫 ' + t('disabled')));
     if (r.cancelled) chips.push(h('span', { class: 'chip off' }, '❌ ' + t('cancelled')));
+    /* a fee that was stopped is marked wherever its rate is still listed */
+    if (entity === 'fee_structure' && r.active !== false && (DB.get('fee_heads', r.fee_head_id) || {}).active === false) chips.push(h('span', { class: 'chip off' }, '🚫 ' + t('disabled')));
     if (entity === 'sessions' && r.is_current) chips.push(h('span', { class: 'chip ok' }, '✅ ' + t('is_current')));
     if (entity === 'users' && r.see_private && (r.role === 'teacher' || r.role === 'staff')) chips.push(h('span', { class: 'chip ok' }, '👁 ' + t('privateOn')));
     if (low) chips.push(h('span', { class: 'chip warn' }, '⚠️ ' + t('lowStock')));
@@ -480,7 +482,7 @@
     const tools = h('div', { class: 'tools' }, h('label', { class: 'pick grow' }, icon('🔍'), search));
     if (hasSection) {
       const sel = h('select', { 'aria-label': t('section'), id: 'listSection', onchange: e => { state.section = e.target.value; paint(); } },
-        h('option', { value: '' }, t('allClasses')), sortRows('sections', DB.live('sections').slice()).map(s => h('option', { value: s.id }, title('sections', s))));
+        h('option', { value: '' }, t('allClasses')), g.Modules.sections().map(s => h('option', { value: s.id }, title('sections', s))));
       sel.value = state.section;
       tools.append(sel);
     }
@@ -626,7 +628,7 @@
     const y = DB.current() || {};
     const days = (from, to) => { let n = 0; const d = new Date(from + 'T00:00'); for (let i = 0; i < 400 && U.ymd(d) <= to; i++, d.setDate(d.getDate() + 1)) if (d.getDay() !== 0) n++; return n; };
     const theirs = DB.all('leaves').filter(x => x.person === 'staff' && x.staff_id === staffId && x.active !== false && (!y.start_date || (x.from_date >= y.start_date && x.from_date <= y.end_date)));
-    return DB.live('leave_types').map(type => {
+    return DB.all('leave_types').filter(type => type.active !== false || theirs.some(x => x.leave_type_id === type.id)).map(type => {
       const of = status => theirs.filter(x => x.leave_type_id === type.id && x.status === status).reduce((n, x) => n + days(x.from_date, x.to_date), 0);
       return { type, used: of('approved'), asked: of('pending') };
     });
@@ -635,7 +637,7 @@
     const list = leaveBalance(staffId);
     if (!list.length || !can('leaves', 'r')) return null;
     return h('section', { class: 'balance' }, h('h3', null, icon('🌴'), ' ', t('leaveBalance')), h('ul', null, list.map(b => h('li', null,
-      h('span', null, tv(b.type.name)),
+      h('span', null, tv(b.type.name) + (b.type.active === false ? ' 🚫' : '')),
       h('b', null, b.type.days ? t('leftOf', { left: Math.max(0, b.type.days - b.used), days: b.type.days }) : t('usedDays', { n: b.used })),
       b.asked ? h('small', null, t('o_pending') + ': ' + b.asked) : null))));
   }
@@ -660,11 +662,12 @@
     const theirs = (def.mineToEdit || []).includes(role()) && !own;
     const mayEdit = can(entity, 'u') && !locked && !theirs && !rec.cancelled && entity !== 'payments';
     const self = entity === 'users' && rec.id === Auth.user.id;
+    const running = entity === 'sessions' && !!rec.is_current;
     const actions = [
       ...((EXTRA[entity] && EXTRA[entity](rec, done)) || []).filter(Boolean),
       mayEdit ? { icon: '✏️', label: t('edit'), kind: 'soft', id: 'editBtn', run: () => { m.close(); edit(entity, rec, after); return false; } } : null,
-      mayEdit && !self ? { icon: rec.active === false ? '✅' : '🚫', label: rec.active === false ? t('enable') : t('disable'), kind: 'soft', id: 'toggleBtn', run: () => { toggleActive(entity, rec, done); return false; } } : null,
-      (can(entity, 'd') || (own && entity === 'leaves' && rec.status === 'pending' && !DB.pastYear())) && !def.keep && !locked && !theirs && !self && !(entity === 'users' && DB.remote) ? { icon: '🗑️', label: t('delete'), kind: 'danger', id: 'deleteBtn', run: () => { removeFlow(entity, rec, done); return false; } } : null
+      mayEdit && !self && !(running && rec.active !== false) ? { icon: rec.active === false ? '✅' : '🚫', label: rec.active === false ? t('enable') : t('disable'), kind: 'soft', id: 'toggleBtn', run: () => { toggleActive(entity, rec, done); return false; } } : null,
+      (can(entity, 'd') || (own && entity === 'leaves' && rec.status === 'pending' && !DB.pastYear())) && !def.keep && !locked && !theirs && !self && !running && !(entity === 'users' && DB.remote) ? { icon: '🗑️', label: t('delete'), kind: 'danger', id: 'deleteBtn', run: () => { removeFlow(entity, rec, done); return false; } } : null
     ].filter(Boolean);
     beep('click');
     /* for people the picture stands at the top and can be changed right there */
@@ -675,11 +678,14 @@
       clear(body);
       if (person && (now.photo || mayEdit)) body.append(h('div', { class: 'facewrap' }, personFace(entity, rec.id, def.icon, () => { paintBody(); if (after) after(); })));
       body.append(details(entity, now, { skip: person ? ['photo'] : [], after }));
+      if (running && can(entity, 'u')) body.append(h('p', { class: 'note' }, '🔒 ' + t('runningYear')));
       if (entity === 'payments' && now.cancelled && now.cancel_reason) body.append(h('p', { class: 'note warn' }, '❌ ' + t('cancelReason') + ': ' + now.cancel_reason));
       if (entity === 'complaints') body.append(h('p', { class: 'note' }, '🗨️ ' + [nameOfUser(now.by_user), now.created_at ? g.I18N.date(U.ymd(new Date(now.created_at))) : ''].filter(Boolean).join(' · ')));
       if (entity === 'leaves' && now.person === 'student') body.append(h('p', { class: 'note' }, '🎒 ' + classOf(DB.get('students', now.student_id))));
-      if (entity === 'leaves' && now.person === 'staff' && (isBoss() || now.staff_id === Auth.user.staff_id)) body.append(balancePanel(now.staff_id));
-      if (entity === 'staff' && (isBoss() || now.id === Auth.user.staff_id)) body.append(balancePanel(now.id));
+      const panels = [];
+      if (entity === 'leaves' && now.person === 'staff' && (isBoss() || now.staff_id === Auth.user.staff_id)) panels.push(balancePanel(now.staff_id));
+      if (entity === 'staff' && (isBoss() || now.id === Auth.user.staff_id)) panels.push(g.Modules.workPanel(now, () => { paintBody(); if (after) after(); }), balancePanel(now.id));
+      body.append(...panels.filter(Boolean));
     };
     paintBody();
     const m = modal({ icon: person && (rec.photo || mayEdit) ? null : def.icon, title: title(entity, rec), body, actions });
@@ -689,15 +695,18 @@
   /* ---------- delete or disable ---------- */
   const refList = refs => h('ul', { class: 'refs' }, refs.map(r => h('li', null, icon(S.E[r.entity].icon), ' ', r.n + ' × ' + t(S.E[r.entity].label))));
 
+  /* "Class 3", not a bare 3, in a warning */
+  const callIt = (entity, rec) => (entity === 'classes' || entity === 'sections' ? t('class') + ' ' : '') + title(entity, rec);
+
   async function removeFlow(entity, rec, done) {
-    const name = title(entity, rec);
+    const name = callIt(entity, rec);
     const refs = DB.refs(entity, rec.id);
     if (refs.length) {
       beep('err');
-      modal({ icon: '🛑', title: t('cannotDelete', { name }), fun: 'shake', body: h('div', null, h('p', null, t('inUseText')), refList(refs), h('p', null, t('disableInstead'))),
+      modal({ icon: '🛑', title: t('cannotDelete', { name }), fun: 'shake', body: h('div', null, h('p', null, t('inUseText')), refList(DB.people(entity, rec.id).concat(refs)), h('p', null, t('disableInstead'))),
         actions: [
           { icon: '✖️', label: t('close') },
-          rec.active !== false && can(entity, 'u') ? { icon: '🚫', label: t('disable'), kind: 'primary', id: 'disableBtn', run: () => { toggleActive(entity, rec, done, true); } } : null
+          rec.active !== false && can(entity, 'u') ? { icon: '🚫', label: t('disable'), kind: 'primary', id: 'disableBtn', run: () => { toggleActive(entity, rec, done); } } : null
         ].filter(Boolean) });
       return;
     }
@@ -711,14 +720,27 @@
     beep('del'); toast(t('deleted'), '🗑️'); done();
   }
 
-  async function toggleActive(entity, rec, done, asked) {
+  async function toggleActive(entity, rec, done) {
     const on = rec.active === false;
-    if (!on && !asked) {
-      const refs = DB.refs(entity, rec.id);
-      const ok = await confirm(t('disableAsk', { name: title(entity, rec) }),
-        refs.length ? t('disableUsed') + ' ' + refs.map(r => r.n + ' × ' + t(S.E[r.entity].label)).join(', ') : t('disableText'),
+    const fees = ['students', 'fee_heads', 'routes'].includes(entity) && can('payments', 'r');
+    let plan = null; /* who takes over a leaving person's classes and duties */
+    if (!on && entity === 'staff' && can('sections', 'u') && can('timetable', 'u') && DB.live('staff').some(x => x.id !== rec.id) && g.Modules.workOf(rec.id).length) {
+      const login = DB.where('users', { staff_id: rec.id }).find(u => u.active !== false && u.id !== Auth.user.id);
+      plan = await g.Modules.askTakeOver(rec, { off: true, note: login ? '🔐 ' + t('loginOff', { role: t('o_' + login.role) }) : '' });
+      if (!plan) return;
+    } else if (!on) {
+      /* say first who and what is under it, what money is still owed, and what stops from now */
+      const under = DB.people(entity, rec.id).concat(DB.refs(entity, rec.id));
+      const due = fees && entity === 'students' ? g.Fees.ledger(rec).balance : 0;
+      const ok = await confirm(t('disableAsk', { name: callIt(entity, rec) }),
+        h('div', null, under.length ? h('p', null, t('disableUsed')) : null, under.length ? refList(under) : null, h('p', null, t('disableText')),
+          due > 0 ? h('p', { class: 'note warn', id: 'offDue' }, '💰 ' + t('offDue', { amount: money(due) })) : null, fees ? h('p', null, t('offFees')) : null),
         { icon: '⚠️', yes: t('disable'), yesIcon: '🚫' });
       if (!ok) return;
+    } else if (fees && entity === 'students') {
+      /* switching a child back on counts the months in between again: say how much first */
+      const more = g.Fees.ledger(Object.assign({}, rec, { active: true, disabled_on: null })).balance - g.Fees.ledger(rec).balance;
+      if (more > 0 && !(await confirm(t('enableAsk', { name: title(entity, rec) }), t('onAdds', { amount: money(more) }), { icon: '💰', yes: t('enable'), yesIcon: '✅' }))) return;
     }
     await DB.setActive(entity, rec.id, on);
     /* a person's login follows the person */
@@ -726,6 +748,7 @@
     if (link) for (const u of DB.where('users', { [link]: rec.id })) if (u.id !== Auth.user.id) await DB.setActive('users', u.id, on);
     beep(on ? 'ok' : 'del');
     toast(on ? t('enabled') : t('disabledDone'), on ? '✅' : '🚫');
+    if (plan) await g.Modules.giveWork(rec, plan);
     done();
   }
 
@@ -736,7 +759,8 @@
   };
   const HOOKS = {
     students: { auto: 'adm_no', defaults: () => ({ adm_no: String(Math.max(100, ...DB.all('students').map(s => Number(s.adm_no) || 0)) + 1), join_date: U.today() }) },
-    staff: { auto: 'emp_code', defaults: () => ({ emp_code: nextNo('staff', 'emp_code', 'E', 3), join_date: U.today() }) },
+    staff: { auto: 'emp_code', defaults: () => ({ emp_code: nextNo('staff', 'emp_code', 'E', 3), join_date: U.today() }),
+      after: async (rec, isNew) => { if (isNew) await g.Modules.offerWork(rec); } },
     certificates: {
       auto: 'number',
       defaults: () => ({ number: nextNo('certificates', 'number', 'C-', 4) }),
@@ -776,6 +800,10 @@
       }
     },
     fee_structure: {}, sessions: {
+      check: (v, old) => {
+        if (v.is_current && old && old.active === false) return t('enableFirst');
+        return old && old.is_current && !v.is_current && !DB.all('sessions').some(s => s.id !== old.id && s.is_current) ? t('keepCurrent') : null;
+      },
       /* a new year gets the fee rates of the last one; making a year current moves everyone by its list */
       after: async (rec, isNew) => {
         if (rec.is_current && DB.live('sessions').some(s => s.is_current && s.id !== rec.id)) await g.Modules.startSession(rec.id);
@@ -815,6 +843,12 @@
   }
   const optionFilter = entity => (f, v) => !(entity === 'users' && f.n === 'role' && v === 'super_admin' && role() !== 'super_admin');
   const scopeFor = () => (table, row) => !['parent', 'student'].includes(role()) || table !== 'students' || mine().studentIds.includes(row.id);
+  /* A switched-off class or section takes nobody new; the children still in it go on getting homework, exams and notices. */
+  const openFor = entity => (f, r) => {
+    if (f.ref === 'sections') return entity === 'students' ? g.Modules.takesNew(r) : g.Modules.inUse(r);
+    if (f.ref === 'classes') return ['sections', 'enquiries'].includes(entity) ? r.active !== false : g.Modules.classInUse(r);
+    return r.active !== false;
+  };
 
   function edit(entity, rec, after, opt) {
     const def = S.E[entity];
@@ -824,7 +858,7 @@
     const rules = formRules(entity, rec);
     const start = rec ? Object.assign({}, rec) : Object.assign({}, hook.defaults ? hook.defaults() : {}, rules.fixed, opt.preset || {});
     if (isNew) for (const f of def.fields) if (start[f.n] === undefined && f.d !== undefined) start[f.n] = f.d === 'today' ? U.today() : f.d === 'now' ? U.nowTime() : f.d;
-    const f = form(def.fields, start, { isNew, hide: rules.hide, optionFilter: optionFilter(entity), scope: scopeFor() });
+    const f = form(def.fields, start, { isNew, hide: rules.hide, optionFilter: optionFilter(entity), scope: scopeFor(), open: openFor(entity) });
     /* this form makes one record: a second Save finds the first one under the same number */
     const newId = isNew ? U.uid() : '';
     let busy = false;
@@ -894,7 +928,7 @@
     const r = role(), family = r === 'parent' || r === 'student', today = U.today(), list = [];
     const add = (id, ic, label, rows) => { if (rows.length) list.push({ id, ic, label, rows }); };
     if (!DB.pastYear() && !family) {
-      if (can('payments', 'r') && (isBoss() || r === 'staff')) add('fees', '💰', t('qfFees'), scoped('students', DB.live('students')).map(s => ({ s, due: g.Fees.ledger(s).balance })).filter(x => x.due > 0).sort((a, b) => b.due - a.due));
+      if (can('payments', 'r') && (isBoss() || r === 'staff')) add('fees', '💰', t('qfFees'), scoped('students', g.Modules.billed()).map(s => ({ s, due: g.Fees.ledger(s).balance })).filter(x => x.due > 0).sort((a, b) => b.due - a.due));
       if (can('student_attendance', 'r')) {
         const away = new Set(scoped('student_attendance', DB.where('student_attendance', { date: today })).filter(x => x.status === 'A').map(x => x.student_id));
         add('absent', '🙋', t('qfAbsent'), sortRows('students', scoped('students', DB.live('students')).filter(s => away.has(s.id))));
@@ -1063,5 +1097,5 @@
     return home(root);
   }
 
-  g.Screens = { show: showScreen, shell, paged, list, edit, detail, details, personFace, rowCard, sortRows, scoped, mine, can, isBoss, role, empty, ticker, welcome, removeFlow, toggleActive, markLeave, openSchool, chooseSchool, openYear, chooseYear, inYear, HOOKS, MODULES, visible, tile, tileRow, nextNo, mayReveal, leaveBalance, balancePanel, rowTitle, subLine };
+  g.Screens = { show: showScreen, openFor, shell, paged, list, edit, detail, details, personFace, rowCard, sortRows, scoped, mine, can, isBoss, role, empty, ticker, welcome, removeFlow, toggleActive, markLeave, openSchool, chooseSchool, openYear, chooseYear, inYear, HOOKS, MODULES, visible, tile, tileRow, nextNo, mayReveal, leaveBalance, balancePanel, rowTitle, subLine };
 })(window);
