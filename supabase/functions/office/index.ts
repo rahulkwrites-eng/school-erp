@@ -137,7 +137,39 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
     const fields = (data.slot ? ['slot:' + data.slot] : []).concat(keys);
     return { fields: fields.join(','), private: keys.some(k => (table.fields.find(f => f.n === k) || {}).pii) };
   }
-  g.Calc = { months, ratesFor, ledger, teaches, attendance, grade, result, PARENT_LINKS, parentIds, isParentOf, rollTaken, nextRoll, requestMarks };
+  const ROMANS = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10, xi: 11, xii: 12 };
+  const PRE = [
+    [/^(play|playgroup|playschool|pg|prenursery)$/, 2, 3], [/^(nursery|nur|balvatika1|bv1)$/, 3, 4],
+    [/^(lkg|kg1|jrkg|juniorkg|lowerkg|balvatika2|bv2)$/, 4, 5], [/^(ukg|kg2|srkg|seniorkg|upperkg|prep|preparatory|balvatika3|bv3)$/, 5, 6], [/^kg$/, 4, 6]
+  ];
+  function ageBand(className, year) {
+    const words = String(className || '').toLowerCase().replace(/^\s*(class|standard|std|grade)\b[\s.\-_]*/, '').split(/[^a-z0-9]+/).filter(Boolean);
+    const whole = words.join('');
+    const early = PRE.find(([re]) => re.test(whole));
+    if (early) return { min: early[1], max: early[2] };
+    const first = words[0] || '';
+    const n = ROMANS[first] || (/^\d{1,2}(st|nd|rd|th)?$/.test(first) ? parseInt(first, 10) : 0);
+    if (!(n >= 1 && n <= 12)) return null;
+    const min = n + (n <= year - 2021 ? 5 : 4);
+    return { min, max: n <= 10 ? min + 2 : null };
+  }
+  const startYear = (session, today) => (session && Number(String(session.start_date).slice(0, 4))) ||
+    Number(today.slice(0, 4)) - (today.slice(5) < '04-01' ? 1 : 0);
+  function ageCheck(dob, className, year, special) {
+    const band = ageBand(className, year);
+    if (!band) return null;
+    const over = special ? 2 : 0;
+    const age = /^\d{4}-\d{2}-\d{2}$/.test(String(dob || '')) ? year - Number(dob.slice(0, 4)) - (dob.slice(5) > '04-01' ? 1 : 0) : null;
+    let verdict = age === null ? '' : 'ok';
+    if (age !== null && age < band.min) verdict = age < band.min - 1 ? 'no' : 'ask';
+    else if (age !== null && band.max && age >= band.max + over) verdict = age >= band.max + over + 4 ? 'no' : 'ask';
+    return {
+      age, verdict, min: band.min, max: band.max ? band.max + over : null, year,
+      from: band.max ? (year - band.max - over) + '-04-02' : '', to: (year - band.min) + '-04-01',
+      lowest: band.max ? (year - band.max - over - 4) + '-04-02' : '', highest: (year - band.min + 1) + '-04-01'
+    };
+  }
+  g.Calc = { months, ratesFor, ledger, teaches, attendance, grade, result, PARENT_LINKS, parentIds, isParentOf, rollTaken, nextRoll, requestMarks, ageBand, ageCheck, startYear };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 // ----- js/demo.js -----

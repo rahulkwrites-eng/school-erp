@@ -51,6 +51,26 @@
   }
   const childrenOf = (guardianId, but) => DB.all('students').filter(x => x.id !== but && C.isParentOf(x, guardianId));
 
+  /* ---------- can two children be brother and sister? ---------- */
+  const samePerson = (a, b) => (!!a.id && a.id === b.id) || (!!a.mobile && a.mobile === b.mobile && plain(a.name) === plain(b.name));
+  /* only the number or only the name is alike: it may well be one person, but somebody has to say so */
+  const maybeSame = (a, b) => samePerson(a, b) || (!!a.mobile && a.mobile === b.mobile) || (!!a.name && plain(a.name) === plain(b.name));
+  /* 'yes', 'ask' or 'no', from the father, mother and guardian of each. A father or mother in common makes
+     them family; two different fathers and two different mothers never do, nor do two children with nobody
+     alike between them. */
+  function kin(a, b) {
+    const all = x => SLOTS.map(([s]) => x[s]).filter(Boolean);
+    const meet = test => all(a).some(p => all(b).some(q => test(p, q)));
+    const both = ['father', 'mother'].filter(s => a[s] && b[s]);
+    if (both.some(s => samePerson(a[s], b[s]))) return 'yes';
+    if (both.length && !both.some(s => maybeSame(a[s], b[s]))) return 'no';
+    if (!both.length && meet(samePerson)) return 'yes';
+    return meet(maybeSame) || !all(a).length || !all(b).length ? 'ask' : 'no';
+  }
+  /* the two side by side, so that whoever links them sees who the parents are */
+  const parentsSaid = people => SLOTS.filter(([s]) => people[s]).map(([s]) => t('o_' + s) + ' ' + people[s].name + (people[s].mobile ? ' (' + people[s].mobile + ')' : '')).join(', ') || '—';
+  const kinRows = rows => h('div', { class: 'kin' }, rows.map(([who, people]) => h('p', null, h('strong', null, who + ': '), parentsSaid(people))));
+
   /* give these children, and whoever already shares a mark with them, one family mark */
   async function join(list) {
     const marks = [...new Set(list.map(s => s.family_id).filter(Boolean))];
@@ -174,7 +194,7 @@
     let s = DB.get('staff', id);
     if ((!s || !s.mobile) && DB.remote) { try { s = await DB.remote.staffContact(id); } catch (e) { s = null; } }
     if (!s || !s.mobile) return null;
-    return { name: s.name, mobile: s.mobile, email: s.email, qualification: s.qualification, job_title: (DB.get('designations', s.designation_id) || {}).name || '', photo: s.photo };
+    return { name: s.name, mobile: s.mobile, gender: s.gender, email: s.email, qualification: s.qualification, job_title: (DB.get('designations', s.designation_id) || {}).name || '', photo: s.photo };
   }
 
   function edit(rec, after, opt) {
@@ -237,6 +257,8 @@
     const want = {};     /* logins ticked */
     const childPapers = [];
     let chosen = null;   /* a brother or sister picked on this form */
+    let agreed = '';     /* ... whose parents somebody has said are these, though not clearly the same */
+    const staffRecs = new Map();   /* member of staff picked -> what the school's record says of them */
 
     function makePerson(slot, record, typed, from) {
       const ic = SLOTS.find(x => x[0] === slot)[2];
@@ -249,12 +271,18 @@
       const pending = old && !record ? old.pending : [];
       /* the guardian's part stays shut until it is tapped, or until it is needed */
       const name = h('span');
+      /* said when the staff member picked for this place is somebody else than the one written here.
+         Built once: a button made again while it is being tapped would miss the tap */
+      const clashText = h('p');
+      const clash = h('div', { class: 'note warn clash', role: 'alert', hidden: true }, clashText,
+        h('div', { class: 'actions start' }, btn('🧑‍🏫', t('staffUse'), () => { beep('click'); useStaff(); }, 'soft small', { 'data-use-staff': slot })));
       const box = fold(slot, ic, name, !!typed || (old ? old.box.open : false) || (slot !== 'guardian' && !!record),
         others.length ? h('p', { class: 'note' }, '👨‍👩‍👧 ' + t('alsoParentOf', { names: others.map(kidLine).join(', ') })) : null,
+        clash,
         f.el,
         mayPaper ? docsFold({ owner: record ? { guardian_id: record.id } : null, kinds: PAPERS.guardian, pending }) : null,
         drop ? h('div', { class: 'actions start' }, drop) : null);
-      person[slot] = { record, form: f, box, name, pending, fromSibling: from === 'sibling', fromStaff: from === 'staff' };
+      person[slot] = { record, form: f, box, name, pending, clash, clashText, fromSibling: from === 'sibling', fromStaff: from === 'staff' };
       f.onchange = () => check();
       f.onenter = () => submit();
       clear(holder[slot]).append(box);
@@ -287,46 +315,112 @@
       const any = ['emergency_name', 'emergency_relation', 'emergency_mobile'].some(n => second.get(n));
       second.need('emergency_name', any);
       second.need('emergency_mobile', any);
-      top.need('staff_relation', !!top.get('staff_parent_id') && top.get('staff_parent_id') !== (start.staff_parent_id || ''));
+      top.need('staff_relation', !!top.get('staff_parent_id'));
       /* a child who lives with a guardian: that guardian gets a login, unless the box is unticked again */
       if (lives === 'guardian' && want.guardian === undefined) want.guardian = true;
     }
 
     /* a parent who works at the school: their part is filled from the staff record and they are called first */
     let staffFilled = relNow ? start.staff_parent_id + '|' + relNow : '';
+    const staffData = s => {
+      const data = { name: s.name, mobile: s.mobile, email: s.email, qualification: s.qualification, job_title: s.job_title, photo: s.photo, office_address: school.address || '', office_phone: school.phone || '' };
+      for (const k of Object.keys(data)) if (!data[k]) delete data[k];
+      return data;
+    };
     async function fillStaff() {
       const id = top.get('staff_parent_id'), rel = top.get('staff_relation');
+      if (id && !staffRecs.has(id)) {
+        staffRecs.set(id, null);
+        const s = await staffInfo(id);
+        if (!s) return;
+        staffRecs.set(id, s);
+        /* a saved staff child whose relation could not be worked out before: the number says which */
+        if (!rel && id === start.staff_parent_id) {
+          const found = SLOTS.map(([x]) => x).find(x => person[x].form.get('mobile') === s.mobile);
+          if (found) { staffFilled = id + '|' + found; top.set('staff_relation', found); }
+        }
+        return check(); /* comes back here with the record at hand */
+      }
       const key = id && rel ? id + '|' + rel : '';
       if (key === staffFilled) return;
+      const s = staffRecs.get(id);
+      if (key && !s) return; /* still on its way */
       staffFilled = key;
       for (const [slot] of SLOTS) if (person[slot].fromStaff && !person[slot].record) makePerson(slot, null);
-      if (!key) return;
-      const s = await staffInfo(id);
-      if (staffFilled !== key) return; /* chosen again meanwhile */
-      if (s && !person[rel].record) {
-        const data = Object.assign({}, s, { office_address: school.address || '', office_phone: school.phone || '' });
-        for (const k of Object.keys(data)) if (!data[k]) delete data[k];
-        if (!written(person[rel].form.values())) makePerson(rel, null, data, 'staff');
-        else for (const [k, v] of Object.entries(data)) person[rel].form.fill(k, v);
+      if (!key) return check();
+      const p = person[rel];
+      if (!p.record) {
+        const v = p.form.values();
+        if (!written(v)) makePerson(rel, null, staffData(s), 'staff');
+        /* details are added only to the same person, never to somebody else written there */
+        else if ((!v.name || plain(v.name) === plain(s.name)) && (!v.mobile || v.mobile === s.mobile)) for (const [k, x] of Object.entries(staffData(s))) p.form.fill(k, x);
       }
       firstChosen = true;
       top.set('first', rel);
       person[rel].box.open = true;
       check();
     }
+    /* the staff member picked has to be the one written in that place: the record says who they are */
+    function staffProblem() {
+      const rel = top.get('staff_relation'), id = top.get('staff_parent_id'), s = staffRecs.get(id);
+      if (!rel || !s) return null;
+      if ((rel === 'father' && s.gender === 'female') || (rel === 'mother' && s.gender === 'male')) return { kind: 'sex', slot: rel, rec: s };
+      const v = Object.assign({}, person[rel].record || {}, person[rel].form.values());
+      return plain(v.name) === plain(s.name) && v.mobile === s.mobile ? null : { kind: 'other', slot: rel, rec: s };
+    }
+    /* put the member of staff where somebody else was written */
+    function useStaff() {
+      const rel = top.get('staff_relation'), s = staffRecs.get(top.get('staff_parent_id'));
+      if (!rel || !s) return;
+      const p = person[rel];
+      /* the same number is the same person, spelled another way; another number is another person */
+      if (p.form.get('mobile') === s.mobile) p.form.set('name', s.name);
+      else makePerson(rel, null, staffData(s), 'staff');
+      person[rel].box.open = true;
+      check();
+    }
 
     /* ----- brother or sister ----- */
     const known = rec ? siblings(rec) : [];
-    let sibling = null;
+    const sibNote = h('p', { class: 'note', role: 'status', hidden: true });
+    let sibling = null, pick = null;
     if (!known.length) {
       const mates = DB.live('students').filter(s => s.id !== selfId).map(s => [s.id, kidLine(s) + ' · ' + s.adm_no]).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
-      const pick = h('select', { id: 'sibPick', onchange: () => take(pick.value) }, h('option', { value: '' }, ''), mates.map(([v, l]) => h('option', { value: v }, l)));
-      sibling = h('div', { class: 'fld always' }, h('div', { class: 'box' }, pick, h('label', { for: 'sibPick' }, t('siblingPick'))));
+      pick = h('select', { id: 'sibPick', onchange: () => take(pick.value) }, h('option', { value: '' }, ''), mates.map(([v, l]) => h('option', { value: v }, l)));
+      sibling = h('div', { class: 'stack' }, h('div', { class: 'fld always' }, h('div', { class: 'box' }, pick, h('label', { for: 'sibPick' }, t('siblingPick')))), sibNote);
     } else sibling = h('p', { class: 'note' }, '👫 ' + t('siblings') + ': ' + known.map(kidLine).join(', '));
 
-    /* the parents of the child picked come over, wherever nothing was written by hand */
-    function take(id) {
-      chosen = id ? DB.get('students', id) : null;
+    /* who is written on the form; with `own`, leaving out what came over from a brother or sister */
+    function peopleNow(own) {
+      const out = {};
+      for (const [slot] of SLOTS) {
+        const p = person[slot];
+        if (own && p.fromSibling) continue;
+        const v = p.form.values();
+        if (written(v)) out[slot] = { id: p.record && p.record.id, name: v.name, mobile: v.mobile };
+      }
+      return out;
+    }
+
+    /* the parents of the child picked come over, wherever nothing was written by hand - but only when
+       those already on the form can be that child's parents too */
+    let turn = 0;
+    async function take(id) {
+      const mine = peopleNow(true), now = ++turn;
+      let next = id ? DB.get('students', id) : null;
+      const verdict = next && Object.keys(mine).length ? kin(mine, slots(next)) : '';
+      if (verdict === 'no' || verdict === 'ask') {
+        const rows = kinRows([[child.get('name') || t('o_student'), mine], [next.name, slots(next)]]);
+        const yes = verdict === 'ask' && await confirm(t('sibAsk'), rows, { icon: '👫', yes: t('sibYes'), no: t('cancel') });
+        if (now !== turn) return;
+        if (yes) agreed = next.id;
+        else {
+          if (verdict === 'no') oops(t('sibNo'), rows);
+          next = null;
+          pick.value = '';
+        }
+      }
+      chosen = next;
       const theirs = chosen ? slots(chosen) : {};
       for (const [slot] of SLOTS) {
         const now = person[slot];
@@ -359,14 +453,81 @@
         ...SLOTS.filter(([slot]) => filled(slot)).map(([slot]) => row(slot, t('o_' + slot), person[slot].record && users.find(u => u.guardian_id === person[slot].record.id))));
     }
 
+    /* ----- is the birth date right for the class? ----- */
+    const year = C.startYear(DB.current(), U.today());
+    const ageNote = h('p', { class: 'agenote', role: 'status', hidden: true });
+    if (child.part('dob')) child.part('dob').append(ageNote);
+    const range = a => t(a.max ? 'ageRange' : 'ageRangeMin', { cls: a.cls, min: a.min, max: a.max, year: a.year, from: g.I18N.date(a.from), to: g.I18N.date(a.to) });
+    /* a child already on record is held to the rule only when the class or the birth date is changed */
+    const ageMatters = () => isNew || child.get('dob') !== (rec.dob || '') || child.get('section_id') !== (rec.section_id || '');
+    function paintAge() {
+      const section = DB.get('sections', child.get('section_id')), cls = section ? (DB.get('classes', section.class_id) || {}).name : '';
+      const typed = child.get('dob');
+      const dob = typed && !g.UI.problem(field('students', 'dob'), typed, {}) ? typed : '';
+      /* the class of a child who has left is the one they left from: today's age says nothing about it */
+      const a = cls && !(rec && rec.active === false) ? C.ageCheck(dob, cls, year, !!child.get('cwsn')) : null;
+      ageNote.hidden = !a;
+      const input = child.part('dob') && child.part('dob').querySelector('input');
+      if (input) { /* the calendar offers only what can be saved */
+        input.min = a && ageMatters() ? a.lowest : '';
+        input.max = a && ageMatters() && a.highest < U.today() ? a.highest : U.today();
+      }
+      if (!a) return null;
+      a.cls = cls;
+      ageNote.className = 'agenote ' + a.verdict;
+      ageNote.textContent = ({ ok: '✅ ', ask: '⚠️ ', no: '⛔ ' }[a.verdict] || '🎂 ') + range(a);
+      return a;
+    }
+
+    /* ----- what is wrong between the parts: said where it is, listed above Save, and Save waits for it ----- */
+    let problems = [];
+    const between = { showAll() {}, missing: () => problems };
+    const goTo = el => () => {
+      if (!el) return;
+      for (let d = el.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const first = el.querySelector('button, input, select');
+      if (first) first.focus({ preventScroll: true });
+    };
+    function judge() {
+      problems = [];
+      const staff = staffProblem();
+      for (const [slot] of SLOTS) {
+        const p = person[slot], bad = !!staff && staff.kind === 'other' && staff.slot === slot;
+        if (bad) {
+          p.clashText.textContent = '⛔ ' + t('staffClash', { name: staff.rec.name, mobile: staff.rec.mobile });
+          if (p.clash.hidden) p.box.open = true;
+          problems.push({ label: t('o_' + slot) + ': ' + t('staffDiffers'), go: goTo(p.clash) });
+        }
+        p.clash.hidden = !bad;
+      }
+      if (staff && staff.kind === 'sex') {
+        const message = t('staffSex', { name: staff.rec.name, sex: t('o_' + staff.rec.gender), relation: t('o_' + staff.slot) });
+        top.setError('staff_relation', message, true);
+        problems.push({ label: message, go: goTo(top.part('staff_relation')) });
+      }
+
+      const family = chosen ? kin(peopleNow(), slots(chosen)) : '';
+      sibNote.hidden = !family;
+      sibNote.className = family === 'no' || (family === 'ask' && agreed !== chosen.id) ? 'note warn' : 'note';
+      sibNote.textContent = !family ? '' : family === 'no' ? '⛔ ' + t('sibNo') : family === 'yes' || agreed === chosen.id ? '✅ ' + t('sibMatch') : '⚠️ ' + t('sibUnsure');
+      if (family === 'no') problems.push({ label: t('sibDiffer'), go: goTo(sibNote.parentElement) });
+
+      const age = paintAge();
+      if (age && age.verdict === 'no' && ageMatters()) {
+        child.setError('dob', t('ageWrong', { n: age.age, cls: age.cls }), true);
+        problems.push({ label: t('ageWrong', { n: age.age, cls: age.cls }), go: goTo(child.part('dob')) });
+      }
+    }
+
     /* ----- saving ----- */
-    const parts = () => [child, top, ...SLOTS.map(([s]) => person[s].form), second, last];
+    const parts = () => [child, top, ...SLOTS.map(([s]) => person[s].form), second, last, between];
     const todo = g.UI.todo(parts);
     let saveBtn = null, checking = false;
     function check() {
       if (checking) return;
       checking = true;
-      try { sameAddress(); needs(); } finally { checking = false; }
+      try { sameAddress(); needs(); judge(); } finally { checking = false; }
       const ok = todo.update();
       if (saveBtn) saveBtn.classList.toggle('pending', !ok);
       paintLogins();
@@ -381,6 +542,9 @@
       try { return await save(); } finally { busy = false; }
     }
     async function save() {
+      /* the staff record has to be at hand before anything can be said about it */
+      const staffId = top.get('staff_parent_id');
+      if (staffId && !staffRecs.get(staffId)) { const s = await staffInfo(staffId); if (s) staffRecs.set(staffId, s); }
       check();
       if (!todo.go()) return false;
       const topValues = top.values();
@@ -406,6 +570,16 @@
 
       const clash = DB.clash('students', Object.assign({}, rec || {}, values), selfId);
       if (clash) return wrong(child, clash, clash === 'roll_no' ? t('rollTaken') : undefined);
+
+      /* a brother or sister whose parents are not clearly these: somebody has to say so */
+      if (chosen && agreed !== chosen.id && kin(peopleNow(), slots(chosen)) === 'ask') {
+        const rows = kinRows([[child.get('name'), peopleNow()], [chosen.name, slots(chosen)]]);
+        if (!(await confirm(t('sibAsk'), rows, { icon: '👫', yes: t('sibYes'), no: t('cancel') }))) return false;
+        agreed = chosen.id;
+      }
+      /* an age a little outside the class's range can be right, so it is asked, not refused */
+      const age = paintAge();
+      if (age && age.verdict === 'ask' && ageMatters() && !(await confirm(t('ageAsk'), t('ageIs', { n: age.age, year: age.year }) + ' ' + range(age), { icon: '🎂', yes: t('saveAnyway'), no: t('cancel') }))) return false;
 
       /* the same child twice is easy to do by mistake: a same name and birth date are pointed out first */
       if (isNew) {
@@ -443,6 +617,10 @@
         if (old) { use[slot] = old; if (Object.keys(patch).length) updates.push([old.id, patch]); }
         else fresh[slot] = data;
       }
+
+      /* a father, mother or guardian on record is never taken off a child without saying so */
+      const gone = isNew ? [] : SLOTS.map(([s]) => s).filter(s => before[s] && !Object.values(use).some(u => u.id === before[s].id));
+      if (gone.length && !(await confirm(t('parentCutAsk'), h('div', { class: 'kin' }, gone.map(s => h('p', null, h('strong', null, t('o_' + s) + ': '), before[s].name))), { icon: '✂️', yes: t('saveAnyway'), no: t('cancel') }))) return false;
 
       const made = [];
       let out;
@@ -528,6 +706,8 @@
       list.length ? h('div', { class: 'rows' }, list.map(x => h('div', { class: 'row static', 'data-id': x.id },
         h('button', { type: 'button', class: 'grow linklike', onclick: () => { beep('click'); g.App.go('student-' + x.id); } },
           h('strong', null, x.name + (x.active === false ? ' 🚫' : '')), h('small', null, t('class') + ' ' + classOf(x))),
+        /* two joined by hand whose parents differ: whoever may put it right is told */
+        canEdit && kin(slots(s), slots(x)) === 'no' ? h('span', { class: 'chip warn odd' }, '⚠️ ' + t('sibDiffer')) : null,
         canEdit ? btn('✂️', t('unlinkSibling'), () => unlink(s, x, again), 'soft small') : null)))
         : h('p', { class: 'note' }, t('noSiblings')),
       canEdit ? h('div', { class: 'actions' }, btn('➕', t('addSibling'), () => addSibling(s, again), 'soft', { id: 'addSibling' })) : null);
@@ -536,15 +716,29 @@
   function addSibling(s, done) {
     const already = new Set([s.id, ...siblings(s).map(x => x.id)]);
     const list = DB.live('students').filter(x => !already.has(x.id)).map(x => [x.id, kidLine(x) + ' · ' + x.adm_no]).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
-    const select = h('select', { id: 'sibAdd', onchange: () => { ok.disabled = !select.value; } }, h('option', { value: '' }, ''), list.map(([v, l]) => h('option', { value: v }, l)));
+    /* said as soon as a child is picked: whether the parents fit, and who they are */
+    const said = h('div', { class: 'stack', role: 'status' });
+    const pair = other => [[s.name, slots(DB.get('students', s.id) || s)], [other.name, slots(other)]];
+    const fit = other => { const p = pair(other); return kin(p[0][1], p[1][1]); };
+    const picked = () => {
+      const other = DB.get('students', select.value), v = other ? fit(other) : '';
+      clear(said);
+      if (other) said.append(h('p', { class: v === 'yes' ? 'note' : 'note warn' }, v === 'yes' ? '✅ ' + t('sibMatch') : v === 'no' ? '⛔ ' + t('sibNo') : '⚠️ ' + t('sibUnsure')), kinRows(pair(other)));
+      ok.disabled = !other || v === 'no';
+    };
+    const select = h('select', { id: 'sibAdd', onchange: () => picked() }, h('option', { value: '' }, ''), list.map(([v, l]) => h('option', { value: v }, l)));
     const share = h('input', { type: 'checkbox', id: 'sibShare', checked: true });
     const m = modal({ icon: '👫', title: t('addSibling'), body: h('div', { class: 'stack' },
       h('div', { class: 'fld always' }, h('div', { class: 'box' }, select, h('label', { for: 'sibAdd' }, t('student')))),
+      said,
       h('label', { class: 'fld switch' }, share, h('span', { class: 'knob', 'aria-hidden': 'true' }), h('span', null, t('copyParents')))), actions: [
       { icon: '↩️', label: t('cancel') },
       { icon: '💾', label: t('save'), kind: 'primary', id: 'sibSave', run: async () => {
         const other = DB.get('students', select.value);
         if (!other) return false;
+        const v = fit(other);
+        if (v === 'no') return false;
+        if (v === 'ask' && !(await confirm(t('sibAsk'), kinRows(pair(other)), { icon: '👫', yes: t('sibYes'), no: t('cancel') }))) return false;
         if (share.checked && !(await shareParents(s, other))) return false;
         await join([DB.get('students', s.id), DB.get('students', other.id)]);
         saved(); done();
@@ -571,6 +765,8 @@
     for (const [slot] of SLOTS) {
       const a = mine[slot], b = theirs[slot];
       if (!a && !b) continue;
+      /* two different people in one place (two fathers, say): each child keeps their own */
+      if (a && b && a.id !== b.id && !maybeSame(a, b)) continue;
       keep[slot] = a && b && a.id !== b.id ? better(a, b) : a || b;
       for (const p of [a, b]) if (p && p.id !== keep[slot].id && !swap.has(p.id)) { swap.set(p.id, keep[slot].id); replaced.push(p); }
     }

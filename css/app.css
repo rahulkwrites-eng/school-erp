@@ -152,6 +152,15 @@ img.logo { object-fit: cover; border-radius: 50%; }
 /* a value said back in words, like a birth date */
 .fld .say { display: block; color: var(--pri); font-size: .82rem; }
 .fld .say:empty { display: none; }
+/* what the class asks of a birth date, under the box */
+.agenote { margin: 2px 0 0; font-size: .82rem; color: var(--mut); }
+.agenote.ok { color: var(--ok); }
+.agenote.ask { color: var(--warn); font-weight: 700; }
+.agenote.no { color: var(--err); font-weight: 700; }
+/* parents of two children, one under the other; and a note that a staff record says otherwise */
+.kin p { margin: 4px 0 0; overflow-wrap: anywhere; text-align: start; }
+.note.clash p { margin: 0 0 6px; }
+.note.clash .actions { margin: 0; }
 /* what is still needed before Save, each a button that goes to its box */
 .todo { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin-top: 12px; }
 .todo button.chip { min-height: 34px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); white-space: normal; }

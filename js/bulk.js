@@ -414,10 +414,12 @@
       existing.set(sameKey(entity, v), r);
     }
     const seen = new Map(), unique = new Map(), newParents = new Map(), mums = new Map();
+    const year = g.Calc.startYear(DB.current(), U.today());
 
     const out = data.map(({ line, cells }) => {
       const raw = key => (has(key) ? cells[header.at[key]] || '' : '');
       const values = {}, errors = [], notes = [];
+      let odd = false; /* the age is a little outside what the class asks: added, and pointed out */
       /* unusable: nothing sensible could be read, so the fixing box starts empty */
       const bad = (col, message, unusable) => errors.push({ key: col.key, label: col.label, message, unusable: !!unusable });
       const colOf = key => cols.find(c => c.key === key) || { key, label: key };
@@ -510,6 +512,10 @@
             if (unique.has(k)) { status = 'bad'; errors.push({ key: 'roll_no', label: fieldLabel(def.fields.find(x => x.n === 'roll_no')), message: t('bulkSameAs', { n: unique.get(k) }) }); }
             else unique.set(k, line);
           }
+          /* the birth date has to suit the class: a slip is refused, a little outside is let through and pointed out */
+          const age = status === 'ok' && entity === 'students' && cls && g.Calc.ageCheck(values.dob, cls.name, year, !!values.cwsn);
+          if (age && age.verdict === 'no') { status = 'bad'; errors.push({ key: 'dob', label: fieldLabel(def.fields.find(x => x.n === 'dob')), message: t('ageWrong', { n: age.age, cls: cls.name }) }); }
+          else odd = !!age && age.verdict === 'ask';
           if (status === 'ok') {
             if (values.newParent) newParents.set(values.parentKey, values.newParent);
             if (values.newMother) newParents.set(values.motherKey, values.newMother);
@@ -519,7 +525,7 @@
           }
         }
       }
-      return { line, cells, values, errors, notes, status };
+      return { line, cells, values, errors, notes, status, odd };
     });
     return { entity, cols, header, rows: out, newParents: [...newParents.values()], parentKeys: [...newParents.keys()] };
   }
@@ -600,7 +606,9 @@
       const pick = (f.ref === 'subjects' && list.find(r => /^(english|hindi|math)/i.test(r.name))) || list[0]; /* a subject every class has */
       return pick ? title(f.ref, pick) : '';
     }
-    if (f.type === 'date') return f.n === 'dob' ? day(2015, 3, 15) : f.n === 'end_date' || f.n === 'followup' ? '' : f.n === 'due' ? day(today.getFullYear(), today.getMonth() + 1, today.getDate()) : day(today.getFullYear(), today.getMonth() + 1, today.getDate());
+    /* a birth date that suits the class of the example line */
+    const band = entity === 'students' && g.Calc.ageBand(cls.name || '1', g.Calc.startYear(DB.current(), U.today()));
+    if (f.type === 'date') return f.n === 'dob' ? (band ? day(g.Calc.startYear(DB.current(), U.today()) - band.min - 1, 9, 15) : day(2015, 3, 15)) : f.n === 'end_date' || f.n === 'followup' ? '' : f.n === 'due' ? day(today.getFullYear(), today.getMonth() + 1, today.getDate()) : day(today.getFullYear(), today.getMonth() + 1, today.getDate());
     if (f.type === 'time') return '09:30';
     if (f.type === 'select') return optionLabel(f, f.d && f.d !== 'today' ? f.d : f.opts[0]);
     if (f.type === 'bool') return t('no');
@@ -726,6 +734,7 @@
       const statsBox = h('div', { class: 'stats' });
       const nothing = h('p', { class: 'note warn' }, t('bulkNothing'));
       const parents = h('p', { class: 'note' });
+      const oddAges = h('p', { class: 'note warn' });
       const hint = h('p', { class: 'note' }, '✏️ ' + t('bulkFixHint'));
       const list = h('ul', { class: 'fixlist' });
       const more = h('div', { class: 'actions' });
@@ -893,6 +902,9 @@
         nothing.hidden = !!plan.rows.length;
         parents.hidden = !plan.newParents.length;
         parents.textContent = '👨‍👩‍👧 ' + t('bulkParents', { n: plan.newParents.length });
+        const odd = good.filter(r => r.odd).map(r => r.line);
+        oddAges.hidden = !odd.length;
+        oddAges.textContent = '🎂 ' + t('bulkAge', { lines: odd.slice(0, 12).join(', ') + (odd.length > 12 ? ' …' : '') });
         hint.hidden = !bad.length;
         list.hidden = !cards.size;
         goodTable(good);
@@ -906,7 +918,7 @@
 
       clear(box).append(...[
         error ? h('p', { class: 'note warn', role: 'alert' }, '⚠️ ' + error) : null,
-        statsBox, nothing, parents, hint, list, more, goodBox, leftOut, saveBar,
+        statsBox, nothing, parents, oddAges, hint, list, more, goodBox, leftOut, saveBar,
         h('div', { class: 'actions' }, btn('↩️', t('bulkOther'), () => { beep('click'); clearTimeout(timer); start(); }, 'soft'), problemsBtn)
       ].filter(Boolean));
       update();
