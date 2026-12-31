@@ -129,7 +129,7 @@
       this.freshen();
     },
     async freshen() {
-      if (!DB.remote || !Auth.user || this.freshening || g.Remote.age() <= 90000) return;
+      if (!DB.remote || !Auth.user || this.freshening || !g.Remote.complete() || g.Remote.age() <= 90000) return;
       this.freshening = true;
       const who = Auth.user.id;
       try {
@@ -177,10 +177,38 @@
         if (page === 'wizard' && !hasSchool && !DB.demo && !DB.cloud()) return g.Setup.open(root);
         if (pages[page] && page !== 'wizard') Auth[page](root); else Auth.landing(root);
       } else {
+        /* the home page shows before the long lists are in; every other page waits for them */
+        if (DB.remote && DB.remote.complete && !DB.remote.complete() && page && page !== 'home') return this.waitFor();
         g.Screens.show(root, page || 'home', a, rest.join('-'));
         this.ownPassword();
       }
       if (!keepScroll) { g.scrollTo(0, 0); }
+    },
+
+    waitFor() {
+      const want = location.hash;
+      if (this.holding === want) return;
+      this.holding = want;
+      let ride = null, over = false;
+      /* a moment later, so that the sign-in's own bus has driven off */
+      setTimeout(() => { if (!over) ride = g.Doodles.bus(t('busBooks'), { later: true }); }, 30);
+      const done = () => { over = true; this.holding = ''; if (ride) ride.close(); };
+      DB.remote.ready().then(() => {
+        done();
+        if (Auth.user && location.hash === want) this.route();
+      }, async () => {
+        done();
+        await oops(t('oops'), t('errNetwork'));
+        if (Auth.user && location.hash === want) location.hash = 'home';
+      });
+    },
+    /* the long lists arrive after the home page is up: draw it again with them */
+    whenFull() {
+      if (!DB.remote || !DB.remote.complete || DB.remote.complete() || !Auth.user) return;
+      const who = Auth.user.id;
+      DB.remote.ready().then(() => {
+        if (Auth.user && Auth.user.id === who && /^(home)?$/.test(location.hash.slice(1)) && !document.querySelector('.shade')) this.route(true);
+      }, () => { /* asked again when a page needs them */ });
     },
 
     /* ---------- signed in ---------- */
@@ -195,6 +223,7 @@
       if (this.picked && this.picked !== DB.sid()) toast(DB.school().name, DB.school().logo_emoji || '🏫');
       this.picked = '';
       if (DB.remote) g.Modules.sendHeld();
+      this.whenFull();
       setTimeout(() => { if (!(Auth.user && Auth.user.must_change)) g.Screens.welcome(); }, 250);
     },
     /* the sign-out button asks first: one stray tap must not throw the person out */
@@ -304,6 +333,7 @@
       this.route();
       if (ride) ride.close();
       if (Auth.user && DB.remote) g.Modules.sendHeld();
+      this.whenFull();
       if (g.Remote && g.Remote.configured()) g.Remote.greet();
     }
   };

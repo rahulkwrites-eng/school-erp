@@ -110,7 +110,12 @@
     const u = ctx.user;
     let students = [];
     if (u.role === 'student' && u.student_id) students = [await ctx.db.get('students', u.student_id)].filter(Boolean);
-    if (u.role === 'parent' && u.guardian_id) students = (await ctx.db.list('students', { guardian_id: u.guardian_id })).filter(s => s.active !== false);
+    if (u.role === 'parent' && u.guardian_id) {
+      /* father, mother, guardian and first contact all see the child */
+      const found = new Map();
+      for (const column of C.PARENT_LINKS) for (const s of await ctx.db.list('students', { [column]: u.guardian_id })) found.set(s.id, s);
+      students = [...found.values()].filter(s => s.active !== false);
+    }
     const sections = students.map(s => s.section_id), classes = [];
     for (const id of sections) { const s = await ctx.db.get('sections', id); if (s) classes.push(s.class_id); }
     return (ctx._mine = { students, ids: students.map(s => s.id), sections, classes });
@@ -134,7 +139,7 @@
       class_id: r => m.classes.includes(r.class_id),
       staff_id: r => !!ctx.user.staff_id && r.staff_id === ctx.user.staff_id,
       self_staff: r => r.id === ctx.user.staff_id,
-      guardian: r => r.id === ctx.user.guardian_id || m.students.some(s => s.guardian_id === r.id),
+      guardian: r => r.id === ctx.user.guardian_id || m.students.some(s => C.isParentOf(s, r.id)),
       route_vehicle: () => false,
       by_user: r => r.by_user === ctx.user.id,
       leave: r => r.by_user === ctx.user.id || m.ids.includes(r.student_id) || (!!ctx.user.staff_id && r.staff_id === ctx.user.staff_id)
@@ -207,6 +212,7 @@
   }
   async function clash(ctx, entity, row, skipId) {
     const rows = (await ctx.db.list(entity, {})).filter(r => r.id !== skipId);
+    if (entity === 'students' && C.rollTaken(rows, Object.assign({ id: skipId }, row))) return row.roll_no;
     for (const f of S.E[entity].fields) {
       if (f.u && row[f.n] !== undefined && row[f.n] !== '' && rows.some(r => norm(r[f.n]) === norm(row[f.n]))) return row[f.n];
     }
@@ -678,6 +684,13 @@
     }
     const bad = await clash(ctx, target, patch, rec.id);
     if (bad !== null) return no(ctx, 'clash', { value: bad });
+    if (target === 'students' && ('roll_no' in patch || 'section_id' in patch)) {
+      const now = Object.assign({}, rec, patch);
+      if (C.rollTaken(await ctx.db.list('students', { section_id: now.section_id }), now)) {
+        if (patch.roll_no) return no(ctx, 'clash', { value: patch.roll_no });
+        patch.roll_no = null; /* the number is taken in the new section: a new one is given later */
+      }
+    }
     await ctx.db.update(target, rec.id, patch);
     return yes('✅ ' + ctx.say('saved', { what: await label(ctx, type, Object.assign({}, found.rec, target === type ? patch : {})) + ' — ' + ctx.tl(field === 'section_id' ? 'class' : field === 'roll_no' ? 'rollNo' : field) + ': ' + value }));
   }

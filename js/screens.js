@@ -27,19 +27,36 @@
     const u = Auth.user;
     let students = [];
     if (u.role === 'student') students = [DB.get('students', u.student_id)].filter(Boolean);
-    if (u.role === 'parent') students = DB.where('students', { guardian_id: u.guardian_id }).filter(s => s.active !== false);
+    if (u.role === 'parent') students = DB.all('students').filter(s => g.Calc.isParentOf(s, u.guardian_id) && s.active !== false);
     const sections = students.map(s => s.section_id);
     const classes = sections.map(id => (DB.get('sections', id) || {}).class_id);
     /* the buses of the routes these children ride */
     const vehicles = students.map(s => (DB.get('routes', s.route_id) || {}).vehicle_id).filter(Boolean);
-    return { students, studentIds: students.map(s => s.id), sections, classes, vehicles, staffId: u.staff_id, guardianId: u.guardian_id, userId: u.id };
+    /* a class teacher also sees the leaves and change requests of the children of that class */
+    let classStudents = [];
+    if (u.role === 'teacher' && u.staff_id) {
+      const own = new Set(DB.all('sections').filter(x => x.teacher_id === u.staff_id).map(x => x.id));
+      classStudents = DB.all('students').filter(x => own.has(x.section_id)).map(x => x.id);
+    }
+    return { students, studentIds: students.map(s => s.id), sections, classes, vehicles, staffId: u.staff_id, guardianId: u.guardian_id, userId: u.id, classStudents };
   }
   const AUDIENCE = { parent: ['all', 'parents'], student: ['all', 'students'], teacher: ['all', 'teachers', 'staff'], staff: ['all', 'staff'], other: ['all', 'staff'] };
   function scoped(entity, rows) {
     const r = role(), def = S.E[entity];
     if (!can(entity, 'r')) return [];
-    /* scanned papers without permission: only what this person uploaded (online the database holds to this itself) */
-    if (entity === 'documents' && S.withheld(Auth.user, entity)) return rows.filter(x => x.by_user === Auth.user.id);
+    if (entity === 'documents') {
+      /* scanned papers without permission: only what this person uploaded, and their own (online the database holds to this itself) */
+      const u = Auth.user, ownPaper = x => x.by_user === u.id || (!!u.staff_id && x.staff_id === u.staff_id);
+      if (S.withheld(u, entity)) return rows.filter(ownPaper);
+      /* a teacher's permission is for the papers of children and parents, not of other staff */
+      if (r === 'teacher') return rows.filter(x => !x.staff_id || ownPaper(x));
+    }
+    /* an admin sees every request; a class teacher those of the class (private ones only with permission); others their own */
+    if (entity === 'requests') {
+      if (isBoss()) return rows.slice();
+      const u = Auth.user, m = mine();
+      return rows.filter(x => x.by_user === u.id || (m.classStudents.includes(x.student_id) && (!x.private || !!u.see_private)));
+    }
     if (def.own === 'audience') {
       if (isBoss() || r === 'staff') return rows.slice();
       /* a family sees a notice for one class only when a child of theirs is in it; everyone sees what they wrote */
@@ -55,10 +72,14 @@
       class_id: x => m.classes.includes(x.class_id),
       staff_id: x => !!m.staffId && x.staff_id === m.staffId,
       self_staff: x => x.id === m.staffId,
-      guardian: x => x.id === m.guardianId || m.students.some(s => s.guardian_id === x.id),
+      /* a child sees their father, mother and guardian; a parent only their own details */
+      guardian: x => x.id === m.guardianId || (r === 'student' && m.students.some(s => g.Calc.isParentOf(s, x.id))),
       route_vehicle: x => m.vehicles.includes(x.id),
       by_user: x => x.by_user === m.userId,
-      leave: x => x.by_user === m.userId || m.studentIds.includes(x.student_id) || (!!m.staffId && x.staff_id === m.staffId)
+      leave: x => x.by_user === m.userId || m.studentIds.includes(x.student_id) || (!!m.staffId && x.staff_id === m.staffId) || m.classStudents.includes(x.student_id),
+      /* a family's own papers (a child also sees their parents'), and each member of staff their own */
+      paper: x => x.by_user === m.userId || m.studentIds.includes(x.student_id) || (!!m.staffId && x.staff_id === m.staffId) ||
+        (!!x.guardian_id && (x.guardian_id === m.guardianId || (r === 'student' && m.students.some(s => g.Calc.isParentOf(s, x.guardian_id)))))
     }[def.own];
     return rule ? rows.filter(rule) : [];
   }
@@ -85,6 +106,8 @@
     ent('notices'),
     act('reminders', 'office', '📨', 'reminders', () => !DB.pastYear() && (isBoss() || role() === 'staff' || role() === 'teacher')),
     act('calendar', 'office', '📆', 'calendar', () => can('events', 'r')),
+    act('approvals', 'office', '📝', 'approvals', () => (isBoss() || role() === 'teacher') && can('requests', 'r')),
+    act('myrequests', 'office', '📨', 'myRequests', () => (role() === 'parent' || role() === 'student') && can('requests', 'r')),
     ent('leaves'), ent('complaints'), ent('enquiries'), ent('visitors'), ent('certificates'),
     act('idcards', 'office', '🪪', 'idCard', () => isBoss() || role() === 'staff'),
     ent('documents'),
@@ -250,6 +273,7 @@
       ['🧾', 'stepFees', 'list-fee_structure', DB.live('fee_structure').length > 0],
       ['🙋', 'stepAttendance', 'do-attendance', DB.all('student_attendance').length > 0]
     ];
+    if (DB.remote && DB.remote.complete && !DB.remote.complete()) return null; /* not known yet: see App.whenFull */
     if (steps.every(s => s[3])) return null;
     return h('section', { class: 'panel next' }, h('h3', null, '🚀 ' + t('nextSteps')),
       steps.map(([i, key, route, ok]) => h('button', { type: 'button', class: 'row' + (ok ? ' dim' : ''), 'data-go': route, onclick: () => { beep('click'); g.App.go(route); } },
@@ -309,6 +333,8 @@
       if (r === 'super_admin' && !past && DB.cloud() && g.Access.missingSamples().length) body.append(g.Access.samplesPanel(() => g.App.route()));
       const paid = g.Modules.claimsNudge();
       if (paid) body.append(paid);
+      const asked = !past && (isBoss() || r === 'teacher') ? g.Requests.waitingCount() : 0;
+      if (asked) body.append(h('section', { class: 'panel nudge' }, h('p', null, icon('📝'), ' ', t('requestsWaiting', { n: asked })), btn('👀', t('checkNow'), () => g.App.go('do-approvals'), 'primary', { id: 'requestsNudge' })));
       if (isBoss() && !past) { const next = nextSteps(); if (next) body.append(next); }
       const save = backupNudge();
       if (save) body.append(save);
@@ -393,7 +419,7 @@
   /* the second line of a row says who, what and when, so that two rows never look alike */
   const SUB = {
     sessions: r => [stretch(r.start_date, r.end_date)],
-    guardians: r => [show('guardians', 'relation', r), DB.where('students', { guardian_id: r.id }).filter(x => x.active !== false)
+    guardians: r => [show('guardians', 'relation', r), DB.all('students').filter(x => x.active !== false && g.Calc.isParentOf(x, r.id))
       .map(x => x.name + (x.section_id ? ' (' + title('sections', DB.get('sections', x.section_id)) + ')' : '')).join(', '), r.mobile],
     leaves: r => [r.person === 'student' ? classOf(DB.get('students', r.student_id)) : title('designations', DB.get('designations', (DB.get('staff', r.staff_id) || {}).designation_id)), stretch(r.from_date, r.to_date), tv(r.reason || '')],
     complaints: r => [nameOfUser(r.by_user), r.student_id ? title('students', DB.get('students', r.student_id)) : '', r.created_at ? g.I18N.date(U.ymd(new Date(r.created_at)), true) : ''],
@@ -546,7 +572,13 @@
   const PEOPLE = ['students', 'staff', 'guardians'];
   function personFace(entity, id, fallback, after) {
     const rec = DB.get(entity, id);
-    return g.Photo.face(rec, fallback, { title: title(entity, rec), canChange: can(entity, 'u'), onChange: async v => { await DB.update(entity, id, { photo: v }); saved(); if (after) after(); } });
+    /* a family sends a new photo to the school to be agreed to */
+    const asks = !can(entity, 'u') && !!g.Requests && g.Requests.mayAskPhoto(entity, rec);
+    return g.Photo.face(rec, fallback, { title: title(entity, rec), canChange: can(entity, 'u') || asks, onChange: async v => {
+      if (asks) await g.Requests.askPhoto(entity, rec, v);
+      else { await DB.update(entity, id, { photo: v }); saved(); }
+      if (after) after();
+    } });
   }
 
   function details(entity, rec, opt) {
@@ -570,10 +602,23 @@
         const v = rec[f.n];
         if (f.hidden || v === '' || v === undefined || v === null || (opt && opt.skip && opt.skip.includes(f.n)) || !S.mayField(Auth.user, entity, f)) continue;
         if (f.showIf && !f.showIf[1].includes(rec[f.showIf[0]])) continue;
+        /* a box that is only ever ticked says nothing when it is not */
+        if (f.quiet && !v) continue;
+        if (f.n === 'consent') { box.append(h('div', null, h('dt', null, t('consentDate')), h('dd', null, rec.consent_date ? g.I18N.date(rec.consent_date) : t('yes')))); continue; }
+        /* a member of staff whose record this login does not have: the office's list of names, or nothing */
+        let known = null;
+        if (f.ref === 'staff' && !DB.get('staff', v)) {
+          known = ((DB.remote && DB.remote.staffList) || []).find(x => x.id === v);
+          if (!known) continue;
+        }
+        /* a parent this login may not see is left out, not shown as a dash */
+        if (f.ref === 'guardians' && (!DB.get('guardians', v) || (role() === 'parent' && v !== Auth.user.guardian_id))) continue;
         let out;
         if (f.type === 'image') out = f.pii && !open ? h('span', null, '🔒 ' + t('hidden')) : h('button', { type: 'button', class: 'imgbtn', 'aria-label': t('photo') + ': ' + fieldLabel(f), onclick: () => { beep('click'); tap(f); } }, h('img', { class: 'doc', src: v, alt: fieldLabel(f) }));
         else if (f.type === 'mobile' && !(f.pii && !open)) out = g.UI.phone(v);
-        else out = f.pii && !open ? h('span', { class: 'masked' }, mask(v)) : labelled(entity, f.n, rec);
+        /* a choice or a long note would give itself away by its last letters */
+        else if (f.pii && !open) out = h('span', { class: 'masked' }, ['select', 'bool', 'area'].includes(f.type) ? '••••' : mask(v));
+        else out = known ? known.name : labelled(entity, f.n, rec);
         box.append(h('div', null, h('dt', null, fieldLabel(f)), h('dd', null, out)));
       }
     }
@@ -611,8 +656,7 @@
       !rec.cancelled && isBoss() && !DB.pastYear() ? { icon: '❌', label: t('cancelReceipt'), kind: 'danger', id: 'cancelReceipt', run: () => { cancelReceipt(rec, done); return false; } } : null],
     enquiries: (rec, done) => [can('students', 'c') && rec.status !== 'admitted' ? { icon: '🎒', label: t('admit'), kind: 'primary', run: () => { g.Modules.admit(rec, done); } } : null],
     leaves: (rec, done) => {
-      const may = !DB.pastYear() && (isBoss() || (role() === 'teacher' && rec.person === 'student'));
-      return may && rec.status === 'pending' ? [
+      return mayDecideLeave(rec) && rec.status === 'pending' ? [
         { icon: '👎', label: t('o_rejected'), kind: 'soft', run: async () => { await DB.update('leaves', rec.id, { status: 'rejected', decided_by: Auth.user.name }); saved(); done(); } },
         { icon: '👍', label: t('o_approved'), kind: 'primary', run: async () => { await DB.update('leaves', rec.id, { status: 'approved', decided_by: Auth.user.name }); await markLeave(rec); saved(); done(); } }
       ] : [];
@@ -622,6 +666,9 @@
       rec.status === 'pending' && can('users', 'u') ? { icon: '👍', label: t('approve'), kind: 'primary', run: () => { edit('users', Object.assign({}, rec, { status: 'active' }), done, { id: rec.id }); } } : null],
     students: (rec) => [{ icon: '👀', label: t('moreDetails'), kind: 'primary', run: () => { g.App.go('student-' + rec.id); } }]
   };
+
+  /* a child's leave: the class teacher or an admin; a leave of staff: an admin only */
+  const mayDecideLeave = rec => !DB.pastYear() && (isBoss() || (role() === 'teacher' && rec.person === 'student' && mine().classStudents.includes(rec.student_id)));
 
   /* days of leave a member of staff has used and asked for in this school year (Sundays are not counted) */
   function leaveBalance(staffId) {
@@ -660,13 +707,15 @@
     const locked = entity === 'users' && rec.role === 'super_admin' && role() !== 'super_admin';
     /* teachers and office staff change only the notices they wrote themselves */
     const theirs = (def.mineToEdit || []).includes(role()) && !own;
-    const mayEdit = can(entity, 'u') && !locked && !theirs && !rec.cancelled && entity !== 'payments';
+    /* a leave is changed by an admin, or by whoever asked, while nobody has answered it */
+    const answered = entity === 'leaves' && !isBoss() && !(own && rec.status === 'pending');
+    const mayEdit = can(entity, 'u') && !locked && !theirs && !answered && !rec.cancelled && entity !== 'payments';
     const self = entity === 'users' && rec.id === Auth.user.id;
     const running = entity === 'sessions' && !!rec.is_current;
     const actions = [
       ...((EXTRA[entity] && EXTRA[entity](rec, done)) || []).filter(Boolean),
       mayEdit ? { icon: '✏️', label: t('edit'), kind: 'soft', id: 'editBtn', run: () => { m.close(); edit(entity, rec, after); return false; } } : null,
-      mayEdit && !self && !(running && rec.active !== false) ? { icon: rec.active === false ? '✅' : '🚫', label: rec.active === false ? t('enable') : t('disable'), kind: 'soft', id: 'toggleBtn', run: () => { toggleActive(entity, rec, done); return false; } } : null,
+      mayEdit && !self && !(running && rec.active !== false) && !(entity === 'leaves' && !isBoss()) ? { icon: rec.active === false ? '✅' : '🚫', label: rec.active === false ? t('enable') : t('disable'), kind: 'soft', id: 'toggleBtn', run: () => { toggleActive(entity, rec, done); return false; } } : null,
       (can(entity, 'd') || (own && entity === 'leaves' && rec.status === 'pending' && !DB.pastYear())) && !def.keep && !locked && !theirs && !self && !running && !(entity === 'users' && DB.remote) ? { icon: '🗑️', label: t('delete'), kind: 'danger', id: 'deleteBtn', run: () => { removeFlow(entity, rec, done); return false; } } : null
     ].filter(Boolean);
     beep('click');
@@ -685,6 +734,11 @@
       const panels = [];
       if (entity === 'leaves' && now.person === 'staff' && (isBoss() || now.staff_id === Auth.user.staff_id)) panels.push(balancePanel(now.staff_id));
       if (entity === 'staff' && (isBoss() || now.id === Auth.user.staff_id)) panels.push(g.Modules.workPanel(now, () => { paintBody(); if (after) after(); }), balancePanel(now.id));
+      /* their scanned papers: ID proof, degree, experience letter */
+      if ((entity === 'staff' || entity === 'guardians') && can('documents', 'r') && mayReveal(entity, now) && (!S.withheld(Auth.user, 'documents') || now.id === Auth.user.staff_id)) {
+        const kind = entity === 'staff' ? 'staff' : 'guardian';
+        panels.push(h('section', { class: 'papers' }, h('h4', null, icon('📎'), ' ', t('documents')), g.Family.docsBox({ owner: { [kind + '_id']: now.id }, kinds: g.Family.PAPERS[kind] })));
+      }
       body.append(...panels.filter(Boolean));
     };
     paintBody();
@@ -757,7 +811,9 @@
     const top = DB.all(table).reduce((n, r) => { const m = String(r[field] || '').match(/(\d+)$/); return m ? Math.max(n, Number(m[1])) : n; }, 0);
     return prefix + String(top + 1).padStart(width, '0');
   };
+  const OWNERS = ['student_id', 'guardian_id', 'staff_id']; /* whose paper it is: one of these */
   const HOOKS = {
+    documents: { check: v => (OWNERS.filter(n => v[n]).length === 1 ? null : t('oneOwner')) },
     students: { auto: 'adm_no', defaults: () => ({ adm_no: String(Math.max(100, ...DB.all('students').map(s => Number(s.adm_no) || 0)) + 1), join_date: U.today() }) },
     staff: { auto: 'emp_code', defaults: () => ({ emp_code: nextNo('staff', 'emp_code', 'E', 3), join_date: U.today() }),
       after: async (rec, isNew) => { if (isNew) await g.Modules.offerWork(rec); } },
@@ -830,9 +886,12 @@
     const hide = [], fixed = {};
     const r = role();
     if (entity === 'leaves') {
-      if (!isBoss() && r !== 'teacher') hide.push('status');
+      /* the answer is given with the Approve and Reject buttons; only an admin sets it on the form */
+      if (!isBoss()) hide.push('status');
+      const classTeacher = r === 'teacher' && mine().classStudents.length > 0;
       if (r === 'parent' || r === 'student') { fixed.person = 'student'; hide.push('person', 'staff_id'); }
-      if (r === 'other' || r === 'staff') { if (!rec) { fixed.person = 'staff'; fixed.staff_id = Auth.user.staff_id; hide.push('person', 'staff_id', 'student_id', 'status'); } }
+      else if (rec && !isBoss()) hide.push('person', 'staff_id', 'student_id');
+      else if (!rec && !isBoss() && !classTeacher) { fixed.person = 'staff'; fixed.staff_id = Auth.user.staff_id; hide.push('person', 'staff_id', 'student_id'); }
     }
     if (entity === 'complaints' && !can('complaints', 'u')) hide.push('status', 'reply');
     if (entity === 'users') hide.push('school_id'); /* a login belongs to the school on screen */
@@ -842,7 +901,15 @@
     return { hide, fixed };
   }
   const optionFilter = entity => (f, v) => !(entity === 'users' && f.n === 'role' && v === 'super_admin' && role() !== 'super_admin');
-  const scopeFor = () => (table, row) => !['parent', 'student'].includes(role()) || table !== 'students' || mine().studentIds.includes(row.id);
+  const scopeFor = entity => (table, row) => {
+    if (['parent', 'student'].includes(role())) return table !== 'students' || mine().studentIds.includes(row.id);
+    /* a class teacher asks leave for a child of that class, or for themselves */
+    if (entity === 'leaves' && !isBoss()) {
+      if (table === 'students') return mine().classStudents.includes(row.id);
+      if (table === 'staff') return row.id === Auth.user.staff_id;
+    }
+    return true;
+  };
   /* A switched-off class or section takes nobody new; the children still in it go on getting homework, exams and notices. */
   const openFor = entity => (f, r) => {
     if (f.ref === 'sections') return entity === 'students' ? g.Modules.takesNew(r) : g.Modules.inUse(r);
@@ -850,7 +917,25 @@
     return r.active !== false;
   };
 
+  /* a number we filled in ourselves may be changed if it got taken meanwhile; a typed one may not */
+  async function insertOne(entity, hook, values, start) {
+    try {
+      return hook.auto && values[hook.auto] === start[hook.auto]
+        ? await DB.insertNumbered(entity, hook.auto, () => hook.defaults()[hook.auto], values)
+        : await DB.insert(entity, values);
+    } catch (e) {
+      /* the first press did reach the database, only its answer was lost */
+      if (!DB.remote || e.code !== '23505' || !/_pkey/.test(e.raw || '')) throw e;
+      await DB.remote.reloadTable(entity);
+      const out = DB.get(entity, values.id);
+      if (!out) throw e;
+      return out;
+    }
+  }
+
   function edit(entity, rec, after, opt) {
+    /* a child is admitted with father, mother and guardian on one form */
+    if (entity === 'students') return g.Family.edit(rec, after, opt);
     const def = S.E[entity];
     opt = opt || {};
     const isNew = !rec;
@@ -858,7 +943,9 @@
     const rules = formRules(entity, rec);
     const start = rec ? Object.assign({}, rec) : Object.assign({}, hook.defaults ? hook.defaults() : {}, rules.fixed, opt.preset || {});
     if (isNew) for (const f of def.fields) if (start[f.n] === undefined && f.d !== undefined) start[f.n] = f.d === 'today' ? U.today() : f.d === 'now' ? U.nowTime() : f.d;
-    const f = form(def.fields, start, { isNew, hide: rules.hide, optionFilter: optionFilter(entity), scope: scopeFor(), open: openFor(entity) });
+    /* a paper is of one child, parent or member of staff: choosing one puts the other two away */
+    const fields = entity !== 'documents' ? def.fields : def.fields.map(x => (OWNERS.includes(x.n) ? Object.assign({}, x, { showIf: [x.n, (v, all) => OWNERS.every(n => n === x.n || !all[n])] }) : x));
+    const f = form(fields, start, { isNew, hide: rules.hide, optionFilter: optionFilter(entity), scope: scopeFor(entity), open: openFor(entity) });
     /* this form makes one record: a second Save finds the first one under the same number */
     const newId = isNew ? U.uid() : '';
     let busy = false;
@@ -868,14 +955,18 @@
       try { return await save1(); } finally { busy = false; }
     };
     const save1 = async () => {
-      f.refresh();
-      if (!f.ok) { beep('err'); return false; }
+      if (!todo.go()) return false;
       const values = Object.assign({}, isNew ? rules.fixed : {}, f.values());
       /* a date sheet belongs to a school year */
       if (['exam_schedule', 'fee_structure', 'concessions'].includes(entity)) values.session_id = rec ? rec.session_id || null : (listState[entity] && listState[entity].year) || (DB.year() || {}).id || null;
       /* approving a sign-up that named no school takes the person into this one */
       if (entity === 'users' && !isNew && !rec.school_id && (values.role || rec.role) !== 'super_admin') values.school_id = DB.sid();
       if (hook.fill) hook.fill(values, rec);
+      /* a leave is of one person: the box for the other one is put away; who is not asked is the one asking */
+      if (entity === 'leaves' && values.person) {
+        if (values.person === 'staff') { values.student_id = ''; if (!values.staff_id && !isBoss()) values.staff_id = Auth.user.staff_id; }
+        else values.staff_id = '';
+      }
       const clash = DB.clash(entity, values, rec ? rec.id : newId);
       if (clash) { f.setError(clash, t('errUnique')); beep('err'); return false; }
       const problem = hook.check && hook.check(values, rec);
@@ -887,18 +978,7 @@
         if (entity === 'complaints' || entity === 'leaves') values.by_user = Auth.user.id;
         if (entity === 'complaints' && !values.status) values.status = 'open';
         if (entity === 'leaves' && !values.status) values.status = 'pending';
-        /* a number we filled in ourselves may be changed if it got taken meanwhile; a typed one may not */
-        try {
-          out = hook.auto && values[hook.auto] === start[hook.auto]
-            ? await DB.insertNumbered(entity, hook.auto, () => hook.defaults()[hook.auto], values)
-            : await DB.insert(entity, values);
-        } catch (e) {
-          /* the first press did reach the database, only its answer was lost */
-          if (!DB.remote || e.code !== '23505' || !/_pkey/.test(e.raw || '')) throw e;
-          await DB.remote.reloadTable(entity);
-          out = DB.get(entity, newId);
-          if (!out) throw e;
-        }
+        out = await insertOne(entity, hook, values, start);
       } else out = await DB.update(entity, opt.id || rec.id, values);
       m.close();
       if (isNew) { beep('win'); g.UI.confetti(); toast(t('added'), def.icon); } else saved();
@@ -906,13 +986,15 @@
       if (after) after(out);
       return false;
     };
-    const m = modal({ icon: def.icon, title: t(isNew ? 'addNew' : 'editThing', { what: t(def.one) }), body: f.el, actions: [
+    /* Save can always be pressed: what is missing is named above it, and the first such box gets the cursor */
+    const todo = g.UI.todo(() => [f]);
+    const m = modal({ icon: def.icon, title: t(isNew ? 'addNew' : 'editThing', { what: t(def.one) }), body: h('div', null, f.el, todo.el), actions: [
       { icon: '↩️', label: t('cancel') },
       { icon: '💾', label: t('save'), kind: 'primary', id: 'saveBtn', run: submit }] });
     const save = m.box.querySelector('#saveBtn');
-    f.onchange = ok => { save.disabled = !ok; };
+    f.onchange = () => { save.classList.toggle('pending', !todo.update()); };
     f.onenter = submit;
-    save.disabled = !f.ok;
+    f.onchange();
     setTimeout(() => f.first() && f.first().focus(), 60);
     return m;
   }
@@ -936,7 +1018,7 @@
       add('born', '🎂', t('birthdays'), g.Modules.birthdays(today));
     }
     if (can('issues', 'r')) add('books', '📚', t('qfBooks'), scoped('issues', DB.live('issues')).filter(x => !x.return_date).sort((a, b) => String(a.due_date).localeCompare(String(b.due_date))));
-    if (can('leaves', 'r') && (isBoss() || r === 'teacher')) add('leaves', '🏖️', t('qfLeaves'), scoped('leaves', DB.live('leaves')).filter(x => x.status === 'pending'));
+    if (can('leaves', 'r') && (isBoss() || r === 'teacher')) add('leaves', '🏖️', t('qfLeaves'), scoped('leaves', DB.live('leaves')).filter(x => x.status === 'pending' && mayDecideLeave(x)));
     return list;
   }
 
@@ -1059,11 +1141,15 @@
     const u = Auth.user;
     const link = u.staff_id ? ['staff', u.staff_id] : u.guardian_id ? ['guardians', u.guardian_id] : u.student_id ? ['students', u.student_id] : null;
     const rec = link && DB.get(link[0], link[1]);
+    const kid = u.role === 'student' ? rec : u.role === 'parent' ? mine().students[0] : null;
+    const ask = rec && kid && g.Requests.mayAsk(kid) ? () => (u.role === 'student' ? g.Requests.askStudent(rec, () => me(root)) : g.Requests.askParent(kid, rec, () => me(root))) : null;
     const body = h('div', { class: 'stack' },
       h('section', { class: 'panel center' }, rec ? h('div', { class: 'facewrap' }, personFace(link[0], rec.id, '🐵', () => me(root))) : avatar(null, '🐵'), h('h2', null, u.name), h('p', null, h('span', { class: 'chip' }, t('o_' + u.role)), ' @' + (u.username || ''))),
       rec ? h('section', { class: 'panel' }, h('h3', null, icon(S.E[link[0]].icon), ' ', t('myRecord')), details(link[0], rec, { skip: ['photo'] })) : null,
       link && link[0] === 'staff' && rec ? balancePanel(rec.id) : null,
       h('div', { class: 'actions' },
+        /* a family asks the school to change what is written about them */
+        ask ? btn('✏️', t('changeDetails'), ask, 'primary big', { id: 'askMine' }) : null,
         btn('🔑', t('changePassword'), () => passwordFor(u), 'soft big'),
         btn('🛠️', t('settings'), () => g.App.go('do-settings'), 'soft big'),
         g.App.canInstall() ? btn('📲', t('installApp'), () => g.App.install(), 'soft big install') : null,
@@ -1097,5 +1183,5 @@
     return home(root);
   }
 
-  g.Screens = { show: showScreen, openFor, shell, paged, list, edit, detail, details, personFace, rowCard, sortRows, scoped, mine, can, isBoss, role, empty, ticker, welcome, removeFlow, toggleActive, markLeave, openSchool, chooseSchool, openYear, chooseYear, inYear, HOOKS, MODULES, visible, tile, tileRow, nextNo, mayReveal, leaveBalance, balancePanel, rowTitle, subLine };
+  g.Screens = { show: showScreen, openFor, formRules, scopeFor, insertOne, shell, paged, list, edit, detail, details, personFace, rowCard, sortRows, scoped, mine, can, isBoss, role, empty, ticker, welcome, removeFlow, toggleActive, markLeave, mayDecideLeave, openSchool, chooseSchool, openYear, chooseYear, inYear, HOOKS, MODULES, visible, tile, tileRow, nextNo, mayReveal, leaveBalance, balancePanel, rowTitle, subLine };
 })(window);

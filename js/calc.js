@@ -11,6 +11,17 @@
   const num = v => Number(v) || 0;
   const alive = r => r.active !== false;
 
+  /* the parents and guardian of a child, and the first contact: each person once */
+  const PARENT_LINKS = ['guardian_id', 'father_id', 'mother_id', 'local_guardian_id'];
+  const parentIds = s => [...new Set(PARENT_LINKS.map(k => s && s[k]).filter(Boolean))];
+  const isParentOf = (s, guardianId) => !!guardianId && parentIds(s).includes(guardianId);
+
+  /* a roll number belongs to one child in a class section (children who have left keep theirs to themselves) */
+  const rollTaken = (students, rec) => !!rec.roll_no && rec.active !== false &&
+    students.some(x => x.id !== rec.id && x.active !== false && x.section_id === rec.section_id && Number(x.roll_no) === Number(rec.roll_no));
+  /* the number after the highest one in the section */
+  const nextRoll = (students, sectionId) => students.reduce((n, x) => (x.section_id === sectionId && x.active !== false ? Math.max(n, Number(x.roll_no) || 0) : n), 0) + 1;
+
   /* The class a child was in that year: written down when they were moved up; otherwise the one they are in. */
   function classIn(x, session) {
     const e = (x.enrolments || []).find(r => r.student_id === x.student.id && r.session_id === session.id);
@@ -147,5 +158,15 @@
     return { got, max, percent, grade: g1 ? g1.name : '—', remark: g1 ? g1.remark || '' : '' };
   }
 
-  g.Calc = { months, ratesFor, ledger, teaches, attendance, grade, result };
+  /* A family's request: what it touches, so that a list can name it without opening it, and whether
+     it holds private details (the database works out the same two things). */
+  function requestMarks(kind, data) {
+    const table = g.SCHEMA.E[kind === 'parent' || kind === 'newparent' ? 'guardians' : 'students'];
+    if (kind === 'document' || kind === 'removedoc') return { fields: 'document:' + (data.kind || 'other'), private: true };
+    const keys = Object.keys(data).filter(k => k !== 'slot').sort();
+    const fields = (data.slot ? ['slot:' + data.slot] : []).concat(keys);
+    return { fields: fields.join(','), private: keys.some(k => (table.fields.find(f => f.n === k) || {}).pii) };
+  }
+
+  g.Calc = { months, ratesFor, ledger, teaches, attendance, grade, result, PARENT_LINKS, parentIds, isParentOf, rollTaken, nextRoll, requestMarks };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -4,8 +4,8 @@
 const two = n => String(n).padStart(2, "0");
 // days are counted in India, wherever the server is
 globalThis.U = { ymd: d => d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()), today: () => new Date(Date.now() + 19800000).toISOString().slice(0, 10) };
-const COLUMNS = {"school":["id","name","code","tagline","logo_emoji","logo","photo","board","udise","affiliation","principal","phone","email","address","pincode","whatsapp","fee_due_day","late_fee","late_fee_from","upi_id","active","created_at","by_user"],"sessions":["id","name","start_date","end_date","is_current","active","created_at","by_user"],"classes":["id","name","order_no","active","created_at","by_user"],"sections":["id","class_id","name","teacher_id","room","capacity","active","created_at","by_user"],"subjects":["id","name","max_marks","active","created_at","by_user"],"departments":["id","name","active","created_at","by_user"],"designations":["id","name","department_id","active","created_at","by_user"],"staff":["id","emp_code","name","kind","mobile","designation_id","gender","dob","join_date","email","qualification","salary","address","aadhaar4","photo","active","created_at","by_user"],"duties":["id","staff_id","name","note","active","created_at","by_user"],"guardians":["id","name","relation","mobile","email","occupation","address","aadhaar4","photo","active","created_at","by_user"],"students":["id","name","section_id","guardian_id","adm_no","roll_no","gender","dob","mobile","blood","category","route_id","disabled_on","address","pincode","aadhaar4","pen","apaar","join_date","opening_due","photo","active","created_at","by_user"],"enrolments":["id","student_id","session_id","section_id","active","created_at","by_user"],"documents":["id","student_id","kind","title","image","active","created_at","by_user"],"periods":["id","name","start_time","end_time","is_break","active","created_at","by_user"],"timetable":["id","section_id","day","period_id","subject_id","teacher_id","active","created_at","by_user"],"homework":["id","section_id","subject_id","title","details","assigned","due","teacher_id","active","created_at","by_user"],"student_attendance":["id","student_id","date","status","note","active","created_at","by_user"],"staff_attendance":["id","staff_id","date","status","note","active","created_at","by_user"],"exam_types":["id","name","max_marks","order_no","active","created_at","by_user"],"exam_schedule":["id","exam_type_id","class_id","subject_id","date","time","session_id","active","created_at","by_user"],"marks":["id","student_id","exam_type_id","subject_id","score","absent","max_marks","session_id","section_id","active","created_at","by_user"],"remarks":["id","student_id","session_id","note","active","created_at","by_user"],"grades":["id","name","min_pct","remark","active","created_at","by_user"],"fee_heads":["id","name","freq","disabled_on","active","created_at","by_user"],"fee_structure":["id","class_id","fee_head_id","amount","session_id","active","created_at","by_user"],"concessions":["id","student_id","amount","reason","session_id","active","created_at","by_user"],"payments":["id","receipt_no","student_id","date","amount","mode","fee_head_id","note","cancelled","for_month","cancel_reason","active","created_at","by_user"],"claims":["id","student_id","amount","utr","date","status","reason","payment_id","decided_by","active","created_at","by_user"],"expense_heads":["id","name","active","created_at","by_user"],"expenses":["id","date","expense_head_id","amount","paid_to","mode","note","active","created_at","by_user"],"salaries":["id","staff_id","month","basic","allowance","deduction","net","paid_date","mode","active","created_at","by_user"],"leave_types":["id","name","days","active","created_at","by_user"],"leaves":["id","person","staff_id","student_id","leave_type_id","from_date","to_date","reason","status","decided_by","active","created_at","by_user"],"events":["id","title","date","end_date","kind","details","active","created_at","by_user"],"notices":["id","title","body","audience","date","pinned","class_id","active","created_at","by_user"],"complaints":["id","title","body","student_id","status","reply","active","created_at","by_user"],"enquiries":["id","child_name","parent_name","mobile","class_id","date","source","status","followup","note","active","created_at","by_user"],"visitors":["id","name","mobile","purpose","meet","date","in_time","out_time","active","created_at","by_user"],"certificates":["id","student_id","kind","number","date","reason","left_date","conduct","active","created_at","by_user"],"books":["id","title","author","copies","isbn","shelf","active","created_at","by_user"],"issues":["id","book_id","student_id","issue_date","due_date","return_date","fine","active","created_at","by_user"],"vehicles":["id","number","kind","capacity","driver","driver_mobile","staff_id","active","created_at","by_user"],"routes":["id","name","vehicle_id","fee","stops","disabled_on","active","created_at","by_user"],"rooms":["id","name","kind","capacity","active","created_at","by_user"],"allocations":["id","student_id","room_id","from_date","to_date","active","created_at","by_user"],"items":["id","name","unit","qty","min_qty","active","created_at","by_user"],"stock_moves":["id","item_id","date","qty","note","active","created_at","by_user"],"users":["id","username","name","role","school_id","mobile","email","status","staff_id","student_id","guardian_id","see_private","active","created_at","by_user"]};
-const ORDER = ["school","sessions","classes","departments","designations","subjects","periods","exam_types","grades","fee_heads","expense_heads","leave_types","staff","duties","sections","guardians","vehicles","routes","students","enrolments","rooms","books","items","fee_structure","documents","timetable","homework","student_attendance","staff_attendance","exam_schedule","marks","remarks","concessions","payments","claims","expenses","salaries","leaves","events","notices","complaints","enquiries","visitors","certificates","issues","allocations","stock_moves","users"];
+const COLUMNS = {"school":["id","name","code","tagline","logo_emoji","logo","photo","board","udise","affiliation","principal","phone","email","address","pincode","whatsapp","fee_due_day","late_fee","late_fee_from","upi_id","active","created_at","by_user"],"sessions":["id","name","start_date","end_date","is_current","active","created_at","by_user"],"classes":["id","name","order_no","active","created_at","by_user"],"sections":["id","class_id","name","teacher_id","room","capacity","active","created_at","by_user"],"subjects":["id","name","max_marks","active","created_at","by_user"],"departments":["id","name","active","created_at","by_user"],"designations":["id","name","department_id","active","created_at","by_user"],"staff":["id","emp_code","name","kind","mobile","designation_id","gender","dob","join_date","email","qualification","salary","address","aadhaar4","pan","photo","active","created_at","by_user"],"duties":["id","staff_id","name","note","active","created_at","by_user"],"guardians":["id","name","relation","kinship","mobile","mobile2","email","qualification","occupation","job_title","income","office_address","office_phone","address","aadhaar4","pan","photo","active","created_at","by_user"],"students":["id","name","section_id","guardian_id","father_id","mother_id","local_guardian_id","family_id","adm_no","roll_no","gender","dob","mobile","email","blood","category","religion","route_id","disabled_on","address","pincode","perm_address","perm_pincode","birth_place","mother_tongue","nationality","aadhaar4","aadhaar_name","pen","apaar","rte","bpl","cwsn","height_cm","weight_kg","health_alert","medical_history","prev_school","prev_class","prev_tc_no","prev_tc_date","lives_with","emergency_name","emergency_relation","emergency_mobile","pickup","staff_parent_id","join_date","opening_due","consent","consent_date","photo","active","created_at","by_user"],"enrolments":["id","student_id","session_id","section_id","active","created_at","by_user"],"documents":["id","student_id","guardian_id","staff_id","kind","title","image","active","created_at","by_user"],"periods":["id","name","start_time","end_time","is_break","active","created_at","by_user"],"timetable":["id","section_id","day","period_id","subject_id","teacher_id","active","created_at","by_user"],"homework":["id","section_id","subject_id","title","details","assigned","due","teacher_id","active","created_at","by_user"],"student_attendance":["id","student_id","date","status","note","active","created_at","by_user"],"staff_attendance":["id","staff_id","date","status","note","active","created_at","by_user"],"exam_types":["id","name","max_marks","order_no","active","created_at","by_user"],"exam_schedule":["id","exam_type_id","class_id","subject_id","date","time","session_id","active","created_at","by_user"],"marks":["id","student_id","exam_type_id","subject_id","score","absent","max_marks","session_id","section_id","active","created_at","by_user"],"remarks":["id","student_id","session_id","note","active","created_at","by_user"],"grades":["id","name","min_pct","remark","active","created_at","by_user"],"fee_heads":["id","name","freq","disabled_on","active","created_at","by_user"],"fee_structure":["id","class_id","fee_head_id","amount","session_id","active","created_at","by_user"],"concessions":["id","student_id","amount","reason","session_id","active","created_at","by_user"],"payments":["id","receipt_no","student_id","date","amount","mode","fee_head_id","note","cancelled","for_month","cancel_reason","active","created_at","by_user"],"claims":["id","student_id","amount","utr","date","status","reason","payment_id","decided_by","active","created_at","by_user"],"expense_heads":["id","name","active","created_at","by_user"],"expenses":["id","date","expense_head_id","amount","paid_to","mode","note","active","created_at","by_user"],"salaries":["id","staff_id","month","basic","allowance","deduction","net","paid_date","mode","active","created_at","by_user"],"leave_types":["id","name","days","active","created_at","by_user"],"leaves":["id","person","staff_id","student_id","leave_type_id","from_date","to_date","reason","status","decided_by","active","created_at","by_user"],"requests":["id","student_id","guardian_id","kind","data","old","fields","private","note","status","reason","decided_by","active","created_at","by_user"],"events":["id","title","date","end_date","kind","details","active","created_at","by_user"],"notices":["id","title","body","audience","date","pinned","class_id","active","created_at","by_user"],"complaints":["id","title","body","student_id","status","reply","active","created_at","by_user"],"enquiries":["id","child_name","parent_name","mobile","class_id","date","source","status","followup","note","active","created_at","by_user"],"visitors":["id","name","mobile","purpose","meet","date","in_time","out_time","active","created_at","by_user"],"certificates":["id","student_id","kind","number","date","reason","left_date","conduct","active","created_at","by_user"],"books":["id","title","author","copies","isbn","shelf","active","created_at","by_user"],"issues":["id","book_id","student_id","issue_date","due_date","return_date","fine","active","created_at","by_user"],"vehicles":["id","number","kind","capacity","driver","driver_mobile","staff_id","active","created_at","by_user"],"routes":["id","name","vehicle_id","fee","stops","disabled_on","active","created_at","by_user"],"rooms":["id","name","kind","capacity","active","created_at","by_user"],"allocations":["id","student_id","room_id","from_date","to_date","active","created_at","by_user"],"items":["id","name","unit","qty","min_qty","active","created_at","by_user"],"stock_moves":["id","item_id","date","qty","note","active","created_at","by_user"],"users":["id","username","name","role","school_id","mobile","email","status","staff_id","student_id","guardian_id","see_private","active","created_at","by_user"]};
+const ORDER = ["school","sessions","classes","departments","designations","subjects","periods","exam_types","grades","fee_heads","expense_heads","leave_types","staff","duties","sections","guardians","vehicles","routes","students","enrolments","rooms","books","items","fee_structure","documents","timetable","homework","student_attendance","staff_attendance","exam_schedule","marks","remarks","concessions","payments","claims","expenses","salaries","leaves","requests","events","notices","complaints","enquiries","visitors","certificates","issues","allocations","stock_moves","users"];
 // ----- js/calc.js -----
 (function (g) {
   'use strict';
@@ -15,6 +15,12 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
   }
   const num = v => Number(v) || 0;
   const alive = r => r.active !== false;
+  const PARENT_LINKS = ['guardian_id', 'father_id', 'mother_id', 'local_guardian_id'];
+  const parentIds = s => [...new Set(PARENT_LINKS.map(k => s && s[k]).filter(Boolean))];
+  const isParentOf = (s, guardianId) => !!guardianId && parentIds(s).includes(guardianId);
+  const rollTaken = (students, rec) => !!rec.roll_no && rec.active !== false &&
+    students.some(x => x.id !== rec.id && x.active !== false && x.section_id === rec.section_id && Number(x.roll_no) === Number(rec.roll_no));
+  const nextRoll = (students, sectionId) => students.reduce((n, x) => (x.section_id === sectionId && x.active !== false ? Math.max(n, Number(x.roll_no) || 0) : n), 0) + 1;
   function classIn(x, session) {
     const e = (x.enrolments || []).find(r => r.student_id === x.student.id && r.session_id === session.id);
     if (!e) return x.classId;
@@ -124,14 +130,21 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
     const g1 = marks.length ? grade(percent, grades) : null;
     return { got, max, percent, grade: g1 ? g1.name : '—', remark: g1 ? g1.remark || '' : '' };
   }
-  g.Calc = { months, ratesFor, ledger, teaches, attendance, grade, result };
+  function requestMarks(kind, data) {
+    const table = g.SCHEMA.E[kind === 'parent' || kind === 'newparent' ? 'guardians' : 'students'];
+    if (kind === 'document' || kind === 'removedoc') return { fields: 'document:' + (data.kind || 'other'), private: true };
+    const keys = Object.keys(data).filter(k => k !== 'slot').sort();
+    const fields = (data.slot ? ['slot:' + data.slot] : []).concat(keys);
+    return { fields: fields.join(','), private: keys.some(k => (table.fields.find(f => f.n === k) || {}).pii) };
+  }
+  g.Calc = { months, ratesFor, ledger, teaches, attendance, grade, result, PARENT_LINKS, parentIds, isParentOf, rollTaken, nextRoll, requestMarks };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 // ----- js/demo.js -----
 (function (g) {
   'use strict';
   const U = g.U;
-  const VERSION = 2; /* change it to rebuild the demo on every device */
+  const VERSION = 3; /* change it to rebuild the demo on every device */
   const BOYS = ['Aarav', 'Vivaan', 'Aditya', 'Vihaan', 'Arjun', 'Reyansh', 'Krishna', 'Ishaan', 'Kabir', 'Ansh', 'Dhruv', 'Atharv', 'Yash', 'Harsh', 'Kunal', 'Manav', 'Parth', 'Rohan', 'Tanmay', 'Utkarsh', 'Lakshya', 'Aryan', 'Shaurya', 'Devansh', 'Pranav'];
   const GIRLS = ['Aadhya', 'Ananya', 'Diya', 'Saanvi', 'Anika', 'Navya', 'Myra', 'Sara', 'Ira', 'Kiara', 'Riya', 'Ishita', 'Kavya', 'Meher', 'Nisha', 'Pooja', 'Sneha', 'Tanvi', 'Vanya', 'Shreya', 'Avni', 'Jiya', 'Mahi', 'Khushi', 'Tara'];
   const MEN = ['Ramesh', 'Suresh', 'Mahesh', 'Rajesh', 'Sanjay', 'Vijay', 'Anil', 'Sunil', 'Deepak', 'Manoj', 'Ashok', 'Vinod', 'Amit', 'Rakesh', 'Mukesh', 'Dinesh', 'Naresh', 'Prakash', 'Ravi', 'Satish', 'Sandeep', 'Harish'];
@@ -324,6 +337,64 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
         join_date: p.joinY + '-04-' + two(1 + p.n % 10), active: !p.left });
     }
     if (today.slice(5) !== '02-29') star.row.dob = (curY - spec.firstAge - star.ci) + today.slice(4); /* a birthday today */
+    const more = random(spec.seed + 7);
+    const any = list => list[Math.floor(more() * list.length)];
+    let extra = 0;
+    const newMobile = () => '9' + (index + 1) + '50' + String(++extra).padStart(6, '0');
+    const STUDIES = ['Graduate', 'B.A', 'B.Com', 'B.Sc', '12th pass', '10th pass', 'M.A', 'Diploma'];
+    const atWork = g => {
+      g.qualification = any(STUDIES);
+      if (!['Engineer', 'Teacher', 'Nurse', 'Clerk', 'Accountant'].includes(g.occupation)) return;
+      g.job_title = { Engineer: 'Site engineer', Teacher: 'Teacher', Nurse: 'Staff nurse', Clerk: 'Office clerk', Accountant: 'Accounts officer' }[g.occupation];
+      g.office_address = any(spec.areas) + ', ' + spec.city;
+      g.office_phone = newMobile();
+    };
+    const parentsOf = new Map();
+    for (const [family, first] of families) {
+      atWork(first);
+      const own = { [first.relation]: first };
+      if (family % 7 !== 3) {
+        const relation = first.relation === 'mother' ? 'father' : 'mother', name = any(relation === 'mother' ? WOMEN : MEN) + ' ' + first.name.split(' ').pop();
+        const other = add('guardians', { id: P + 'h' + family, name, relation, mobile: newMobile(), email: name.split(' ').join('.').toLowerCase() + family + '.' + relation + '@example.com', occupation: relation === 'mother' ? any(['Homemaker', 'Teacher', 'Nurse', 'Tailor', 'Clerk', 'Accountant']) : any(JOBS), address: first.address });
+        atWork(other);
+        own[relation] = other;
+      }
+      if (family % 17 === 5) {
+        const kinship = any(['Grandfather', 'Uncle']), name = any(MEN) + ' ' + first.name.split(' ').pop();
+        own.guardian = add('guardians', { id: P + 'k' + family, name, relation: 'guardian', kinship, mobile: newMobile(), occupation: any(['Retired', 'Farmer', 'Shopkeeper']), address: first.address });
+      }
+      parentsOf.set(family, own);
+    }
+    const yearsOld = d => Number(today.slice(0, 4)) - Number(d.slice(0, 4)) - (today.slice(5) < d.slice(5) ? 1 : 0);
+    for (const p of pupils) {
+      const row = p.row, own = parentsOf.get(p.family), age = yearsOld(row.dob);
+      row.father_id = own.father ? own.father.id : '';
+      row.mother_id = own.mother ? own.mother.id : '';
+      row.local_guardian_id = own.guardian ? own.guardian.id : '';
+      row.lives_with = own.guardian ? 'guardian' : own.father && own.mother ? 'both' : own.mother ? 'mother' : 'father';
+      row.nationality = 'Indian';
+      row.birth_place = more() < 0.8 ? spec.city : any(['Delhi', 'Agra', 'Nagpur', 'Indore', 'Bhopal']);
+      row.mother_tongue = spec.city === 'Pune' ? any(['Marathi', 'Marathi', 'Hindi']) : 'Hindi';
+      row.height_cm = Math.round(Math.min(176, 76 + age * 5.8 + more() * 8));
+      row.weight_kg = Math.round((8 + age * 2.6 + more() * 5) * 10) / 10;
+      if (p.n % 13 === 6) {
+        const [alert, history] = any([['Peanut allergy', 'Allergic to peanuts. Call a parent if there is a rash.'], ['Asthma', 'Carries an inhaler in the school bag.'], ['Dust allergy', 'Sneezing and watery eyes in dusty rooms.'], ['Wears glasses', 'Short sight. Should sit in a front row.']]);
+        row.health_alert = alert;
+        row.medical_history = history;
+      }
+      row.emergency_name = any(MEN.concat(WOMEN)) + ' ' + any(LAST);
+      row.emergency_relation = any(['Uncle', 'Aunt', 'Neighbour', 'Grandfather', 'Grandmother']);
+      row.emergency_mobile = newMobile();
+      row.pickup = row.route_id ? 'School bus' : any(['Parent', 'Parent', 'Grandfather', 'Auto rickshaw', 'Walks home']);
+      if (p.ci > 0 && p.n % 5 === 2) {
+        row.prev_school = any(['St. Mary School', 'Bal Vidya Mandir', 'City Public School', 'Saraswati Shishu Mandir']);
+        row.prev_class = spec.classes[p.ci - 1];
+        row.prev_tc_no = 'TC/' + p.joinY + '/' + (100 + p.n);
+        row.prev_tc_date = p.joinY + '-03-28';
+      }
+      row.consent = true;
+      row.consent_date = row.join_date;
+    }
     const studying = pupils.filter(p => !p.left);
     const yearsOf = p => years.filter(y => y >= p.joinY && y <= p.lastY && p.ci - (p.lastY - y) >= 0);
     const calendar = [['Summer Break', 5, 15, 45, 'holiday'], ['Independence Day', 8, 15, 0, 'holiday'], ['Teachers Day', 9, 5, 0, 'event'], ['Gandhi Jayanti', 10, 2, 0, 'holiday'], ['Parent-Teacher Meeting', 10, 17, 0, 'ptm'],

@@ -12,8 +12,11 @@
 
   /* ---------- which lists can be filled from a file, and in which column order ---------- */
   const COLS = {
-    students: ['adm_no', 'name', 'class', 'section', 'roll_no', 'gender', 'dob', 'parent_name', 'parent_mobile', 'relation', 'mobile', 'blood', 'category', 'route_id', 'address', 'pincode', 'aadhaar4', 'pen', 'apaar', 'join_date'],
-    guardians: ['name', 'relation', 'mobile', 'email', 'occupation', 'address', 'aadhaar4'],
+    students: ['adm_no', 'name', 'class', 'section', 'roll_no', 'gender', 'dob', 'parent_name', 'parent_mobile', 'relation', 'mother_name', 'mother_mobile',
+      'mobile', 'email', 'blood', 'category', 'religion', 'route_id', 'address', 'pincode', 'perm_address', 'perm_pincode', 'emergency_name', 'emergency_relation', 'emergency_mobile',
+      'birth_place', 'mother_tongue', 'nationality', 'height_cm', 'weight_kg', 'health_alert', 'medical_history', 'prev_school', 'prev_class', 'prev_tc_no', 'prev_tc_date',
+      'rte', 'bpl', 'cwsn', 'aadhaar4', 'pen', 'apaar', 'join_date'],
+    guardians: ['name', 'relation', 'kinship', 'mobile', 'mobile2', 'email', 'qualification', 'occupation', 'job_title', 'income', 'office_address', 'office_phone', 'address', 'aadhaar4'],
     staff: ['emp_code', 'name', 'kind', 'mobile', 'designation_id', 'gender', 'dob', 'join_date', 'email', 'qualification', 'salary', 'address', 'aadhaar4'],
     subjects: ['name', 'max_marks'],
     books: ['title', 'author', 'copies', 'isbn', 'shelf'],
@@ -31,22 +34,29 @@
     homework: ['class', 'section', 'subject_id', 'title', 'details', 'assigned', 'due', 'teacher_id']
   };
   /* columns of a student sheet that are not boxes of the student record */
-  const EXTRA_COLS = { class: 'class', section: 'section', parent_name: 'parentName', parent_mobile: 'parentMobile', relation: 'relation' };
+  const EXTRA_COLS = { class: 'class', section: 'section', parent_name: 'parentName', parent_mobile: 'parentMobile', relation: 'relation', mother_name: 'motherName', mother_mobile: 'motherMobile' };
+  /* where on the child's record a parent of each kind goes */
+  const SLOT_OF = { father: 'father_id', mother: 'mother_id', guardian: 'local_guardian_id' };
   /* other words people write at the top of a column */
   const ALSO = {
     adm_no: ['admission number', 'admission no', 'adm no', 'sr no', 'scholar no'], name: ['student name', 'full name'], dob: ['date of birth', 'birth date', 'd.o.b'],
     parent_name: ['father name', "father's name", 'guardian name', 'parent'], parent_mobile: ['father mobile', 'parent phone', 'guardian mobile', 'parent contact'],
-    mobile: ['phone', 'mobile no', 'contact', 'mobile number'], emp_code: ['employee code', 'employee id', 'staff code'], roll_no: ['roll number', 'roll'], student_id: ['admission number', 'adm no']
+    mobile: ['phone', 'mobile no', 'contact', 'mobile number'], emp_code: ['employee code', 'employee id', 'staff code'], roll_no: ['roll number', 'roll'], student_id: ['admission number', 'adm no'],
+    mother_name: ["mother's name", 'mother name'], mother_mobile: ['mother mobile', "mother's mobile", 'mother phone', 'mother contact'],
+    email: ['email id', 'student email'], height_cm: ['height'], weight_kg: ['weight'], birth_place: ['birth place', 'place of birth'],
+    perm_address: ['permanent address'], perm_pincode: ['permanent pin code', 'permanent pincode'], emergency_mobile: ['emergency number', 'emergency contact'],
+    prev_school: ['last school', 'previous school name'], prev_tc_no: ['tc no', 'tc number']
   };
   const ALIAS = {
     gender: { m: 'male', f: 'female', o: 'other', boy: 'male', girl: 'female' },
     relation: { dad: 'father', papa: 'father', mom: 'mother', mum: 'mother', mummy: 'mother' },
+    religion: { hinduism: 'hindu', islam: 'muslim', christianity: 'christian', sikhism: 'sikh', buddhism: 'buddhist', jainism: 'jain' },
     kind: { teaching: 'teacher', clerk: 'office', boy: 'boys', girl: 'girls' },
     source: { walkin: 'walkin', 'walk in': 'walkin', call: 'phone' }
   };
   /* two lines are the same record when these agree: it is then left alone */
   const SAME = {
-    students: ['name', 'parent_mobile'], guardians: ['mobile'], staff: ['mobile'], subjects: ['name'], books: ['title', 'author'], items: ['name'],
+    students: ['name', 'parent_mobile'], guardians: ['name', 'relation', 'mobile'], staff: ['mobile'], subjects: ['name'], books: ['title', 'author'], items: ['name'],
     vehicles: ['number'], routes: ['name'], rooms: ['name'], events: ['title', 'date'], exam_schedule: ['exam_type_id', 'class_id', 'subject_id'],
     fee_structure: ['class_id', 'fee_head_id'], expenses: ['date', 'expense_head_id', 'amount', 'paid_to', 'note'], concessions: ['student_id', 'amount', 'reason'],
     enquiries: ['child_name', 'mobile'], notices: ['title', 'date'], homework: ['section_id', 'subject_id', 'title', 'assigned']
@@ -238,6 +248,8 @@
       case 'select': { const v = toOption(f, s); return v === null ? { err: t('errChoose', { list: f.opts.map(o => optionLabel(f, o)).join(', ') }) } : { v }; }
       case 'bool': return { v: YES().includes(s.toLowerCase()) };
       case 'int': case 'money': case 'num': {
+        if (f.n === 'height_cm') s = s.replace(/\s*c\.?m\.?s?$/i, '');
+        if (f.n === 'weight_kg') s = s.replace(/\s*k\.?g\.?s?$/i, '');
         s = s.replace(/₹|rs\.?|inr|\/-|,|\s/gi, '');
         if (!/^-?\d+(\.\d+)?$/.test(s) || (f.type === 'int' && !/^-?\d+(\.0+)?$/.test(s))) return { err: t('errNumber') };
         return { v: Number(s) };
@@ -298,6 +310,82 @@
     };
   }
 
+  /* ---------- a child's parents on a line of the file ---------- */
+  const plain = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const sameName = (a, b) => plain(a) === plain(b);
+
+  /* who the two parents on a line are: someone on record, someone an earlier line brought, or someone new */
+  function findParents(values, raw, errors, notes, bad, colOf, known) {
+    const { parentsBy, newParents, mums } = known;
+    const fields = S.E.guardians.fields;
+    const nameField = fields.find(f => f.n === 'name'), mobileField = fields.find(f => f.n === 'mobile'), relationField = fields.find(f => f.n === 'relation');
+
+    /* the first contact: always with a mobile number */
+    const mobile = convert(mobileField, raw('parent_mobile')).v || '';
+    const said = !!raw('relation').trim();
+    const relation = said ? convert(relationField, raw('relation')) : { v: 'father' };
+    const name = raw('parent_name').replace(/\s+/g, ' ').trim();
+    values.parent_mobile = mobile;
+    const mobileError = mobile ? check(mobileField, mobile, values) : t('errRequired');
+    if (mobileError) bad(colOf('parent_mobile'), mobileError);
+    if (relation.err) bad(colOf('relation'), relation.err, true);
+    if (!mobileError && !relation.err) {
+      const here = parentsBy.get(mobile) || [];
+      /* one phone may be the father's and the mother's: a different name said to be someone else is someone else */
+      const anyone = !(said && name);
+      const old = here.find(p => p.relation === relation.v) || here.find(p => name && sameName(p.name, name)) || (anyone ? here[0] : null);
+      if (old) {
+        values.guardian_id = old.id; values.parent_label = old.name; values.slot = SLOT_OF[old.relation];
+        if (name && !sameName(name, old.name)) notes.push(t('bulkSameParent', { name: old.name }));
+      } else {
+        const planned = [...newParents.entries()];
+        const found = planned.find(([k]) => k === relation.v + '|' + mobile) || planned.find(([, p]) => p.mobile === mobile && (anyone || sameName(p.name, name)));
+        if (found) { values.parentKey = found[0]; values.parent_label = found[1].name; values.slot = SLOT_OF[found[1].relation]; }
+        else {
+          const nameError = check(nameField, name, values);
+          if (nameError) bad(colOf('parent_name'), nameError);
+          values.parentKey = relation.v + '|' + mobile; values.parent_label = name; values.slot = SLOT_OF[relation.v];
+          values.newParent = { name, relation: relation.v, mobile };
+        }
+      }
+    }
+
+    /* the mother, when the first contact is someone else; her number may be left empty */
+    const mum = raw('mother_name').replace(/\s+/g, ' ').trim();
+    const phone = convert(mobileField, raw('mother_mobile')).v || '';
+    values.mother_name = mum;
+    values.mother_mobile = phone;
+    if (!mum && !phone) return;
+    if (values.slot === 'mother_id' || (!values.slot && relation.v === 'mother')) {
+      if ((mum && name && !sameName(mum, name)) || (phone && phone !== mobile)) bad(colOf('mother_name'), t('bulkSameMother'));
+      return;
+    }
+    const nameError = check(nameField, mum, values);
+    if (nameError) bad(colOf('mother_name'), nameError);
+    const phoneError = phone ? check(mobileField, phone, values) : '';
+    if (phoneError) bad(colOf('mother_mobile'), phoneError);
+    if (nameError || phoneError || !values.slot) return; /* the first contact must be clear first */
+    /* a brother or sister on an earlier line of the file may have brought her already */
+    values.mumOf = (values.guardian_id || values.parentKey) + '|' + plain(mum);
+    let old = phone ? (parentsBy.get(phone) || []).find(p => p.relation === 'mother' || (p.relation !== 'father' && sameName(p.name, mum))) : null;
+    if (!old && mums.has(values.mumOf)) {
+      values.motherKey = mums.get(values.mumOf);
+      if (phone) values.mumPhone = phone; /* the number written on this line is hers too */
+      return;
+    }
+    if (!old && values.guardian_id) { /* or she is on record with one */
+      const sib = DB.live('students').find(x => x.mother_id && g.Calc.parentIds(x).includes(values.guardian_id) && sameName((DB.get('guardians', x.mother_id) || {}).name, mum));
+      if (sib) old = DB.get('guardians', sib.mother_id);
+    }
+    if (old) {
+      values.mother_ref = old.id;
+      if (!sameName(mum, old.name)) notes.push(t('bulkSameParent', { name: old.name }));
+      return;
+    }
+    values.motherKey = 'mother|' + (phone || values.mumOf);
+    if (!newParents.has(values.motherKey)) values.newMother = { name: mum, relation: 'mother', mobile: phone };
+  }
+
   /* ---------- checking every line ---------- */
   /* keep: line numbers that stay in the list even when every box on them has been emptied */
   function analyse(entity, rows, keep) {
@@ -318,13 +406,14 @@
 
     const look = lookups(entity);
     const existing = new Map();
-    const guardianByMobile = new Map(DB.all('guardians').map(p => [p.mobile, p]));
+    const parentsBy = new Map(); /* mobile -> the parents on record with that number */
+    for (const p of DB.all('guardians')) if (p.mobile) parentsBy.set(p.mobile, (parentsBy.get(p.mobile) || []).concat(p));
     for (const r of DB.all(entity)) {
       if (entity === 'exam_schedule' && r.session_id !== (DB.year() || {}).id) continue;
       const v = entity === 'students' ? { name: r.name, parent_mobile: (DB.get('guardians', r.guardian_id) || {}).mobile } : r;
       existing.set(sameKey(entity, v), r);
     }
-    const seen = new Map(), unique = new Map(), newParents = new Map();
+    const seen = new Map(), unique = new Map(), newParents = new Map(), mums = new Map();
 
     const out = data.map(({ line, cells }) => {
       const raw = key => (has(key) ? cells[header.at[key]] || '' : '');
@@ -382,27 +471,12 @@
         if (f && values[key]) { const message = check(f, values[key], values); if (message) bad(colOf(key), message); }
       }
 
-      /* a student's parent is found by mobile number, or added with the student */
+      /* a student's parents are found by mobile number, or added with the student */
       if (entity === 'students') {
-        const guardians = S.E.guardians.fields;
-        const mobile = convert(guardians.find(f => f.n === 'mobile'), raw('parent_mobile'));
-        const relationField = guardians.find(f => f.n === 'relation');
-        const relation = raw('relation') ? convert(relationField, raw('relation')) : { v: 'father' };
-        const name = raw('parent_name').replace(/\s+/g, ' ');
-        values.parent_mobile = mobile.v || '';
-        const mobileError = check(guardians.find(f => f.n === 'mobile'), values.parent_mobile, values);
-        if (mobileError) bad(colOf('parent_mobile'), mobileError);
-        else {
-          const old = guardianByMobile.get(values.parent_mobile);
-          if (old) { values.guardian_id = old.id; values.parent_label = old.name; if (name && norm(name) !== norm(old.name)) notes.push(t('bulkSameParent', { name: old.name })); }
-          else {
-            const planned = newParents.get(values.parent_mobile);
-            const nameError = planned ? '' : check(guardians.find(f => f.n === 'name'), name, values);
-            if (nameError) bad(colOf('parent_name'), nameError);
-            if (relation.err) bad(colOf('relation'), relation.err, true);
-            values.parent_label = planned ? planned.name : name;
-            values.newParent = { name, relation: relation.v || 'father', mobile: values.parent_mobile };
-          }
+        findParents(values, raw, errors, notes, bad, colOf, { parentsBy, newParents, mums });
+        /* a second contact needs a name and a number */
+        if (['emergency_name', 'emergency_relation', 'emergency_mobile'].some(n => values[n])) {
+          for (const n of ['emergency_name', 'emergency_mobile']) if (!values[n] && !errors.some(e => e.key === n)) bad(colOf(n), t('errRequired'));
         }
       }
 
@@ -422,12 +496,32 @@
             if (unique.has(k)) { status = 'bad'; errors.push({ key: f.n, label: fieldLabel(f), message: t('bulkSameAs', { n: unique.get(k) }) }); }
             else unique.set(k, line);
           }
-          if (status === 'ok' && values.newParent && !newParents.has(values.parent_mobile)) newParents.set(values.parent_mobile, values.newParent);
+          /* nor may two lines share what belongs to one record only (a parent's relation and number) */
+          for (const group of (def.uniq || []).concat(def.perSchool || [])) {
+            if (!group.every(n => values[n] !== undefined && values[n] !== '')) continue;
+            const k = group.join('+') + '|' + group.map(n => String(values[n]).toLowerCase()).join('|');
+            const f = def.fields.find(x => x.n === group[group.length - 1]);
+            if (unique.has(k)) { status = 'bad'; errors.push({ key: f.n, label: fieldLabel(f), message: t('bulkSameAs', { n: unique.get(k) }) }); }
+            else unique.set(k, line);
+          }
+          /* two rows of one file may not give two children of a section the same roll number */
+          if (entity === 'students' && values.roll_no && values.section_id) {
+            const k = 'roll|' + values.section_id + '|' + Number(values.roll_no);
+            if (unique.has(k)) { status = 'bad'; errors.push({ key: 'roll_no', label: fieldLabel(def.fields.find(x => x.n === 'roll_no')), message: t('bulkSameAs', { n: unique.get(k) }) }); }
+            else unique.set(k, line);
+          }
+          if (status === 'ok') {
+            if (values.newParent) newParents.set(values.parentKey, values.newParent);
+            if (values.newMother) newParents.set(values.motherKey, values.newMother);
+            if (values.motherKey) mums.set(values.mumOf, values.motherKey);
+            const her = values.mumPhone && newParents.get(values.motherKey);
+            if (her && !her.mobile) her.mobile = values.mumPhone;
+          }
         }
       }
       return { line, cells, values, errors, notes, status };
     });
-    return { entity, cols, header, rows: out, newParents: [...newParents.values()] };
+    return { entity, cols, header, rows: out, newParents: [...newParents.values()], parentKeys: [...newParents.keys()] };
   }
 
   /* numbers left empty are given out in order, above every number already used */
@@ -449,13 +543,20 @@
     number(entity, good);
     const ids = new Map();
     if (plan.newParents.length) {
-      const parents = await DB.insertMany('guardians', plan.newParents);
-      parents.forEach(p => ids.set(p.mobile, p.id));
+      const added = await DB.insertMany('guardians', plan.newParents);
+      added.forEach((p, i) => ids.set(plan.parentKeys[i], p.id));
     }
     const list = good.map(r => {
       const out = {};
       for (const f of def.fields) if (f.type !== 'image') out[f.n] = f.type === 'bool' ? !!r.values[f.n] : r.values[f.n] ?? '';
-      if (entity === 'students') out.guardian_id = r.values.guardian_id || ids.get(r.values.parent_mobile);
+      if (entity === 'students') {
+        /* the first contact also takes their own place: father, mother or guardian */
+        const v = r.values;
+        out.guardian_id = v.guardian_id || ids.get(v.parentKey);
+        out[v.slot] = out.guardian_id;
+        const mum = v.mother_ref || ids.get(v.motherKey);
+        if (mum) out.mother_id = mum;
+      }
       if (entity === 'exam_schedule') out.session_id = (DB.year() || {}).id || null;
       return out;
     });
@@ -479,7 +580,8 @@
     const fixed = {
       name: { students: 'Aarav Sharma', guardians: 'Rakesh Sharma', staff: 'Neha Verma', subjects: 'Computer', items: 'Chalk box', routes: 'Route 1', rooms: 'A101' },
       title: { books: 'Panchatantra', events: 'Annual day', notices: 'School closed tomorrow', homework: 'Chapter 2 questions' },
-      child_name: 'Diya Gupta', parent_name: 'Rakesh Sharma', parent_mobile: '9876543210', mobile: '9876543210', driver: 'Ramesh Kumar', driver_mobile: '9876501234',
+      child_name: 'Diya Gupta', parent_name: 'Rakesh Sharma', parent_mobile: '9876543210', mother_name: 'Sunita Sharma', mobile: '9876543210', driver: 'Ramesh Kumar', driver_mobile: '9876501234',
+      birth_place: 'Delhi', mother_tongue: 'Hindi', nationality: 'Indian', height_cm: '125', weight_kg: '24',
       author: 'Vishnu Sharma', isbn: '9788126415786', shelf: 'S2', unit: 'box', number: 'DL1PC1234', address: 'House 12, Gandhi Nagar', pincode: '110001',
       email: 'name@example.com', qualification: 'B.Ed', occupation: 'Shopkeeper', reason: 'Sibling', paid_to: 'Stationery shop', note: { expenses: 'Bill 25', enquiries: 'Will visit on Monday' }, body: 'Please tell your family.',
       details: { events: 'All parents are welcome', homework: 'Page 12 to 15' }, stops: 'Main road, Market', capacity: '40', qty: '10', min_qty: '5', copies: '3', max_marks: '100', fee: '600', amount: '500', salary: '25000', roll_no: '1'
@@ -490,7 +592,9 @@
     if (col.key === 'student_id') return (first('students').adm_no) || '101';
     const f = col.f;
     if (!f) return fixed[col.key] || '';
-    if (['adm_no', 'emp_code', 'aadhaar4', 'pen', 'apaar', 'mobile'].includes(col.key) && !(col.key === 'mobile' && entity !== 'students')) return ''; /* optional, or filled in by the app */
+    if (['adm_no', 'emp_code', 'aadhaar4', 'pen', 'apaar'].includes(col.key)) return ''; /* optional, or filled in by the app */
+    if (entity === 'students' && ['mobile', 'email', 'religion', 'cwsn'].includes(col.key)) return '';
+    if (entity === 'guardians' && ['mobile2', 'income', 'office_phone'].includes(col.key)) return '';
     if (f.type === 'ref') {
       const list = g.Screens.sortRows(f.ref, DB.live(f.ref).filter(r => !f.filter || Object.keys(f.filter).every(k => r[k] === f.filter[k])));
       const pick = (f.ref === 'subjects' && list.find(r => /^(english|hindi|math)/i.test(r.name))) || list[0]; /* a subject every class has */
@@ -544,7 +648,7 @@
     if (key === 'section_id') return { n: key, type: 'ref', ref: 'sections', l: 'class', r: 1 };
     const col = cols.find(c => c.key === key);
     if (!col) return null;
-    const f = col.f || S.E.guardians.fields.find(x => x.n === key.replace(/^parent_/, ''));
+    const f = col.f || S.E.guardians.fields.find(x => x.n === key.replace(/^(parent|mother)_/, ''));
     if (!f) return null;
     return Object.assign({}, f, { n: key, l: col.f ? f.l : EXTRA_COLS[key], r: col.required ? 1 : 0, d: undefined, showIf: undefined, hidden: 0 });
   }
@@ -701,7 +805,7 @@
       function offerSame(c, x, row) {
         clear(x.same);
         const word = x.raw.toLowerCase(), value = x.ff.values()[x.key];
-        const shared = ['ref', 'select', 'date'].includes(x.f.type) || x.key.startsWith('parent_');
+        const shared = ['ref', 'select', 'date'].includes(x.f.type) || /^(parent|mother)_/.test(x.key);
         if (!shared || !x.edited || !word || value === '' || row.errors.some(e => keyOf(e) === x.key)) return;
         const others = plan.rows.filter(r => r.line !== c.line && r.status === 'bad' && r.errors.some(e => keyOf(e) === x.key) && rawOf(plan, r, x.key).toLowerCase() === word);
         if (!others.length) return;
@@ -1113,5 +1217,5 @@
     return m;
   }
 
-  g.Bulk = { can, open, photos, marks, readTable, analyse, toDate, parseCsv, matchPhotos };
+  g.Bulk = { can, open, photos, marks, readTable, analyse, columns, toDate, parseCsv, matchPhotos };
 })(window);

@@ -5,7 +5,11 @@
   'use strict';
   const DB = g.DB, S = g.SCHEMA, U = g.U;
   const KEY = 'erp1:supabase';
-  const PAGE = 1000;
+  const PAGE = 1000, AT_ONCE = 4;
+  /* the lists that grow with the school: the home page needs only a little of each, the rest follows it */
+  const LATE = ['marks', 'student_attendance', 'staff_attendance', 'payments', 'salaries'];
+  /* for these logins those lists are long; a family only has its own children's */
+  const OFFICE = ['super_admin', 'admin', 'staff', 'teacher'];
   const cfg = () => g.CONFIG || {};
   const base = () => String(cfg().SUPABASE_URL || '').replace(/\/+$/, '');
   const table = t => (t === 'users' ? 'profiles' : t);
@@ -53,7 +57,10 @@
     return { res, data };
   }
 
-  async function refresh() {
+  /* many lists are asked for at once: the key is renewed once, not by each of them */
+  let renewing = null;
+  const refresh = () => renewing || (renewing = renew().finally(() => { renewing = null; }));
+  async function renew() {
     if (!session || !session.refresh_token) return false;
     const { res, data } = await send('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: session.refresh_token }, anon: true });
     if (!res.ok) { keepSession(null); return false; }
@@ -81,12 +88,21 @@
   /* a new record belongs to the school on screen (logins are given their school by name) */
   const stamped = (t, data) => (t === 'school' || t === 'users' || data.school_id ? data : Object.assign({}, data, { school_id: DB.sid() }));
 
-  async function fetchAll(name, filter) {
-    const all = [];
-    for (let from = 0; ; from += PAGE) {
-      const part = await call('/rest/v1/' + name + '?select=*&order=id.asc&limit=' + PAGE + '&offset=' + from + (filter || ''));
-      all.push(...part);
-      if (part.length < PAGE) return all;
+  /* big things no list shows stay behind until somebody asks for one (scanned papers are the biggest) */
+  const HEAVY = { documents: ['image'], requests: ['data', 'old'] };
+  const columns = t => (HEAVY[t] ? S.E[t].fields.map(f => f.n).filter(n => !HEAVY[t].includes(n)).concat(['id', 'active', 'created_at', 'by_user', 'school_id']).join(',') : '*');
+
+  async function fetchAll(name, filter, select) {
+    const page = from => call('/rest/v1/' + name + '?select=' + (select || columns(name)) + '&order=id.asc&limit=' + PAGE + '&offset=' + from + (filter || ''));
+    const all = await page(0);
+    if (all.length < PAGE) return all;
+    /* a long list: the next pages are asked for a few at a time, not one after the other */
+    for (let from = PAGE; ; from += PAGE * AT_ONCE) {
+      const parts = await Promise.all(Array.from({ length: AT_ONCE }, (_, i) => page(from + i * PAGE)));
+      for (const part of parts) {
+        all.push(...part);
+        if (part.length < PAGE) return all;
+      }
     }
   }
 
@@ -120,6 +136,28 @@
   /* teachers and office staff read children and parents from a view made for them: the database puts
      address, Aadhaar and category in only when an admin has allowed that login */
   const source = (t, role) => (role && S.viaView(role, t) ? S.E[t].view : table(t));
+  /* what the home page shows of a long list: today's attendance, the last six months' receipts.
+     The others are not on it at all. */
+  function slice(t) {
+    const sid = '&school_id=eq.' + encodeURIComponent(DB.sid());
+    if (t === 'student_attendance' || t === 'staff_attendance') return sid + '&date=eq.' + U.today();
+    if (t !== 'payments') return null;
+    const [y, m] = U.today().split('-').map(Number);
+    return sid + '&date=gte.' + U.ymd(new Date(y, m - 6, 1));
+  }
+
+  /* one number per list that goes up with every change in it; null when the database keeps none yet */
+  async function versions() {
+    const out = {};
+    try {
+      for (let from = 0; ; from += PAGE) {
+        const part = await call('/rest/v1/table_versions?select=school_id,name,version&order=school_id.asc,name.asc&limit=' + PAGE + '&offset=' + from);
+        for (const r of part) out[r.school_id + '|' + r.name] = r.version;
+        if (part.length < PAGE) return out;
+      }
+    } catch (e) { if (e.status === 404 || e.code === '42P01' || e.code === 'PGRST205') return null; throw e; }
+  }
+
   /* the office clerk cannot read those tables directly, so changes and removals go through the database's own functions */
   const desk = t => !!(g.Auth.user && g.Auth.user.role === 'staff' && S.E[t].view);
   async function atDesk(fn, body) {
@@ -134,6 +172,37 @@
   }
   /* how many changes this device has sent: a list fetched meanwhile may not have them */
   let writes = 0;
+  const dirty = new Set(); /* and which lists they were in */
+  const wrote = t => { writes++; dirty.add(t); };
+  /* what the lists on screen were like when they were fetched */
+  let got = null;
+  /* the long lists still to come after the home page: see ready() */
+  let rest = null;
+  const complete = () => !rest || rest.cache !== DB.cache;
+  async function fill(job) {
+    for (let round = 0; ; round++) {
+      dirty.clear();
+      const parts = await Promise.all(job.late.map(t => fetchAll(source(t, job.user.role), only(t, job.sessions))));
+      if (job.cache !== DB.cache) return;
+      /* something of this was written from here while it was on its way: ask once more */
+      if (round < 2 && job.late.some(t => dirty.has(t))) continue;
+      job.late.forEach((t, i) => { job.cache[t] = parts[i]; });
+      if (rest === job) rest = null;
+      return;
+    }
+  }
+  /* settles when every list is here; after a failure the next call asks again */
+  function ready() {
+    if (complete()) return Promise.resolve();
+    const job = rest;
+    if (!job.filling) job.filling = fill(job).finally(() => { job.filling = null; });
+    return job.filling.then(ready);
+  }
+  /* other years' marks stay when this year's are fetched again */
+  function put(t, rows) {
+    const y = t === 'marks' && years().shown;
+    DB.cache[t] = y ? rows.concat((DB.cache.marks || []).filter(m => m.session_id !== y.id)) : rows;
+  }
 
   /* a school's people see their own school; the owner sees the one picked last */
   function pickSchool(user, list) {
@@ -146,6 +215,12 @@
     if (DB.active !== (id || null)) DB.setSchool(id);
   }
 
+  /* the office clerk's list of colleagues, for a parent who works here; null for everyone else */
+  let contacts = null;
+  async function staffContacts(id) {
+    try { return await call('/rest/v1/rpc/staff_contacts', { method: 'POST', body: id ? { p_id: id } : {} }); }
+    catch (e) { if (e.status !== 404) throw e; return null; } /* a database set up earlier has no such list yet */
+  }
   let loadedAt = 0;
   let watcher = null; /* told how much has arrived, so the waiting screen can show it */
   const diary = async () => (await call('/rest/v1/audit_log?select=*&order=at.desc&limit=200' + only('audit_log'))).reverse();
@@ -157,15 +232,16 @@
     if (!cache || !cache.marks) return Promise.resolve();
     if (older.cache !== cache) {
       const shown = years(cache.sessions).shown, sid = encodeURIComponent(DB.sid());
-      older = { cache, done: !shown ? Promise.resolve() : fetchAll(table('marks'), '&school_id=eq.' + sid + '&or=(session_id.is.null,session_id.neq.' + encodeURIComponent(shown.id) + ')')
+      older = { cache, done: !shown ? Promise.resolve() : ready().then(() => fetchAll(table('marks'), '&school_id=eq.' + sid + '&or=(session_id.is.null,session_id.neq.' + encodeURIComponent(shown.id) + ')'))
         .then(rows => { const have = new Set(cache.marks.map(r => r.id)); cache.marks = cache.marks.concat(rows.filter(r => !have.has(r.id))); })
         .catch(() => { older.cache = null; }) };
     }
     return older.done;
   }
 
-  async function loadAll(user, quietly) {
+  async function loadAll(user, quietly, staged) {
     const before = writes;
+    const seen = await versions(); /* taken first: a change made while the lists are on their way is seen next time */
     const schools = await fetchAll('school');
     pickSchool(user, schools);
     /* only what this person may read is asked for; the diary waits until its page is opened */
@@ -176,9 +252,12 @@
     /* the years first: they say which attendance and marks to ask for */
     const sessions = names.includes('sessions') ? await fetchAll('sessions', only('sessions')) : [];
     step();
+    /* at sign-in the home page does not wait for the whole of the long lists */
+    const late = staged && OFFICE.includes(user.role) && !years(sessions).past ? names.filter(t => LATE.includes(t)) : [];
     const parts = await Promise.all(names.map(async t => {
       if (t === 'sessions') return sessions;
-      const rows = await fetchAll(source(t, user.role), only(t, sessions));
+      const first = late.includes(t) ? slice(t) : only(t, sessions);
+      const rows = first === null ? [] : await fetchAll(source(t, user.role), first);
       step();
       return rows;
     }));
@@ -187,12 +266,43 @@
     names.forEach((t, i) => { cache[t] = parts[i]; });
     /* parents and children may see teachers' names, not their private details */
     if (user.role === 'parent' || user.role === 'student') cache.staff = await fetchAll('staff_names', only('staff'));
+    contacts = user.role === 'staff' ? await staffContacts() : null;
     /* a change made while this was on its way is not thrown away by what was asked before it */
     if (quietly && writes !== before) return false;
     DB.cache = cache;
     loadedAt = Date.now();
+    got = { cache, seen, see_private: !!user.see_private };
+    rest = late.length ? { cache, user, late, sessions } : null;
+    if (rest) ready().catch(() => {}); /* on its way now; a page that needs it asks again */
     history();
     return true;
+  }
+
+  /* between screens: only the lists that somebody has changed are fetched again */
+  async function catchUp(user) {
+    const base = got;
+    if (!base || base.cache !== DB.cache || !base.seen) return loadAll(user, true);
+    const before = writes;
+    const now = await versions();
+    if (!now) return loadAll(user, true);
+    const sid = DB.sid(), changed = new Set();
+    for (const [key, value] of Object.entries(now)) {
+      const [school, name] = key.split('|');
+      if ((school === sid || school === '') && base.seen[key] !== value) changed.add(name);
+    }
+    if (!changed.size) { loadedAt = Date.now(); return false; }
+    /* a family's rows hang together, and so do a school's years and what the office may see: everything again */
+    if (!OFFICE.includes(user.role) || changed.has('school') || changed.has('sessions') || !!user.see_private !== base.see_private) return loadAll(user, true);
+    if (user.role === 'teacher' && (changed.has('students') || changed.has('sections'))) changed.add('requests'); /* whose they may see */
+    const names = S.ORDER.filter(t => t !== 'school' && changed.has(table(t)) && (t === 'users' || S.can(user.role, t, 'r')));
+    const parts = await Promise.all(names.map(t => fetchAll(source(t, user.role), only(t, base.cache.sessions))));
+    const people = user.role === 'staff' && changed.has('staff') ? await staffContacts() : undefined;
+    if (writes !== before || base.cache !== DB.cache) return false;
+    names.forEach((t, i) => put(t, parts[i]));
+    if (people !== undefined) contacts = people;
+    base.seen = now;
+    loadedAt = Date.now();
+    return names.length > 0;
   }
 
   async function open() {
@@ -203,7 +313,7 @@
       const err = new Error('waiting'); err.code = 'waiting'; throw err;
     }
     DB.remote = Remote;
-    await loadAll(profile);
+    await loadAll(profile, false, true);
     /* a login without a school, or of a school that is switched off, sees nothing */
     if (profile.role !== 'super_admin' && !DB.cache.school.some(s => s.id === profile.school_id)) {
       await Remote.signOut();
@@ -335,6 +445,7 @@
     async signOut() {
       try { if (session) await call('/auth/v1/logout', { method: 'POST' }); } catch (e) { /* already signed out */ }
       keepSession(null);
+      got = rest = null;
       const school = (DB.cache.school || []).filter(s => s.id === DB.sid());
       DB.remote = null;
       DB.cache = {};
@@ -360,27 +471,41 @@
 
     reload: () => permission(g.Auth.user).then(() => loadAll(g.Auth.user)),
     /* fetch again without holding up the screen; true when the new lists are in */
-    refresh: () => permission(g.Auth.user).then(() => loadAll(g.Auth.user, true)),
+    refresh: () => permission(g.Auth.user).then(() => catchUp(g.Auth.user)),
+    complete,
+    ready,
     diary: async () => { DB.cache.audit_log = await diary(); },
     /* a pop-up asked for by an e-mail link: it must open after the first screen is drawn, or the screen would close it */
     greet() { const show = afterPaint; afterPaint = null; if (show) show(); },
     reloadTable: async t => {
-      const rows = await fetchAll(source(t, g.Auth.user && g.Auth.user.role), only(t));
+      dirty.add(t);
       /* only the year on screen is asked for: the marks of other years stay */
-      const y = t === 'marks' && years().shown;
-      DB.cache[t] = y ? rows.concat((DB.cache.marks || []).filter(m => m.session_id !== y.id)) : rows;
+      put(t, await fetchAll(source(t, g.Auth.user && g.Auth.user.role), only(t)));
     },
     history,
+    /* yes or no to what a family asked: the database checks who is answering and makes the change itself */
+    async decide(id, ok, reason) {
+      wrote('requests');
+      await call('/rest/v1/rpc/decide_request', { method: 'POST', body: { p_id: id, p_ok: !!ok, p_reason: reason || '' } });
+      for (const t of ['requests', 'students', 'guardians', 'documents']) await Remote.reloadTable(t);
+    },
+    get staffList() { return contacts; },
+    staffContact: async id => ((await staffContacts(id)) || [])[0] || null,
+    picture: async (t, id, field) => {
+      const out = await call('/rest/v1/' + table(t) + '?select=' + field + '&id=eq.' + encodeURIComponent(id));
+      return (out && out[0] && out[0][field]) || '';
+    },
     /* for a backup: the lists that are normally fetched only in part, whole */
     everything: async () => {
       const out = {}, sid = encodeURIComponent(DB.sid());
       for (const t of ['student_attendance', 'staff_attendance', 'marks']) out[t] = await fetchAll(table(t), '&school_id=eq.' + sid);
+      for (const t of Object.keys(HEAVY)) out[t] = await fetchAll(table(t), '&school_id=eq.' + sid, '*');
       return out;
     },
     age: () => Date.now() - loadedAt,
 
     async insert(t, rec) {
-      writes++;
+      wrote(t);
       if (desk(t)) { /* the row cannot be read back from the table: what was sent is what is saved */
         await call('/rest/v1/' + table(t), { method: 'POST', body: row(t, stamped(t, rec)), headers: { Prefer: 'return=minimal' } });
         return { by_user: g.Auth.user.id };
@@ -390,7 +515,7 @@
     },
     /* new records from a file: at most 200 to a request, each request saved whole or not at all */
     async insertMany(t, list, progress) {
-      writes++;
+      wrote(t);
       const groups = new Map();
       for (const r of list.map(x => row(t, stamped(t, x)))) {
         const shape = Object.keys(r).sort().join(',');
@@ -408,19 +533,19 @@
       }
     },
     async update(t, id, patch) {
-      writes++;
+      wrote(t);
       if (desk(t)) return atDesk('desk_save', { p_table: table(t), p_id: id, p_patch: row(t, patch) });
       const out = await call('/rest/v1/' + table(t) + '?id=eq.' + encodeURIComponent(id), { method: 'PATCH', body: row(t, patch), headers: { Prefer: 'return=representation' } });
       if (!out || !out.length) throw failure(403, { code: '42501' });
     },
     async remove(t, id) {
-      writes++;
+      wrote(t);
       if (desk(t)) return atDesk('desk_delete', { p_table: table(t), p_id: id });
       const out = await call('/rest/v1/' + table(t) + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=representation' } });
       if (!out || !out.length) throw failure(403, { code: '42501' });
     },
     async upsert(t, list) {
-      writes++;
+      wrote(t);
       /* one request can only hold records with the same set of boxes */
       const groups = new Map();
       for (const r of list.map(x => row(t, stamped(t, x)))) {

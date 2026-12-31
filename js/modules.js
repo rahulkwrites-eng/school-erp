@@ -122,6 +122,8 @@
       bar.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === current)));
       clear(chips);
       if (s.active === false) chips.append(h('span', { class: 'chip off' }, '🚫 ' + t('disabled')));
+      /* an allergy or asthma is seen the moment the page opens */
+      if (s.health_alert) chips.append(h('span', { class: 'chip warn alert' }, '⚕️ ' + s.health_alert));
       if (can('student_attendance', 'r') && Fees.attendance(id).total) chips.append(h('span', { class: 'chip ok' }, '🙋 ' + Fees.attendance(id).percent + '%'));
       if (can('payments', 'r')) {
         const past = DB.pastYear(), l = past ? null : Fees.ledger(s);
@@ -132,18 +134,18 @@
 
     const views = {
       details() {
-        const guardian = DB.get('guardians', s.guardian_id);
         const room = DB.all('allocations').find(a => a.student_id === id && !a.to_date);
-        return h('div', { class: 'stack' }, Sc.details('students', s, { skip: ['photo'] }),
-          guardian ? h('section', null, h('h3', null, icon('👨‍👩‍👧'), ' ', t('parent')),
-            guardian.photo || can('guardians', 'u') ? h('div', { class: 'facewrap' }, Sc.personFace('guardians', guardian.id, '🧑', () => student(root, id, current))) : null,
-            Sc.details('guardians', guardian, { skip: ['photo'], noNote: true }), /* the child's note above says it */
-            can('guardians', 'r') && role() !== 'parent' ? h('div', { class: 'actions' }, waButton(guardian.mobile, DB.school().name + ': ' + s.name)) : null) : null,
+        const again = () => student(root, id, current);
+        /* father, mother and guardian each have their own part below */
+        return h('div', { class: 'stack' }, g.Requests.panel(s, again), Sc.details('students', s, { skip: ['photo', 'guardian_id', 'father_id', 'mother_id', 'local_guardian_id'] }),
+          g.Family.parentPanels(s, again, p => (p.mobile && can('guardians', 'r') && role() !== 'parent' ? h('div', { class: 'actions' }, waButton(p.mobile, DB.school().name + ': ' + s.name)) : null)),
+          g.Requests.newParentButtons(s, again),
+          g.Family.siblingPanel(s, again),
           room ? h('p', null, icon('🛏️'), ' ' + t('hostelStay') + ': ' + title('rooms', DB.get('rooms', room.room_id))) : null,
           contacts(s),
           h('div', { class: 'actions' },
             can('students', 'u') ? btn('✏️', t('edit'), () => Sc.edit('students', s, () => student(root, id, current)), 'soft') : null,
-            btn('🖨️', t('studentDetails'), () => g.Print.studentSheet(s), 'soft'),
+            btn('🖨️', t('admissionForm'), () => g.Print.studentSheet(s), 'soft', { id: 'admissionBtn' }),
             btn('🪪', t('idCard'), () => g.Print.idCards([s]), 'soft')));
       },
       attendance() {
@@ -192,33 +194,10 @@
       },
       fees() { return feeView(s, paint); },
       documents() {
+        /* what is there and what is still missing; a paper is shown only when it is tapped */
         const locked = S.withheld(Auth.user, 'documents'); /* then only what this person uploaded is here */
-        const list = () => Sc.scoped('documents', DB.live('documents')).filter(d => d.student_id === id);
-        let open = false;
-        const box = h('div', { class: 'docs' });
-        /* one tap on a paper: see it, replace it, cut it or delete it (only look, without that right) */
-        const tap = (d, name) => {
-          if (!can('documents', 'u')) return g.Photo.view(d.image, name);
-          g.Photo.menu({ title: name, value: d.image, keep: !can('documents', 'd'), onChange: async v => {
-            if (v) await DB.update('documents', d.id, { image: v });
-            else await DB.remove('documents', d.id);
-            saved(); draw();
-          } });
-        };
-        const draw = () => {
-          clear(box);
-          const docs = list();
-          if (!docs.length && !locked) box.append(empty(t('noDocs')));
-          docs.forEach(d => {
-            const name = show('documents', 'kind', d) + (d.title ? ' · ' + d.title : '');
-            box.append(h('figure', null, open ? h('button', { type: 'button', class: 'imgbtn', 'aria-label': t('photo') + ': ' + name, onclick: () => { beep('click'); tap(d, name); } }, h('img', { src: d.image, alt: name })) : h('div', { class: 'lockimg' }, '🔒'), h('figcaption', null, name)));
-          });
-        };
-        draw();
-        return h('div', { class: 'stack' }, locked ? h('p', { class: 'note warn' }, '🔒 ' + t('needsPermission')) : null, h('p', { class: 'note' }, '🛡️ ' + t('noAadhaarCopy')), box,
-          h('div', { class: 'actions' },
-            list().length && (locked || Sc.mayReveal('students', s)) ? btn('🙈', t('showPrivate'), e => { open = !open; e.currentTarget.firstChild.textContent = open ? '🐵' : '🙈'; draw(); }, 'soft') : null,
-            can('documents', 'c') ? btn('📤', t('upload'), () => Sc.edit('documents', null, () => student(root, id, 'documents'), { preset: { student_id: id } }), 'primary') : null));
+        return h('div', { class: 'stack' }, locked ? h('p', { class: 'note warn' }, '🔒 ' + t('needsPermission')) : null, h('p', { class: 'note' }, '🛡️ ' + t('noAadhaarCopy')),
+          g.Family.docsBox({ owner: { student_id: id }, kinds: g.Family.PAPERS.student, ask: { student_id: id } }));
       }
     };
     paint();
@@ -276,6 +255,8 @@
     sending = true;
     let sent = 0;
     try {
+      /* the lists first: a mark may already be there */
+      if (DB.remote.ready) try { await DB.remote.ready(); } catch (e) { return; }
       for (const item of mine) {
         try { await writeAttendance(item.table, item.key, item.date, item.rows); sent += item.rows.length; }
         catch (e) {
@@ -951,6 +932,9 @@
       if (prev && prev.start_date < target.start_date) await copyConcessions(target, prev);
       const there = new Map(DB.where('enrolments', { session_id: target.id }).map(e => [e.student_id, e.section_id]));
       const before = new Map(prev ? DB.where('enrolments', { session_id: prev.id }).map(e => [e.student_id, e.section_id]) : []);
+      /* Roll numbers go along with the children. They are put aside while everyone moves, so that a class
+         going up does not collide with the one above that has not gone yet, and given back afterwards. */
+      const rolls = [];
       for (const x of DB.all('students')) {
         if (!there.has(x.id)) continue;
         const to = there.get(x.id);
@@ -959,8 +943,24 @@
           if (x.section_id !== to) patch.section_id = to;
           /* someone who had passed out comes back when the earlier year is made current again */
           if (x.active === false && before.has(x.id) && !before.get(x.id)) patch.active = true;
-          if (Object.keys(patch).length) { await DB.update('students', x.id, patch, { quiet: true }); moved++; }
+          if (!Object.keys(patch).length) continue;
+          if (x.roll_no) { rolls.push({ id: x.id, roll: Number(x.roll_no) }); patch.roll_no = null; }
+          await DB.update('students', x.id, patch, { quiet: true });
+          moved++;
         } else if (x.active !== false) { await DB.update('students', x.id, { active: false, disabled_on: target.start_date }, { quiet: true }); moved++; }
+      }
+      /* the same number where it is free in the new class, else the next one */
+      rolls.sort((a, b) => a.roll - b.roll);
+      const late = [];
+      const give = async (r, roll) => { await DB.update('students', r.id, { roll_no: roll }, { quiet: true }); };
+      for (const r of rolls) {
+        const x = DB.get('students', r.id);
+        if (x.active === false || C.rollTaken(DB.all('students'), Object.assign({}, x, { roll_no: r.roll }))) late.push(r);
+        else await give(r, r.roll);
+      }
+      for (const r of late) {
+        const x = DB.get('students', r.id);
+        if (x.active !== false) await give(r, C.nextRoll(DB.all('students'), x.section_id));
       }
       /* mark the new year first: a school is never left without a running year */
       if (!DB.get('sessions', id).is_current) await DB.update('sessions', id, { is_current: true }, { quiet: true });

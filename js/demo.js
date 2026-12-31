@@ -3,7 +3,7 @@
 (function (g) {
   'use strict';
   const U = g.U;
-  const VERSION = 2; /* change it to rebuild the demo on every device */
+  const VERSION = 3; /* change it to rebuild the demo on every device */
   /* browser-only:start */
   const PASSWORD = 'Demo@1234';
   /* browser-only:end */
@@ -225,6 +225,67 @@
         join_date: p.joinY + '-04-' + two(1 + p.n % 10), active: !p.left });
     }
     if (today.slice(5) !== '02-29') star.row.dob = (curY - spec.firstAge - star.ci) + today.slice(4); /* a birthday today */
+
+    /* What the admission form asks besides: the other parent, a guardian here and there, whom to call,
+       health and the school before. A generator of its own, so that everything else stays as it was. */
+    const more = random(spec.seed + 7);
+    const any = list => list[Math.floor(more() * list.length)];
+    let extra = 0;
+    const newMobile = () => '9' + (index + 1) + '50' + String(++extra).padStart(6, '0');
+    const STUDIES = ['Graduate', 'B.A', 'B.Com', 'B.Sc', '12th pass', '10th pass', 'M.A', 'Diploma'];
+    const atWork = g => {
+      g.qualification = any(STUDIES);
+      if (!['Engineer', 'Teacher', 'Nurse', 'Clerk', 'Accountant'].includes(g.occupation)) return;
+      g.job_title = { Engineer: 'Site engineer', Teacher: 'Teacher', Nurse: 'Staff nurse', Clerk: 'Office clerk', Accountant: 'Accounts officer' }[g.occupation];
+      g.office_address = any(spec.areas) + ', ' + spec.city;
+      g.office_phone = newMobile();
+    };
+    const parentsOf = new Map();
+    for (const [family, first] of families) {
+      atWork(first);
+      const own = { [first.relation]: first };
+      if (family % 7 !== 3) {
+        const relation = first.relation === 'mother' ? 'father' : 'mother', name = any(relation === 'mother' ? WOMEN : MEN) + ' ' + first.name.split(' ').pop();
+        const other = add('guardians', { id: P + 'h' + family, name, relation, mobile: newMobile(), email: name.split(' ').join('.').toLowerCase() + family + '.' + relation + '@example.com', occupation: relation === 'mother' ? any(['Homemaker', 'Teacher', 'Nurse', 'Tailor', 'Clerk', 'Accountant']) : any(JOBS), address: first.address });
+        atWork(other);
+        own[relation] = other;
+      }
+      if (family % 17 === 5) {
+        const kinship = any(['Grandfather', 'Uncle']), name = any(MEN) + ' ' + first.name.split(' ').pop();
+        own.guardian = add('guardians', { id: P + 'k' + family, name, relation: 'guardian', kinship, mobile: newMobile(), occupation: any(['Retired', 'Farmer', 'Shopkeeper']), address: first.address });
+      }
+      parentsOf.set(family, own);
+    }
+    const yearsOld = d => Number(today.slice(0, 4)) - Number(d.slice(0, 4)) - (today.slice(5) < d.slice(5) ? 1 : 0);
+    for (const p of pupils) {
+      const row = p.row, own = parentsOf.get(p.family), age = yearsOld(row.dob);
+      row.father_id = own.father ? own.father.id : '';
+      row.mother_id = own.mother ? own.mother.id : '';
+      row.local_guardian_id = own.guardian ? own.guardian.id : '';
+      row.lives_with = own.guardian ? 'guardian' : own.father && own.mother ? 'both' : own.mother ? 'mother' : 'father';
+      row.nationality = 'Indian';
+      row.birth_place = more() < 0.8 ? spec.city : any(['Delhi', 'Agra', 'Nagpur', 'Indore', 'Bhopal']);
+      row.mother_tongue = spec.city === 'Pune' ? any(['Marathi', 'Marathi', 'Hindi']) : 'Hindi';
+      row.height_cm = Math.round(Math.min(176, 76 + age * 5.8 + more() * 8));
+      row.weight_kg = Math.round((8 + age * 2.6 + more() * 5) * 10) / 10;
+      if (p.n % 13 === 6) {
+        const [alert, history] = any([['Peanut allergy', 'Allergic to peanuts. Call a parent if there is a rash.'], ['Asthma', 'Carries an inhaler in the school bag.'], ['Dust allergy', 'Sneezing and watery eyes in dusty rooms.'], ['Wears glasses', 'Short sight. Should sit in a front row.']]);
+        row.health_alert = alert;
+        row.medical_history = history;
+      }
+      row.emergency_name = any(MEN.concat(WOMEN)) + ' ' + any(LAST);
+      row.emergency_relation = any(['Uncle', 'Aunt', 'Neighbour', 'Grandfather', 'Grandmother']);
+      row.emergency_mobile = newMobile();
+      row.pickup = row.route_id ? 'School bus' : any(['Parent', 'Parent', 'Grandfather', 'Auto rickshaw', 'Walks home']);
+      if (p.ci > 0 && p.n % 5 === 2) {
+        row.prev_school = any(['St. Mary School', 'Bal Vidya Mandir', 'City Public School', 'Saraswati Shishu Mandir']);
+        row.prev_class = spec.classes[p.ci - 1];
+        row.prev_tc_no = 'TC/' + p.joinY + '/' + (100 + p.n);
+        row.prev_tc_date = p.joinY + '-03-28';
+      }
+      row.consent = true;
+      row.consent_date = row.join_date;
+    }
 
     const studying = pupils.filter(p => !p.left);
     const yearsOf = p => years.filter(y => y >= p.joinY && y <= p.lastY && p.ci - (p.lastY - y) >= 0);

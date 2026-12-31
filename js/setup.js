@@ -241,7 +241,7 @@
             if (!sectionOf[x.cls]) continue;
             const gd = DB.where('guardians', { mobile: x.mobile })[0] || await DB.insert('guardians', { name: x.parent, relation: 'guardian', mobile: x.mobile }, q);
             adm += 1;
-            await DB.insert('students', { name: x.name, section_id: sectionOf[x.cls], guardian_id: gd.id, adm_no: String(adm), roll_no: DB.where('students', { section_id: sectionOf[x.cls] }).length + 1, join_date: U.today() }, q);
+            await DB.insert('students', { name: x.name, section_id: sectionOf[x.cls], guardian_id: gd.id, adm_no: String(adm), roll_no: g.Calc.nextRoll(DB.all('students'), sectionOf[x.cls]), join_date: U.today() }, q);
           }
           if (!inside) user = await Auth.createUser({ username: state.admin.username, name: state.admin.name, mobile: state.admin.mobile, role: 'super_admin', status: 'active' }, state.admin.password);
         });

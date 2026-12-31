@@ -645,13 +645,12 @@
   M.admit = function (enquiry, after) {
     const sections = M.openSections().filter(s => s.class_id === enquiry.class_id);
     if (!sections.length) return oops(t('oops'), t('addFirst', { what: t('sections') }));
+    /* a number already on record brings that parent; a new one is only written on the form,
+       and saved with the child */
     const known = DB.one('guardians', { mobile: enquiry.mobile });
-    const go = async guardian => {
-      Sc.edit('students', null, async () => { await DB.update('enquiries', enquiry.id, { status: 'admitted' }); celebrate(t('admitted'), enquiry.child_name, '🎒'); if (after) after(); },
-        { preset: { name: enquiry.child_name, guardian_id: guardian.id, section_id: sections[0].id } });
-    };
-    if (known) return go(known);
-    DB.insert('guardians', { name: enquiry.parent_name, relation: 'guardian', mobile: enquiry.mobile }).then(go);
+    const who = known ? { guardian_id: known.id } : { newParent: { slot: 'guardian', name: enquiry.parent_name, mobile: enquiry.mobile } };
+    Sc.edit('students', null, async () => { await DB.update('enquiries', enquiry.id, { status: 'admitted' }); celebrate(t('admitted'), enquiry.child_name, '🎒'); if (after) after(); },
+      { preset: Object.assign({ name: enquiry.child_name, section_id: sections[0].id }, who) });
   };
 
   /* ---------- day book: what came in and went out on one day ---------- */

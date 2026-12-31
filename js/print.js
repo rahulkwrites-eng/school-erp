@@ -36,7 +36,8 @@
   const SHEET_CSS = 'body{font:14px/1.45 system-ui,"Noto Sans",sans-serif;color:#1b1c2e;margin:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #889;padding:5px 8px;text-align:start}' +
     '.letterhead{display:flex;gap:12px;align-items:center;border-bottom:3px solid #3d3b8e;padding-bottom:8px;margin-bottom:12px}.letterhead h2{margin:0}.letterhead p{margin:0;font-size:12px}.logo{width:54px;height:54px}' +
     'h1{font-size:18px;text-align:center}.kv div{display:flex;gap:8px;border-bottom:1px dotted #aab;padding:3px 0}.kv dt{font-weight:700;min-width:150px}.kv dd{margin:0}.sign{display:flex;justify-content:space-between;margin-top:32px}' +
-    '.page + .page{break-before:page}.sign{break-inside:avoid;break-before:avoid}.sign.three{gap:12px;flex-wrap:wrap}.remark{border:1px solid #889;border-radius:6px;padding:6px 8px}tbody.keep{break-inside:avoid}tr.signrow td{border:0;padding:0}.twocol{display:flex;gap:10px;align-items:flex-start}.twocol table{flex:1}.twocol td:first-child{white-space:nowrap}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.idcards{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}.idpair{display:flex;gap:8px;break-inside:avoid}.idcard{display:flex;flex-direction:column;align-items:center;width:18.9em;height:29.8em;font-size:8pt;border:.2em solid #3d3b8e;border-radius:1.1em;overflow:hidden;text-align:center}.idcard .band{display:flex;gap:.5em;align-items:center;justify-content:center;width:100%;background:#3d3b8e;color:#fff;padding:.6em}.idcard .band .logo{width:2.6em;height:2.6em}.idcard .band b,.idcard .band small{display:block}.idcard .photo{display:grid;place-items:center;width:7.6em;height:9em;margin:.7em auto;border-radius:.8em;object-fit:cover;object-position:50% 20%;font-size:1em}.idcard dl{width:100%;padding:0 1em;margin:.4em 0}.idcard dl div{display:flex;justify-content:space-between;gap:.5em}.idcard dt{color:#555}.idcard dd{margin:0;font-weight:700}.idcard .foot{margin-top:auto;width:100%;background:#eef0fb;padding:.4em}.cert{font-size:16px;line-height:2;text-align:justify}.avatar img{width:80px}';
+    '.page + .page{break-before:page}.sign{break-inside:avoid;break-before:avoid}.sign.three{gap:12px;flex-wrap:wrap}.remark{border:1px solid #889;border-radius:6px;padding:6px 8px}tbody.keep{break-inside:avoid}tr.signrow td{border:0;padding:0}.twocol{display:flex;gap:10px;align-items:flex-start}.twocol table{flex:1}.twocol td:first-child{white-space:nowrap}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.idcards{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}.idpair{display:flex;gap:8px;break-inside:avoid}.idcard{display:flex;flex-direction:column;align-items:center;width:18.9em;height:29.8em;font-size:8pt;border:.2em solid #3d3b8e;border-radius:1.1em;overflow:hidden;text-align:center}.idcard .band{display:flex;gap:.5em;align-items:center;justify-content:center;width:100%;background:#3d3b8e;color:#fff;padding:.6em}.idcard .band .logo{width:2.6em;height:2.6em}.idcard .band b,.idcard .band small{display:block}.idcard .photo{display:grid;place-items:center;width:7.6em;height:9em;margin:.7em auto;border-radius:.8em;object-fit:cover;object-position:50% 20%;font-size:1em}.idcard dl{width:100%;padding:0 1em;margin:.4em 0}.idcard dl div{display:flex;justify-content:space-between;gap:.5em}.idcard dt{color:#555}.idcard dd{margin:0;font-weight:700}.idcard .foot{margin-top:auto;width:100%;background:#eef0fb;padding:.4em}.cert{font-size:16px;line-height:2;text-align:justify}.avatar img{width:80px}h3{font-size:14px;margin:12px 0 4px;border-bottom:2px solid #3d3b8e;break-after:avoid}' +
+    '.kv.two{columns:2 230px;column-gap:18px}.kv.two>div{break-inside:avoid}.admhead{display:flex;gap:12px;align-items:center}.admhead p{margin:0}.checks{columns:2 200px;list-style:none;padding:0;margin:4px 0}.family-table th{text-align:start}';
 
   const signLine = date => h('div', { class: 'sign' }, h('span', null, t('date') + ': ' + g.I18N.date(date || U.today())), h('span', null, t('signature') + ' _______________'));
 
@@ -181,29 +182,82 @@
     })));
   }
 
+  /* the admission form of one child, as the school holds it: the child, the parents, the papers and the signatures */
+  const SECOND = ['emergency_name', 'emergency_relation', 'emergency_mobile', 'pickup'];
+  const HOME = ['lives_with', 'staff_parent_id'];
+  const filled = (rec, f) => rec[f.n] !== undefined && rec[f.n] !== null && rec[f.n] !== '' && rec[f.n] !== false;
+  const shown = (entity, f, rec, open) => (f.pii && !open ? mask(rec[f.n]) : show(entity, f.n, rec));
+  const block = (name, content) => (content ? h('section', { class: 'block' }, h('h3', null, name), content) : null);
+
   function studentSheet(s) {
-    const gd = DB.get('guardians', s.guardian_id);
+    const user = g.Auth.user, Family = g.Family;
+    const reveal = Sc().mayReveal('students', s);
     let full = false;
-    const holder = () => {
-      const lines = [];
-      for (const f of S.E.students.fields) {
-        if (f.type === 'image' || !s[f.n] || !S.mayField(g.Auth.user, 'students', f)) continue;
-        lines.push([fieldLabel(f), f.pii && !full ? mask(s[f.n]) : show('students', f.n, s)]);
-      }
-      if (gd) lines.push([t('parent') + ' ' + t('mobile'), gd.mobile]);
-      return kv(lines);
+
+    /* boxes of the child, grouped the way the form asks for them */
+    const lines = pick => S.E.students.fields.filter(f => f.type !== 'image' && !f.hidden && pick(f) && filled(s, f) && S.mayField(user, 'students', f))
+      .flatMap(f => {
+        const out = [[fieldLabel(f), shown('students', f, s, full && reveal)]];
+        if (f.n === 'dob') { const words = g.I18N.dateWords(s.dob); if (words) out.push([t('dobWords'), words]); }
+        return out;
+      });
+    const list = pairs => (pairs.length ? Object.assign(kv(pairs), { className: 'kv two' }) : null);
+    const OTHER = ['name', 'section_id', 'adm_no', 'roll_no', 'consent', 'consent_date', 'guardian_id', 'father_id', 'mother_id', 'local_guardian_id', ...SECOND, ...HOME];
+
+    /* father, mother and guardian side by side; a family sees only its own details */
+    const parents = () => {
+      const slots = Family.slots(s);
+      const who = Object.keys(slots).map(slot => [slot, slots[slot]]).filter(([, p]) => Family.mayShow(p));
+      const home = list(lines(f => HOME.includes(f.n)));
+      if (!who.length) return home;
+      const fields = S.E.guardians.fields.filter(f => f.type !== 'image' && f.n !== 'relation' && S.mayField(user, 'guardians', f) && who.some(([, p]) => filled(p, f)));
+      return h('div', null, h('div', { class: 'scroll' }, h('table', { class: 'family-table' },
+        h('thead', null, h('tr', null, h('th'), who.map(([slot, p]) => h('th', null, t('o_' + slot) + (p.id === s.guardian_id ? ' 📞' : ''))))),
+        h('tbody', null, fields.map(f => h('tr', null, h('th', null, fieldLabel(f)),
+          who.map(([, p]) => h('td', null, filled(p, f) ? shown('guardians', f, p, full && Sc().mayReveal('guardians', p)) : '—'))))))), home);
     };
-    const box = h('div', null, h('div', { class: 'center' }, avatar(s, '🧒')), holder());
-    if (Sc().mayReveal('students', s)) {
-      const toggle = btn('🙈', t('showPrivate'), e => {
+
+    /* the papers asked for at admission: which are in */
+    const papers = () => {
+      if (!Sc().can('documents', 'r') || S.withheld(user, 'documents')) return null;
+      const have = new Set(DB.where('documents', { student_id: s.id }).map(d => d.kind));
+      const kinds = Family.PAPERS.student.filter(k => k !== 'other' || have.has(k));
+      return h('ul', { class: 'checks' }, kinds.map(k => h('li', null, (have.has(k) ? '☑ ' : '☐ ') + t('o_' + k))));
+    };
+
+    const brothers = () => {
+      const mine = Family.siblings(s).filter(x => Sc().scoped('students', [x]).length);
+      return mine.length ? h('p', null, mine.map(x => x.name + ' (' + M().sectionName(x.section_id) + ')').join(', ')) : null;
+    };
+
+    const body = () => h('div', { class: 'admission' },
+      h('div', { class: 'admhead' }, avatar(s, '🧒'), h('div', null, h('b', null, s.name),
+        h('p', null, [t('class') + ' ' + M().sectionName(s.section_id), s.roll_no ? t('rollNo') + ' ' + s.roll_no : '', t('admNo') + ' ' + s.adm_no].filter(Boolean).join(' · ')))),
+      block(t('childDetails'), list(lines(f => !f.part && !OTHER.includes(f.n)))),
+      block(t('moreDetails'), list(lines(f => f.part === 'moreDetails'))),
+      block(t('healthPart'), list(lines(f => f.part === 'healthPart'))),
+      block(t('prevSchoolPart'), list(lines(f => f.part === 'prevSchoolPart'))),
+      block(t('parents'), parents()),
+      block(t('secondContact'), list(lines(f => SECOND.includes(f.n)))),
+      block(t('siblings'), brothers()),
+      block(t('documents'), papers()),
+      block(t('declaration'), h('div', null, h('p', null, t('declareText')),
+        h('p', null, (s.consent ? '☑ ' : '☐ ') + t('parentConsent') + (s.consent_date ? ' · ' + g.I18N.date(s.consent_date) : '')),
+        h('p', null, t('date') + ': ' + g.I18N.date(U.today())),
+        h('div', { class: 'sign three' }, [t('parentSign'), t('classTeacher'), t('principal')].map(x => h('span', null, x + ' ______________'))))));
+
+    let holder = body();
+    const box = h('div', null, holder);
+    if (reveal) {
+      box.append(btn('🙈', t('showPrivate'), e => {
         full = !full;
-        const paper = e.currentTarget.closest('.paper');
-        paper.querySelector('.kv').replaceWith(holder());
+        const next = body();
+        holder.replaceWith(next);
+        holder = next;
         e.currentTarget.firstChild.textContent = full ? '🐵' : '🙈';
-      }, 'soft noprint');
-      box.append(toggle);
+      }, 'soft noprint'));
     }
-    sheet(t('studentDetails'), box);
+    sheet(t('admissionForm'), box, { sign: false });
   }
 
   /* ID cards are about the size of a bank card (53 x 84 mm), so they can be cut out and laminated.
@@ -215,7 +269,7 @@
     const state = { big: one, back: one };
     const line = (label, value) => (value ? h('div', null, h('dt', null, label), h('dd', null, value)) : null);
     const band = sub => h('div', { class: 'band' }, g.App.logo(school, 'small'), h('div', null, h('b', null, school.name), sub ? h('small', null, sub) : null));
-    const front = p => h('div', { class: 'idcard front' },
+    const front = p => h('div', { class: 'idcard idfront' },
       band(session && !staff ? session.name : ''),
       p.photo && /^data:image\//.test(p.photo) ? h('img', { class: 'photo', src: p.photo, alt: '' }) : h('span', { class: 'photo none', 'aria-hidden': 'true' }, h('b', null, staff ? '🧑‍🏫' : '🧒')),
       h('b', { class: 'who' }, p.name),
@@ -226,8 +280,9 @@
       h('div', { class: 'foot' }, t(S.E[staff ? 'staff' : 'students'].one)));
     const back = p => {
       const gd = !staff && DB.get('guardians', p.guardian_id);
-      return h('div', { class: 'idcard back' }, band(''),
-        h('dl', null, gd ? [line(t('parent'), gd.name), line(t('mobile'), gd.mobile)] : null),
+      return h('div', { class: 'idcard idback' }, band(''),
+        h('dl', null, gd ? [line(t('parent'), gd.name), line(t('mobile'), gd.mobile)] : null,
+          staff ? null : [line(t('emergencyShort'), p.emergency_mobile), line('⚕️', p.health_alert)]),
         h('p', { class: 'ret' }, t('ifFound')),
         h('p', { class: 'addr' }, h('b', null, school.name), school.address ? h('span', null, school.address + (school.pincode ? ' - ' + school.pincode : '')) : null, school.phone ? h('span', null, '☎ ' + school.phone) : null),
         h('div', { class: 'signline' }, h('i'), h('span', null, t('principal'))));
@@ -252,12 +307,21 @@
     /* the school year the certificate was written in, and the class the child was in then */
     const session = DB.all('sessions').find(y => c.date >= y.start_date && c.date <= y.end_date) || M().currentSession();
     const section = s.id && session ? M().sectionThen(s, session.id) : s.section_id;
-    const vars = { name: s.name || '', parent: gd.name || '', cls: M().sectionName(section), adm: s.adm_no || '', dob: s.dob ? g.I18N.date(s.dob) : '—', school: DB.school().name, session: session ? session.name : '', reason: c.reason || '—' };
+    /* a date of birth is also written out in words, so that no figure can be changed by hand */
+    const words = s.dob ? g.I18N.dateWords(s.dob) : '';
+    const dob = s.dob ? g.I18N.date(s.dob) + (words ? ' (' + words + ')' : '') : '—';
+    const vars = { name: s.name || '', parent: gd.name || '', cls: M().sectionName(section), adm: s.adm_no || '', dob, school: DB.school().name, session: session ? session.name : '', reason: c.reason || '—' };
     const tc = c.kind === 'tc';
     const dues = tc && s.id ? g.Fees.ledger(s).balance : 0;
+    const slots = g.Family.slots(s);
+    const nameOf = slot => (g.Family.mayShow(slots[slot]) ? slots[slot].name : '');
+    const own = n => (s[n] && S.mayField(g.Auth.user, 'students', S.E.students.fields.find(f => f.n === n)) ? show('students', n, s) : '');
+    const details = tc ? [[t('o_father'), nameOf('father')], [t('o_mother'), nameOf('mother')], [t('nationality'), own('nationality')], [t('category'), own('category')],
+      [t('birthPlace'), own('birth_place')], [t('dob'), dob], [t('join_date'), s.join_date ? g.I18N.date(s.join_date) : '—'], [t('leftDate'), g.I18N.date(c.left_date || c.date)],
+      [t('conduct'), c.conduct ? t('o_' + c.conduct) : '—'], [t('balance'), money(Math.max(0, dues))], [t('reason'), c.reason || '—']]
+      : c.kind === 'bonafide' ? [[t('dob'), dob]] : [];
     sheet(t('cert_' + c.kind), h('div', { class: 'cert' }, h('p', null, t('certNo') + ': ' + c.number), h('p', null, t('certText_' + c.kind, vars)),
-      tc ? kv([[t('dob'), vars.dob], [t('join_date'), s.join_date ? g.I18N.date(s.join_date) : '—'], [t('leftDate'), g.I18N.date(c.left_date || c.date)],
-        [t('conduct'), c.conduct ? t('o_' + c.conduct) : '—'], [t('balance'), money(Math.max(0, dues))], [t('reason'), c.reason || '—']]) : null),
+      details.length ? kv(details) : null),
     { date: c.date });
   }
 

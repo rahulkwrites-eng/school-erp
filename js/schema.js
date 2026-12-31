@@ -16,16 +16,20 @@
     board: ['CBSE', 'ICSE', 'State', 'other'],
     gender: ['male', 'female', 'other'],
     relation: ['father', 'mother', 'guardian'],
+    livesWith: ['both', 'mother', 'father', 'guardian'],
     staffKind: ['teacher', 'office', 'support'],
     blood: ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'],
     category: ['GEN', 'OBC', 'SC', 'ST', 'EWS'],
-    docKind: ['birth', 'transfer', 'marksheet', 'medical', 'other'],
+    docKind: ['birth', 'transfer', 'marksheet', 'medical', 'aadhaar', 'pan', 'idproof', 'address', 'caste', 'income', 'qualification', 'experience', 'other'],
+    religion: ['hindu', 'muslim', 'christian', 'sikh', 'buddhist', 'jain', 'parsi', 'other'],
+    cwsn: ['visual', 'hearing', 'speech', 'locomotor', 'intellectual', 'learning', 'multiple', 'other'],
     day: ['1', '2', '3', '4', '5', '6'],
     att: ['P', 'A', 'L', 'H'],
     freq: ['monthly', 'quarterly', 'yearly', 'once'],
     mode: ['cash', 'upi', 'bank', 'cheque'],
     person: ['staff', 'student'],
     decision: ['pending', 'approved', 'rejected'],
+    requestKind: ['student', 'parent', 'newparent', 'document', 'removedoc'],
     claim: ['pending', 'received', 'rejected'],
     eventKind: ['holiday', 'event', 'exam', 'ptm'],
     audience: ['all', 'parents', 'students', 'teachers', 'staff'],
@@ -139,13 +143,14 @@
       F('mobile', 'mobile', { r: 1, u: 1 }),
       F('designation_id', 'ref', { ref: 'designations' }),
       F('gender', 'select', { opts: OPT.gender }),
-      F('dob', 'date', { past: 1 }),
+      F('dob', 'date', { past: 1, age: [18, 80] }),
       F('join_date', 'date'),
       F('email', 'email'),
-      F('qualification', 'text', { max: 60 }),
+      F('qualification', 'text', { max: 60, words: 1 }),
       F('salary', 'money', { l: 'salary', pii: 1 }),
       F('address', 'area', { pii: 1 }),
       F('aadhaar4', 'aadhaar4', { pii: 1 }),
+      F('pan', 'pan', { l: 'pan', pii: 1 }),
       F('photo', 'image')
     ],
     title: ['name'], sub: ['designation_id', 'mobile']
@@ -166,14 +171,25 @@
   def('guardians', {
     icon: '👨‍👩‍👧', group: 'people', label: 'parents', one: 'parent', own: 'guardian', view: 'guardian_basic', basic: ['student'], ask: ['teacher', 'staff'],
     acl: { admin: 'crud', staff: 'crud', teacher: 'r', parent: 'ro', student: 'ro' },
+    /* a father and a mother may share one phone: the same number may not repeat for the same relation */
+    perSchool: [['relation', 'mobile']],
     fields: [
       F('name', 'name', { r: 1 }),
       F('relation', 'select', { opts: OPT.relation, r: 1 }),
-      F('mobile', 'mobile', { r: 1, u: 1 }),
+      /* how a guardian is related to the child: uncle, grandmother... */
+      F('kinship', 'text', { l: 'kinship', max: 40, words: 1, showIf: ['relation', ['guardian']] }),
+      F('mobile', 'mobile'),
+      F('mobile2', 'mobile', { l: 'altMobile', differs: 'mobile' }),
       F('email', 'email'),
-      F('occupation', 'text', { max: 40 }),
+      F('qualification', 'text', { max: 60, words: 1 }),
+      F('occupation', 'text', { max: 40, words: 1 }),
+      F('job_title', 'text', { l: 'designation', max: 60, words: 1 }),
+      F('income', 'money', { l: 'income', pii: 1 }),
+      F('office_address', 'area', { l: 'officeAddress', pii: 1 }),
+      F('office_phone', 'phone', { l: 'officePhone' }),
       F('address', 'area', { pii: 1 }),
       F('aadhaar4', 'aadhaar4', { pii: 1 }),
+      F('pan', 'pan', { l: 'pan', pii: 1 }),
       F('photo', 'image')
     ],
     title: ['name'], sub: ['relation', 'mobile']
@@ -185,23 +201,62 @@
     fields: [
       F('name', 'name', { r: 1 }),
       F('section_id', 'ref', { ref: 'sections', r: 1 }),
-      F('guardian_id', 'ref', { ref: 'guardians', l: 'parent', r: 1 }),
+      /* the first person to call; also one of the three below */
+      F('guardian_id', 'ref', { ref: 'guardians', l: 'firstContact', r: 1 }),
+      F('father_id', 'ref', { ref: 'guardians', l: 'o_father' }),
+      F('mother_id', 'ref', { ref: 'guardians', l: 'o_mother' }),
+      F('local_guardian_id', 'ref', { ref: 'guardians', l: 'o_guardian' }),
+      /* brothers and sisters joined by hand carry the same mark */
+      F('family_id', 'text', { l: 'siblings', hidden: 1 }),
       F('adm_no', 'code', { l: 'admNo', r: 1, u: 1, max: 12 }),
       F('roll_no', 'int', { l: 'rollNo', min: 1, max: 999 }),
-      F('gender', 'select', { opts: OPT.gender }),
-      F('dob', 'date', { past: 1 }),
+      /* soft: the screens ask for it; records made before stay as they are in the database */
+      F('gender', 'select', { opts: OPT.gender, r: 1, soft: 1 }),
+      F('dob', 'date', { past: 1, r: 1, soft: 1, age: [2, 25] }),
       F('mobile', 'mobile'),
+      F('email', 'email'),
       F('blood', 'select', { opts: OPT.blood }),
       F('category', 'select', { opts: OPT.category, pii: 1 }),
+      F('religion', 'select', { opts: OPT.religion, pii: 1 }),
       F('route_id', 'ref', { ref: 'routes', l: 'route' }),
       F('disabled_on', 'date', { hidden: 1, l: 'disabled' }),
       F('address', 'area', { pii: 1 }),
       F('pincode', 'pin', { pii: 1 }),
-      F('aadhaar4', 'aadhaar4', { pii: 1 }),
-      F('pen', 'pen', { pii: 1 }),
-      F('apaar', 'apaar', { pii: 1 }),
+      F('perm_address', 'area', { l: 'permAddress', pii: 1 }),
+      F('perm_pincode', 'pin', { l: 'permPincode', pii: 1 }),
+      /* `part` groups boxes into a part of the form that opens and shuts */
+      F('birth_place', 'text', { l: 'birthPlace', max: 60, words: 1, part: 'moreDetails' }),
+      F('mother_tongue', 'text', { l: 'motherTongue', max: 30, words: 1, part: 'moreDetails' }),
+      F('nationality', 'text', { l: 'nationality', max: 30, words: 1, soft: 1, d: 'Indian', part: 'moreDetails' }),
+      /* only the last four digits of Aadhaar are ever kept, and it is never compulsory */
+      F('aadhaar4', 'aadhaar4', { pii: 1, part: 'moreDetails' }),
+      F('aadhaar_name', 'name', { l: 'aadhaarName', pii: 1, part: 'moreDetails' }),
+      F('pen', 'pen', { pii: 1, u: 1, part: 'moreDetails' }),
+      F('apaar', 'apaar', { pii: 1, u: 1, part: 'moreDetails' }),
+      /* what the government school report (UDISE+) asks about each child */
+      F('rte', 'bool', { l: 'rteAdmission', quiet: 1, part: 'moreDetails' }),
+      F('bpl', 'bool', { l: 'bplCard', pii: 1, quiet: 1, part: 'moreDetails' }),
+      F('cwsn', 'select', { l: 'cwsn', opts: OPT.cwsn, pii: 1, part: 'moreDetails' }),
+      F('height_cm', 'int', { l: 'heightCm', min: 40, max: 230, part: 'healthPart' }),
+      F('weight_kg', 'num', { l: 'weightKg', min: 2, max: 200, part: 'healthPart' }),
+      /* what every teacher must know at once (an allergy, asthma); the full history is private */
+      F('health_alert', 'text', { l: 'healthAlert', max: 100, part: 'healthPart' }),
+      F('medical_history', 'area', { l: 'medicalHistory', pii: 1, part: 'healthPart' }),
+      F('prev_school', 'text', { l: 'prevSchool', max: 80, words: 1, part: 'prevSchoolPart' }),
+      F('prev_class', 'code', { l: 'prevClass', max: 10, part: 'prevSchoolPart' }),
+      F('prev_tc_no', 'code', { l: 'prevTcNo', max: 20, part: 'prevSchoolPart' }),
+      F('prev_tc_date', 'date', { l: 'prevTcDate', past: 1, part: 'prevSchoolPart' }),
+      F('lives_with', 'select', { l: 'livesWith', opts: OPT.livesWith }),
+      F('emergency_name', 'name', { l: 'emergencyName' }),
+      F('emergency_relation', 'text', { l: 'emergencyRelation', max: 40, words: 1 }),
+      F('emergency_mobile', 'mobile', { l: 'emergencyMobile' }),
+      F('pickup', 'text', { l: 'pickup', max: 100 }),
+      F('staff_parent_id', 'ref', { ref: 'staff', l: 'staffParent' }),
       F('join_date', 'date'),
       F('opening_due', 'money', { l: 'openingDue', min: 0, max: 1000000, office: 1 }),
+      /* the parent agreed to the school keeping these details; the day is written with it */
+      F('consent', 'bool', { l: 'parentConsent', quiet: 1 }),
+      F('consent_date', 'date', { l: 'consentDate', hidden: 1 }),
       F('photo', 'image')
     ],
     title: ['name'], sub: ['section_id', 'adm_no']
@@ -220,16 +275,20 @@
     title: ['student_id'], sub: ['session_id', 'section_id']
   });
 
+  /* a scanned paper of a child, of a father, mother or guardian, or of a member of staff: one of the three */
   def('documents', {
-    icon: '🗂️', group: 'office', label: 'documents', one: 'document', own: 'student_id', ask: ['teacher', 'staff'],
-    acl: { admin: 'crud', staff: 'crud', teacher: 'r', parent: 'ro', student: 'ro' },
+    icon: '🗂️', group: 'office', label: 'documents', one: 'document', own: 'paper', ask: ['teacher', 'staff'],
+    acl: { admin: 'crud', staff: 'crud', teacher: 'r', other: 'ro', parent: 'ro', student: 'ro' },
     fields: [
-      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('student_id', 'ref', { ref: 'students' }),
+      F('guardian_id', 'ref', { ref: 'guardians', l: 'parent' }),
+      F('staff_id', 'ref', { ref: 'staff', l: 'staffOne' }),
       F('kind', 'select', { l: 'type', opts: OPT.docKind, r: 1 }),
       F('title', 'text', { max: 60 }),
       F('image', 'image', { r: 1, pii: 1 })
     ],
-    title: ['student_id'], sub: ['kind', 'title']
+    oneOf: ['student_id', 'guardian_id', 'staff_id'],
+    title: ['student_id', 'guardian_id', 'staff_id'], sub: ['kind', 'title']
   });
 
   def('periods', {
@@ -483,7 +542,9 @@
 
   def('leaves', {
     icon: '🌴', group: 'office', label: 'leaves', one: 'leave', own: 'leave',
-    acl: { admin: 'crud', teacher: 'cru', staff: 'cru', other: 'cro', parent: 'cro', student: 'cro' },
+    /* everyone sees their own; a class teacher also sees and decides the leaves of the children of that class.
+       The database lets only the one who asked change a leave, and only before it is decided. */
+    acl: { admin: 'crud', teacher: 'cruo', staff: 'cruo', other: 'cruo', parent: 'cruo', student: 'cruo' },
     fields: [
       F('person', 'select', { l: 'who', opts: OPT.person, r: 1 }),
       F('staff_id', 'ref', { ref: 'staff', showIf: ['person', 'staff'] }),
@@ -496,6 +557,28 @@
       F('decided_by', 'text', { hidden: 1, max: 60 })
     ],
     title: ['staff_id', 'student_id'], sub: ['from_date', 'to_date', 'status'], sort: '-from_date'
+  });
+
+  /* A family does not change records itself: it asks, and the class teacher or an admin looks first.
+     `data` holds what is wanted (field names and new values), `old` what was there when it was decided. */
+  def('requests', {
+    icon: '📝', group: 'office', label: 'approvals', one: 'request', own: 'by_user', custom: true,
+    acl: { admin: 'crud', teacher: 'r', parent: 'cro', student: 'cro' },
+    fields: [
+      /* `weak`: a request only notes something about these, so it goes with them and never keeps them from being deleted */
+      F('student_id', 'ref', { ref: 'students', r: 1, weak: 1 }),
+      F('guardian_id', 'ref', { ref: 'guardians', l: 'parent', weak: 1 }),
+      F('kind', 'select', { l: 'type', opts: OPT.requestKind, r: 1 }),
+      F('data', 'json', { pii: 1 }),
+      F('old', 'json', { pii: 1, hidden: 1 }),
+      F('fields', 'text', { hidden: 1, max: 600 }),
+      F('private', 'bool', { hidden: 1 }),
+      F('note', 'text', { max: 200 }),
+      F('status', 'select', { opts: OPT.decision, d: 'pending' }),
+      F('reason', 'text', { max: 100 }),
+      F('decided_by', 'text', { hidden: 1, max: 60 })
+    ],
+    title: ['student_id'], sub: ['kind', 'status'], sort: '-created_at'
   });
 
   def('events', {
@@ -710,7 +793,7 @@
   const REFS = {};
   for (const name of ORDER) {
     for (const f of E[name].fields) {
-      if (f.type === 'ref') (REFS[f.ref] = REFS[f.ref] || []).push({ entity: name, field: f.n });
+      if (f.type === 'ref' && !f.weak) (REFS[f.ref] = REFS[f.ref] || []).push({ entity: name, field: f.n });
     }
   }
 
@@ -726,6 +809,8 @@
     money: '^[0-9]{1,8}(\\.[0-9]{1,2})?$',
     num: '^[0-9]{1,4}(\\.[0-9]{1,2})?$',
     aadhaar4: '^[0-9]{4}$',
+    pan: '^[A-Z]{5}[0-9]{4}[A-Z]$',
+    phone: '^\\+?[0-9][0-9 -]{4,14}[0-9]$',
     pin: '^[1-9][0-9]{5}$',
     udise: '^[0-9]{11}$',
     pen: '^[0-9]{11}$',
@@ -736,7 +821,7 @@
     month: '^[0-9]{4}-[0-9]{2}$',
     upi: '^[A-Za-z0-9._-]{2,40}@[A-Za-z]{2,20}$'
   };
-  const MAXLEN = { name: 60, text: 100, area: 500, code: 20, username: 20, login: 64, mobile: 10, email: 64, int: 7, money: 11, num: 7, aadhaar4: 4, pin: 6, udise: 11, pen: 11, apaar: 12, utr: 12, upi: 50 };
+  const MAXLEN = { name: 60, text: 100, area: 500, code: 20, username: 20, login: 64, mobile: 10, email: 64, int: 7, money: 11, num: 7, aadhaar4: 4, pan: 10, phone: 16, pin: 6, udise: 11, pen: 11, apaar: 12, utr: 12, upi: 50 };
 
   function can(role, entity, action) {
     if (role === 'super_admin') return true;
@@ -758,5 +843,14 @@
   /* records that are not split by school: the schools themselves, and logins (which carry school_id) */
   const SHARED = ['school', 'users'];
 
-  g.SCHEMA = { E, ORDER, REFS, OPT, PATTERN, MAXLEN, SHARED, can, ownOnly, asks, withheld, viaView, mayField };
+  /* What a family may ask to have changed. The rest (class, roll number, fees, bus, who is whose parent)
+     is the school's to write. The database holds to the same lists (tools/make-sql.mjs). */
+  const SCHOOLS_OWN = ['section_id', 'guardian_id', 'father_id', 'mother_id', 'local_guardian_id', 'family_id', 'adm_no', 'roll_no',
+    'route_id', 'disabled_on', 'staff_parent_id', 'join_date', 'opening_due', 'consent_date', 'rte'];
+  const ASKABLE = {
+    students: E.students.fields.map(f => f.n).filter(n => !SCHOOLS_OWN.includes(n)),
+    guardians: E.guardians.fields.map(f => f.n).filter(n => n !== 'relation')
+  };
+
+  g.SCHEMA = { E, ORDER, REFS, OPT, PATTERN, MAXLEN, SHARED, ASKABLE, can, ownOnly, asks, withheld, viaView, mayField };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

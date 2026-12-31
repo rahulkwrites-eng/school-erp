@@ -128,7 +128,8 @@
       const list = kids.filter(s => !has.has(s.id)).map(s => ({ role: 'student', link: s.id }));
       if (parents) {
         const known = used('guardians');
-        for (const id of new Set(kids.map(k => k.guardian_id))) {
+        /* father, mother and guardian each have their own login */
+        for (const id of new Set(kids.flatMap(k => g.Calc.parentIds(k)))) {
           const person = id && DB.get('guardians', id);
           if (person && person.active !== false && !known.has(id)) list.push({ role: 'parent', link: id });
         }
@@ -166,6 +167,15 @@
       ok.disabled = !n;
     }
     count();
+  }
+
+  /* logins for the people just admitted: the child and each parent their own */
+  async function makeFor(people) {
+    try {
+      const out = await ask({ action: 'logins', school_id: DB.sid(), people });
+      await reloadLogins();
+      showLogins([{ school: DB.school(), made: out.made, skipped: out.skipped }]);
+    } catch (e) { beep('err'); oops(t('oops'), why(e)); }
   }
 
   /* ---------- a new password for one login ---------- */
@@ -221,5 +231,5 @@
         ready ? btn('🔑', t('sampleReset'), () => sampleLogins(), 'soft', { id: 'sampleReset' }) : null));
   }
 
-  g.Access = { newLogin, classSlips, newPassword, samplesPanel, showLogins, missingSamples: () => SAMPLES.filter(id => !there(id)) };
+  g.Access = { newLogin, classSlips, newPassword, samplesPanel, showLogins, makeFor, missingSamples: () => SAMPLES.filter(id => !there(id)) };
 })(window);

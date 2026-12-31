@@ -164,6 +164,12 @@
     live(t) { return this.all(t).filter(r => r.active !== false); },
     get(t, id) { if (!id) return null; return this.rows(t).find(r => r.id === id) || null; },
     where(t, q) { return this.all(t).filter(r => Object.keys(q).every(k => r[k] === q[k])); },
+    /* online, a scanned paper is not sent with the lists: it is fetched when somebody opens it */
+    async picture(t, id, field) {
+      const rec = this.get(t, id);
+      if (rec && rec[field]) return rec[field];
+      return this.remote && this.remote.picture ? this.remote.picture(t, id, field) : '';
+    },
     one(t, q) { return this.where(t, q)[0] || null; },
 
     /* ---------- which year ---------- */
@@ -197,10 +203,11 @@
           if (others.some(r => String(r[f.n] ?? '').trim().toLowerCase() === v)) return f.n;
         }
       }
-      for (const group of def.uniq || []) {
+      for (const group of (def.uniq || []).concat(def.perSchool || [])) {
         if (group.every(n => row[n] !== undefined && row[n] !== '') &&
             others.some(r => group.every(n => String(r[n] ?? '').toLowerCase() === String(row[n]).toLowerCase()))) return group[group.length - 1];
       }
+      if (t === 'students' && g.Calc.rollTaken(others, Object.assign({}, row, { id }))) return 'roll_no';
       return null;
     },
 
@@ -211,6 +218,10 @@
       } else if (t === 'fee_structure' || t === 'concessions') {
         /* fee rates and discounts belong to one school year: the running one, unless another was named */
         if (!rec.session_id) { const y = this.current(); if (y) rec.session_id = y.id; }
+      } else if (t === 'requests') {
+        /* what is asked about, said by name (online the database works this out again for itself) */
+        Object.assign(rec, g.Calc.requestMarks(rec.kind, rec.data || {}));
+        if (!rec.status) rec.status = 'pending';
       } else if (t === 'marks' || t === 'exam_schedule') {
         if (!rec.session_id) { const y = this.year(); if (y) rec.session_id = y.id; }
         if (t === 'marks' && !rec.section_id) { const s = this.get('students', rec.student_id); if (s) rec.section_id = s.section_id; }
@@ -261,6 +272,10 @@
       if ('active' in patch && !!patch.active !== (rec.active !== false) && (g.SCHEMA.E[t] || { fields: [] }).fields.some(f => f.n === 'disabled_on')) {
         patch = Object.assign({}, patch, { disabled_on: patch.active ? null : patch.disabled_on || today() });
       }
+      /* a child moved or brought back into a section where the roll number is taken gets a new one later */
+      if (t === 'students' && !('roll_no' in patch) && (('section_id' in patch && patch.section_id !== rec.section_id) || (patch.active === true && rec.active === false)) && g.Calc.rollTaken(this.rows(t), Object.assign({}, rec, patch))) {
+        patch = Object.assign({}, patch, { roll_no: null });
+      }
       if (this.remote) await this.remote.update(t, id, patch);
       const changes = this.cloud() || (opt && opt.quiet) ? null : this.diff(t, rec, patch);
       Object.assign(rec, patch);
@@ -293,14 +308,18 @@
       return !!rec.is_current && !this.all('sessions').some(s => s.id !== rec.id && s.is_current);
     },
 
-    /* Which records still point at this one. */
+    /* Which records still point at this one. A record that points twice (a child whose father
+       is also the first contact) is counted once. */
     refs(t, id) {
-      const out = [];
+      const found = new Map();
       for (const { entity, field } of g.SCHEMA.REFS[t] || []) {
-        const n = this.rows(entity).filter(r => r[field] === id).length;
-        if (n) out.push({ entity, field, n });
+        for (const r of this.rows(entity)) {
+          if (r[field] !== id) continue;
+          if (!found.has(entity)) found.set(entity, { field, ids: new Set() });
+          found.get(entity).ids.add(r.id);
+        }
       }
-      return out;
+      return [...found].map(([entity, x]) => ({ entity, field: x.field, n: x.ids.size }));
     },
 
     /* The people further down, told first: a class holds its children through its sections. */
@@ -324,6 +343,13 @@
       if (i < 0) return false;
       list.splice(i, 1);
       this.save(t);
+      /* what only notes something about this record (a family's requests) goes with it, as the database does */
+      for (const name of g.SCHEMA.ORDER) for (const f of g.SCHEMA.E[name].fields) {
+        if (!f.weak || f.ref !== t) continue;
+        const rows = this.rows(name), had = rows.length;
+        for (let k = rows.length - 1; k >= 0; k--) if (rows[k][f.n] === id) rows.splice(k, 1);
+        if (rows.length !== had) this.save(name);
+      }
       if (!(opt && opt.quiet)) this.log('delete', t, id);
       return true;
     },
@@ -553,7 +579,7 @@
 
   const IMPORT_ORDER = ['school', 'sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types',
     'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework',
-    'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'events', 'notices',
+    'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices',
     'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves', 'users'];
 
   g.DB = DB;

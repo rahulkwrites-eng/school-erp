@@ -305,7 +305,7 @@
   }
 
   /* ---------- forms ---------- */
-  const DIGIT_ONLY = ['mobile', 'aadhaar4', 'pin', 'udise', 'pen', 'apaar', 'utr'];
+  const DIGIT_ONLY = ['mobile', 'aadhaar4', 'pin', 'udise', 'pen', 'apaar', 'utr']; /* not 'phone': it may carry spaces */
   function clean(type, value) {
     if (DIGIT_ONLY.includes(type)) return value.replace(/\D/g, '').replace(type === 'mobile' ? /^[0-5]+/ : /$^/, '');
     if (type === 'int') return value.replace(/(?!^-)\D/g, '');
@@ -315,9 +315,16 @@
     if (type === 'username') return value.replace(/[^A-Za-z0-9_.]/g, '');
     if (type === 'email' || type === 'login') return value.replace(/\s/g, '');
     if (type === 'code') return value.replace(/[^A-Za-z0-9 ./_+-]/g, '').replace(/^\s+/, '');
+    if (type === 'pan') return value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (type === 'phone') return value.replace(/[^0-9+ -]/g, '').replace(/(?!^)\+/g, '').replace(/^[ -]+/, '');
     if (type === 'text') return value.replace(/[<>]/g, '').replace(/^\s+/, '');
     return value;
   }
+  /* whole years from a day to today */
+  const ageOn = d => {
+    const a = new Date(d + 'T00:00'), b = new Date(g.U.today() + 'T00:00');
+    return b.getFullYear() - a.getFullYear() - (b.getMonth() < a.getMonth() || (b.getMonth() === a.getMonth() && b.getDate() < a.getDate()) ? 1 : 0);
+  };
   function problem(f, v, values) {
     if (v === '' || v === null || v === undefined) return f.r ? t('errRequired') : '';
     const type = f.type;
@@ -333,13 +340,20 @@
       if (type === 'name') return t('errName');
       if (type === 'username') return t('errUsername');
       if (type === 'login') return t('errLogin');
+      if (type === 'pan') return t('errPan');
       if (DIGIT_ONLY.includes(type)) return t('errDigits', { n: S.MAXLEN[type] });
       return t('errInvalid');
     }
     if ((type === 'money' || type === 'num') && !f.signed && String(v).startsWith('-')) return t('errMinus');
     if ((type === 'money' || type === 'num') && !/^-?(\d+(\.\d*)?|\.\d+)$/.test(String(v))) return t('errInvalid');
     if ((type === 'int' || type === 'money' || type === 'num') && ((f.min !== undefined && Number(v) < f.min) || (f.max !== undefined && Number(v) > f.max))) return t('errRange', { min: f.min ?? 0, max: f.max });
+    /* a place, a job: words, not just a digit or a dot */
+    if (f.words && !/\p{L}[^\p{L}]*\p{L}/u.test(v)) return t('errWords');
+    if (f.differs && values[f.differs] === v) return t('errSameMobile');
+    /* a year like 0202 is a slip of the finger */
+    if (type === 'date' && (v < '1900-01-01' || v > '2100-12-31')) return t('errInvalid');
     if (f.past && v > g.U.today()) return t('errPast');
+    if (f.age) { const years = ageOn(v); if (years < f.age[0] || years > f.age[1]) return t('errAge', { min: f.age[0], max: f.age[1] }); }
     if (f.after && values[f.after] && v < values[f.after]) return t('errAfter');
     return '';
   }
@@ -354,17 +368,25 @@
     const api = { el, onchange: null };
     const uidp = 'f' + (++seq);
 
+    /* { type: 'head', label, open } starts a part that opens and shuts; { type: 'head', end: true } ends it */
+    let box = el;
     for (const f of fields) {
+      if (f.type === 'head') {
+        box = f.end ? el : h('details', { class: 'fpart', open: !!f.open }, h('summary', null, f.label));
+        if (!f.end) el.append(box);
+        continue;
+      }
       if (f.hidden || (o.hide || []).includes(f.n)) continue;
       const id = uidp + f.n;
       let start = record[f.n];
       if (start === undefined || start === null) start = o.isNew ? (f.d === 'today' ? g.U.today() : f.d === 'now' ? g.U.nowTime() : f.d ?? '') : '';
       const err = h('small', { class: 'err', id: id + 'e', 'aria-live': 'polite' });
-      const label = fieldLabel(f) + (f.r ? ' *' : '');
-      const it = { f, err };
+      const star = h('span', { class: 'req', 'aria-hidden': 'true', hidden: !f.r }, ' *');
+      const label = [fieldLabel(f), star];
+      const it = { f, err, star };
 
       if (f.type === 'ref') {
-        const list = DB.all(f.ref).filter(r => ((o.open ? o.open(f, r) : r.active !== false) || r.id === start) && (!f.filter || Object.keys(f.filter).every(k => r[k] === f.filter[k])) && (!o.scope || o.scope(f.ref, r)));
+        const list = (o.refList && o.refList(f) || DB.all(f.ref)).filter(r => ((o.open ? o.open(f, r) : r.active !== false) || r.id === start) && (!f.filter || Object.keys(f.filter).every(k => r[k] === f.filter[k])) && (!o.scope || o.scope(f.ref, r)));
         const options = list.map(r => [r.id, ((o.refText && o.refText(f, r)) || title(f.ref, r)) + (r.active === false ? ' 🚫' : '')]).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
         it.input = h('select', { id }, h('option', { value: '' }, ''), options.map(([v, l]) => h('option', { value: v }, l)));
         it.input.value = start;
@@ -390,7 +412,8 @@
           maxLength: f.type === 'text' || f.type === 'code' ? (f.max || S.MAXLEN[f.type]) : (S.MAXLEN[f.type] || 100) });
         if (DIGIT_ONLY.includes(f.type) || f.type === 'int') it.input.inputMode = f.signed ? 'text' : 'numeric';
         if (f.type === 'money' || f.type === 'num') it.input.inputMode = 'decimal';
-        if (f.type === 'mobile') it.input.inputMode = 'tel';
+        if (f.type === 'mobile' || f.type === 'phone') it.input.inputMode = 'tel';
+        if (f.type === 'pan') it.input.setAttribute('autocapitalize', 'characters');
         if (f.type === 'login') { /* the browser may offer the saved name */
           it.input.autocomplete = 'username';
           it.input.setAttribute('autocapitalize', 'none');
@@ -425,14 +448,21 @@
         it.wrap = h('div', { class: 'fld' + (always ? ' always' : '') }, h('div', { class: 'box' }, it.input, h('label', { for: id }, label)), err);
         if (f.type === 'ref' && !DB.live(f.ref).length) it.wrap.append(h('small', { class: 'hint' }, t('addFirst', { what: t(S.E[f.ref].label) })));
       }
+      /* a line that says a value back in other words, like a birth date written out */
+      if (o.say && o.say[f.n]) { it.say = h('small', { class: 'say', 'aria-live': 'polite' }); it.wrap.append(it.say); }
       items.push(it);
-      el.append(it.wrap);
+      box.append(it.wrap);
     }
 
     const valueOf = it => it.f.type === 'bool' ? it.input.checked : it.f.type === 'image' ? it.value || '' : it.f.type === 'password' ? it.input.value : String(it.input.value).trim();
-    const visible = (it, values) => !it.f.showIf || [].concat(it.f.showIf[1]).includes(values[it.f.showIf[0]]);
+    const visible = (it, values) => {
+      const s = it.f.showIf;
+      return !s || (typeof s[1] === 'function' ? !!s[1](values[s[0]], values) : [].concat(s[1]).includes(values[s[0]]));
+    };
     const all = () => { const v = Object.assign({}, record); items.forEach(it => { v[it.f.n] = valueOf(it); }); return v; };
 
+    /* open the part a box sits in, and the part around that one */
+    const openPart = it => { for (let d = it.wrap.closest('details.fpart'); d; d = d.parentElement && d.parentElement.closest('details.fpart')) d.open = true; };
     function refresh(touched) {
       const values = all();
       let locked = false;
@@ -444,14 +474,17 @@
         const v = valueOf(it);
         const bad = it.f.type === 'bool' ? '' : problem(it.f, v, values);
         const lockedNow = !o.free && locked && !(v && !bad);
-        it.input.disabled = lockedNow;
+        it.input.disabled = lockedNow || !!it.fixed;
         it.wrap.classList.toggle('locked', lockedNow);
         it.wrap.classList.toggle('filled', v !== '' && v !== false);
         const showBad = bad && (it.touched || (v && it.f.type !== 'image'));
+        /* a box with a mistake is never left shut away inside a part */
+        if (showBad) openPart(it);
         it.wrap.classList.toggle('bad', !!showBad);
         it.wrap.classList.toggle('good', !bad && v !== '' && it.f.type !== 'bool');
         it.input.setAttribute('aria-invalid', String(!!showBad));
-        if (it.f.type !== 'image') it.err.textContent = showBad ? bad : '';
+        it.err.textContent = showBad ? bad : '';
+        if (it.say) it.say.textContent = !bad && v !== '' ? o.say[it.f.n](v) : '';
         if (bad) { ok = false; locked = true; }
       }
       api.ok = ok;
@@ -473,7 +506,7 @@
     el.addEventListener('keydown', e => {
       if (e.key !== 'Enter' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'BUTTON') return;
       e.preventDefault();
-      const open = items.filter(x => !x.input.disabled && !x.wrap.hidden && x.f.type !== 'image');
+      const open = items.filter(x => !x.input.disabled && !x.wrap.hidden && x.f.type !== 'image' && !x.wrap.closest('details.fpart:not([open])'));
       const i = open.findIndex(x => x.input === e.target);
       if (i > -1 && open[i + 1]) open[i + 1].input.focus();
       else if (api.ok && api.onenter) api.onenter();
@@ -489,9 +522,54 @@
       }
       return out;
     };
+    /* put a value into an empty box (used to bring a brother's or sister's address over) */
+    api.fill = (n, v) => {
+      const it = items.find(x => x.f.n === n);
+      if (!it || valueOf(it) || it.f.type === 'bool' || it.f.type === 'image') return;
+      it.input.value = v;
+      refresh();
+    };
+    /* write into a box whatever is there, and hold it shut (one address copied into the other) */
+    api.set = (n, v) => {
+      const it = items.find(x => x.f.n === n);
+      if (!it || it.f.type === 'image' || valueOf(it) === (it.f.type === 'bool' ? !!v : String(v))) return;
+      if (it.f.type === 'bool') it.input.checked = !!v; else it.input.value = v;
+      refresh();
+    };
+    api.hold = (n, on) => {
+      const it = items.find(x => x.f.n === n);
+      if (it && !it.fixed !== !on) { it.fixed = !!on; refresh(); }
+    };
+    /* a box that has to be filled from now on, or no longer */
+    api.need = (n, on) => {
+      const it = items.find(x => x.f.n === n);
+      if (!it || !it.f.r === !on) return;
+      it.f = Object.assign({}, it.f, { r: on ? 1 : 0 });
+      it.star.hidden = !on;
+      it.input.setAttribute('aria-required', String(!!on));
+      refresh();
+    };
+    api.get = n => { const it = items.find(x => x.f.n === n); return it ? valueOf(it) : undefined; };
+    api.part = n => { const it = items.find(x => x.f.n === n); return it && it.wrap; };
+    /* what still stands between this form and Save, each with a way to go there */
+    api.missing = () => {
+      const values = all();
+      return items.filter(it => visible(it, values) && it.f.type !== 'bool' && problem(it.f, valueOf(it), values)).map(it => ({
+        label: (api.prefix ? api.prefix + ': ' : '') + fieldLabel(it.f),
+        go: () => {
+          for (let d = it.wrap.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;
+          it.input.disabled = false; it.touched = true;
+          it.wrap.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
+          it.input.focus({ preventScroll: true });
+          refresh();
+        }
+      }));
+    };
+    api.showAll = () => { items.forEach(it => { it.touched = true; }); refresh(); };
     api.setError = (n, message, quiet) => { /* quiet: show it without taking the cursor there */
       const it = items.find(x => x.f.n === n);
       if (!it) return;
+      openPart(it);
       it.wrap.classList.add('bad'); it.wrap.classList.remove('good'); it.err.textContent = message; it.input.disabled = false;
       it.input.setAttribute('aria-invalid', 'true');
       if (!quiet) it.input.focus();
@@ -502,5 +580,29 @@
     return api;
   }
 
-  g.UI = { captcha, h, icon, btn, ibtn, clear, beep, speak, confetti, modal, closeAll, tell, celebrate, oops, confirm, toast, saved, guide, title, show, optionLabel, fieldLabel, mask, phone, shrink, avatar, passwordBox, strongPassword, form, problem, clean };
+  /* A line above Save that says, while typing, what is still needed. A tap on a name goes to its box.
+     `forms` is a function, because parts of a form can be replaced while it is open. */
+  function todo(forms) {
+    const el = h('div', { class: 'todo', role: 'status' });
+    const missing = () => forms().flatMap(f => f.missing());
+    const update = () => {
+      const left = missing();
+      clear(el);
+      if (!left.length) el.append(h('span', { class: 'chip ok' }, '✅ ' + t('allFilled')));
+      else el.append(...[h('strong', null, '⚠️ ' + t('stillNeeded')), ...left.slice(0, 5).map(x => h('button', { type: 'button', class: 'chip warn', onclick: () => { beep('click'); x.go(); } }, x.label)),
+        left.length > 5 ? h('span', { class: 'chip' }, '+' + (left.length - 5)) : null].filter(Boolean));
+      return !left.length;
+    };
+    /* Save was pressed with something missing: show every mistake and go to the first one */
+    const go = () => {
+      forms().forEach(f => f.showAll());
+      const left = missing();
+      if (left.length) { beep('err'); left[0].go(); }
+      update();
+      return !left.length;
+    };
+    return { el, update, go };
+  }
+
+  g.UI = { todo, captcha, h, icon, btn, ibtn, clear, beep, speak, confetti, modal, closeAll, tell, celebrate, oops, confirm, toast, saved, guide, title, show, optionLabel, fieldLabel, mask, phone, shrink, avatar, passwordBox, strongPassword, form, problem, clean };
 })(window);

@@ -18,7 +18,7 @@ const table = e => (e === 'users' ? 'profiles' : e);
 /* parents before children */
 const ORDER = ['school', 'sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types',
   'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework',
-  'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'events', 'notices',
+  'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices',
   'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves'];
 const absent = S.ORDER.filter(t => t !== 'users' && !ORDER.includes(t));
 if (absent.length) throw new Error('Add these tables to ORDER in make-sql.mjs: ' + absent.join(', '));
@@ -26,7 +26,7 @@ if (absent.length) throw new Error('Add these tables to ORDER in make-sql.mjs: '
 /* every table but `school` holds the records of one school */
 const TENANT = ORDER.filter(t => t !== 'school');
 /* links between records: both ends must belong to the same school */
-const LINKS = TENANT.concat('users').flatMap(t => S.E[t].fields.filter(f => f.type === 'ref' && f.ref !== 'school').map(f => [table(t), f.n, table(f.ref)]));
+const LINKS = TENANT.concat('users').flatMap(t => S.E[t].fields.filter(f => f.type === 'ref' && f.ref !== 'school').map(f => [table(t), f.n, table(f.ref), f.weak ? 'cascade' : 'restrict']));
 /* names and numbers that must not repeat inside a school */
 const UNIQUE = TENANT.flatMap(t => S.E[t].fields.filter(f => f.u).map(f => [t, f.n, ['text', 'name', 'code'].includes(f.type)]));
 /* rules that include the school year */
@@ -35,24 +35,46 @@ const YEARLY = TENANT.flatMap(t => (S.E[t].uniq || []).filter(g => g.includes('s
 const NEW_COLUMNS = [['school', 'code'], ['marks', 'session_id'], ['marks', 'section_id'], ['exam_schedule', 'session_id'],
   ['school', 'fee_due_day'], ['school', 'late_fee'], ['school', 'late_fee_from'], ['school', 'upi_id'], ['students', 'opening_due'], ['marks', 'absent'],
   ['fee_structure', 'session_id'], ['concessions', 'session_id'], ['payments', 'for_month'], ['payments', 'cancel_reason'], ['notices', 'class_id'],
-  ['certificates', 'left_date'], ['certificates', 'conduct'], ['vehicles', 'staff_id'], ['students', 'disabled_on'], ['fee_heads', 'disabled_on'], ['routes', 'disabled_on']];
+  ['certificates', 'left_date'], ['certificates', 'conduct'], ['vehicles', 'staff_id'], ['students', 'disabled_on'], ['fee_heads', 'disabled_on'], ['routes', 'disabled_on'],
+  ...['kinship', 'mobile2', 'qualification', 'job_title', 'income', 'office_address', 'office_phone', 'pan'].map(n => ['guardians', n]),
+  ...['father_id', 'mother_id', 'local_guardian_id', 'family_id', 'lives_with', 'emergency_name', 'emergency_relation', 'emergency_mobile', 'pickup', 'staff_parent_id'].map(n => ['students', n]),
+  ...['email', 'religion', 'perm_address', 'perm_pincode', 'birth_place', 'mother_tongue', 'nationality', 'aadhaar_name', 'rte', 'bpl', 'cwsn', 'height_cm', 'weight_kg',
+    'health_alert', 'medical_history', 'prev_school', 'prev_class', 'prev_tc_no', 'prev_tc_date', 'consent', 'consent_date'].map(n => ['students', n]),
+  ['staff', 'pan'], ['documents', 'guardian_id'], ['documents', 'staff_id']];
+/* one parent (mobile may be left out), but never the same relation twice on one number */
+const PER_SCHOOL = TENANT.flatMap(t => (S.E[t].perSchool || []).map(g => [t, g]));
+/* what an older database still has too strict, and what it lacks besides columns */
+const LATER = {
+  guardians: [`alter table public."guardians" alter column "mobile" drop not null;`],
+  /* a paper belongs to a child, a parent or a member of staff: exactly one */
+  documents: [`alter table public."documents" alter column "student_id" drop not null;`,
+    `do $$ begin
+  if not exists (select 1 from pg_constraint where conrelid = 'public.documents'::regclass and conname = 'documents_one_owner') then
+    alter table public."documents" add constraint documents_one_owner check (num_nonnulls("student_id", "guardian_id", "staff_id") = 1);
+  end if;
+end $$;`,
+    /* more kinds of paper than there were: the older list is let go */
+    `alter table public."documents" drop constraint if exists documents_kind_check, add constraint documents_kind_check check ("kind" in (${S.E.documents.fields.find(f => f.n === 'kind').opts.map(lit).join(', ')}));`]
+};
 
 const keyName = (t, g) => t + '_' + g.join('_') + '_key';
 const uniqueRule = g => (g.includes('session_id') ? 'unique nulls not distinct' : 'unique') + ` (${g.map(q).join(', ')})`;
 
 function column(t, f) {
   const c = q(f.n);
-  const type = { int: 'integer', money: 'numeric(12,2)', num: 'numeric(8,2)', bool: 'boolean', date: 'date' }[f.type] || 'text';
+  const type = { int: 'integer', money: 'numeric(12,2)', num: 'numeric(8,2)', bool: 'boolean', date: 'date', json: 'jsonb' }[f.type] || 'text';
   const parts = [c, type];
   const checks = [];
-  if (f.r && f.type !== 'bool') parts.push('not null');
+  if (f.r && f.type !== 'bool' && !f.soft) parts.push('not null');
   if (f.type === 'bool') parts.push('default false');
   else if (f.d === 'today') parts.push('default current_date');
-  else if (f.d !== undefined && f.d !== 'now') parts.push('default ' + (typeof f.d === 'number' ? f.d : lit(f.d)));
-  if (f.type === 'ref') parts.push('references public.' + q(table(f.ref)) + '(id) on delete restrict');
+  else if (f.d !== undefined && f.d !== 'now' && !f.soft) parts.push('default ' + (typeof f.d === 'number' ? f.d : lit(f.d)));
+  if (f.type === 'ref') parts.push('references public.' + q(table(f.ref)) + '(id) on delete ' + (f.weak ? 'cascade' : 'restrict'));
+  /* a request holds one paper or photo at the most */
+  if (f.type === 'json') checks.push(`jsonb_typeof(${c}) = 'object' and char_length(${c}::text) < 1600000`);
   if (f.type === 'select') checks.push(`${c} in (${f.opts.map(lit).join(', ')})`);
   if (f.type === 'name') checks.push(`char_length(${c}) between 2 and 60 and ${c} !~ '[0-9<>@#$%^&*=+|~;:?!_]'`);
-  if (['mobile', 'email', 'aadhaar4', 'pin', 'udise', 'pen', 'apaar', 'time', 'month', 'code', 'username', 'upi', 'utr'].includes(f.type)) checks.push(`${c} ~ ${lit(S.PATTERN[f.type])}`);
+  if (['mobile', 'email', 'aadhaar4', 'pan', 'phone', 'pin', 'udise', 'pen', 'apaar', 'time', 'month', 'code', 'username', 'upi', 'utr'].includes(f.type)) checks.push(`${c} ~ ${lit(S.PATTERN[f.type])}`);
   if (['text', 'area', 'email', 'code'].includes(f.type)) checks.push(`char_length(${c}) <= ${f.max || S.MAXLEN[f.type] || 100}`);
   if (f.type === 'int' || f.type === 'money' || f.type === 'num') {
     const lo = f.min !== undefined ? f.min : f.signed ? -100000000 : f.type === 'int' ? -10000000 : 0;
@@ -88,7 +110,7 @@ const fn = {
   my_guardian_id: who('my_guardian_id', `select p.guardian_id from public.profiles p where ${APPROVED}`),
   my_students: `create or replace function app.my_students() returns setof text language sql stable security definer set search_path = '' as $$
   select s.id from public.students s join public.profiles p on ${APPROVED}
-  where (p.role = 'student' and s.id = p.student_id) or (p.role = 'parent' and s.guardian_id = p.guardian_id and s.active)
+  where (p.role = 'student' and s.id = p.student_id) or (p.role = 'parent' and p.guardian_id in (s.guardian_id, s.father_id, s.mother_id, s.local_guardian_id) and s.active)
 $$;`,
   my_sections: `create or replace function app.my_sections() returns setof text language sql stable security definer set search_path = '' as $$
   select s.section_id from public.students s where s.id in (select app.my_students())
@@ -108,7 +130,7 @@ $$;`,
   select coalesce(app.my_role() = 'super_admin', false)
 $$;`,
   my_guardians: `create or replace function app.my_guardians() returns setof text language sql stable security definer set search_path = '' as $$
-  select s.guardian_id from public.students s where s.id in (select app.my_students())
+  select unnest(array[s.guardian_id, s.father_id, s.mother_id, s.local_guardian_id]) from public.students s where s.id in (select app.my_students())
 $$;`,
   /* the buses of the routes the family's children ride */
   my_vehicles: `create or replace function app.my_vehicles() returns setof text language sql stable security definer set search_path = '' as $$
@@ -128,11 +150,32 @@ begin
           and not exists (select 1 from public.timetable y where y.school_id = st.school_id and y.teacher_id is not null and y.active))));
 end $$;`,
 
+  /* the children of the class this teacher is class teacher of: their leaves and change requests are for this teacher to answer */
+  class_students: `create or replace function app.class_students() returns setof text language plpgsql stable security definer set search_path = '' as $$
+begin
+  return query select s.id from public.students s join public.sections c on c.id = s.section_id
+    where app.my_role() = 'teacher' and c.teacher_id = app.my_staff_id() and s.school_id = app.my_school();
+end $$;`,
+  /* an approved leave covers this day, so it may be marked as leave however far ahead it is */
+  on_leave: `create or replace function app.on_leave(p_student text, p_date date) returns boolean language plpgsql stable security definer set search_path = '' as $$
+begin
+  return exists (select 1 from public.leaves l where l.student_id = p_student and l.school_id = app.my_school()
+    and l.status = 'approved' and l.active and p_date between l.from_date and l.to_date);
+end $$;`,
+
   /* the day a record was switched off (fees are counted up to it) */
   mark_off: trigger('mark_off', `  if new.active is distinct from old.active then
     new.disabled_on := case when new.active then null else coalesce(new.disabled_on, (now() at time zone 'Asia/Kolkata')::date) end;
   end if;
   return new;`, null, false),
+  /* a child moved into another section, or brought back, lets go of a roll number that is taken there */
+  free_roll: trigger('free_roll', `  if new.roll_no is not null and new.roll_no is not distinct from old.roll_no and coalesce(new.active, true)
+     and (new.section_id is distinct from old.section_id or not coalesce(old.active, true))
+     and exists (select 1 from public.students s where s.school_id = new.school_id and s.section_id = new.section_id
+       and s.roll_no = new.roll_no and s.active and s.id <> new.id) then
+    new.roll_no := null;
+  end if;
+  return new;`),
   stamp: trigger('stamp', `  if auth.uid() is not null then
     if tg_op = 'INSERT' then new.by_user := auth.uid()::text;
     else new.by_user := old.by_user; end if;
@@ -175,14 +218,63 @@ end $$;`,
     end if;
   end if;
   return new;`, 'r text := app.my_role(); may boolean;'),
+  /* a child's leave is answered by the class teacher of that child or an admin, a staff leave by an admin only;
+     the one who asked may change it only while it is waiting */
   guard_leave: trigger('guard_leave', `  if auth.uid() is null then return new; end if;
-  may := r in ('super_admin', 'admin') or (r = 'teacher' and new.person = 'student');
+  boss := coalesce(r in ('super_admin', 'admin'), false);
+  ct := coalesce(r = 'teacher' and new.person = 'student' and new.student_id in (select app.class_students()), false);
   if tg_op = 'INSERT' then
-    if not coalesce(may, false) then new.status := 'pending'; new.decided_by := null; end if;
-  elsif not coalesce(may, false) and (new.status, new.decided_by) is distinct from (old.status, old.decided_by) then
+    if not (boss or ct) then new.status := 'pending'; new.decided_by := null; end if;
+    if not boss and new.student_id is not null and new.staff_id is not null then
+      raise exception 'A leave is of one person.' using errcode = '23514';
+    end if;
+    return new;
+  end if;
+  if boss then return new; end if;
+  if (new.person, new.student_id, new.staff_id) is distinct from (old.person, old.student_id, old.staff_id) then
+    raise exception 'You cannot change whose leave this is.' using errcode = '42501';
+  end if;
+  if (new.status, new.decided_by) is distinct from (old.status, old.decided_by) and not ct then
     raise exception 'You cannot approve this leave.' using errcode = '42501';
   end if;
-  return new;`, 'r text := app.my_role(); may boolean;'),
+  if (new.from_date, new.to_date, new.reason, new.leave_type_id, new.active) is distinct from (old.from_date, old.to_date, old.reason, old.leave_type_id, old.active)
+     and not coalesce(old.by_user = auth.uid()::text and old.status = 'pending', false) then
+    raise exception 'You cannot change this leave.' using errcode = '42501';
+  end if;
+  return new;`, 'r text := app.my_role(); boss boolean; ct boolean;'),
+  /* what a family asks: it starts waiting, holds only things that may be asked for, and says by name what is in it */
+  guard_request: trigger('guard_request', `  if auth.uid() is null or coalesce(app.my_role(), '') in ('super_admin', 'admin') then return new; end if;
+  if new.data is null or new.data = '{}'::jsonb then
+    raise exception 'Nothing is asked.' using errcode = '23514';
+  end if;
+  if (new.kind = 'parent') <> (new.guardian_id is not null) and new.kind not in ('document', 'removedoc') then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  allowed := case new.kind
+    when 'student' then array[${S.ASKABLE.students.map(lit).join(', ')}]
+    when 'parent' then array[${S.ASKABLE.guardians.map(lit).join(', ')}]
+    when 'newparent' then array[${S.ASKABLE.guardians.concat('slot').map(lit).join(', ')}]
+    when 'document' then array['kind', 'title', 'image']
+    when 'removedoc' then array['kind', 'doc_id']
+  end;
+  if allowed is null or exists (select 1 from jsonb_object_keys(new.data) as k where k <> all(allowed)) then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  new.status := 'pending'; new.reason := null; new.decided_by := null; new.old := null;
+  if new.kind in ('document', 'removedoc') then
+    new.fields := 'document:' || left(coalesce(new.data ->> 'kind', 'other'), 30);
+    new.private := true;
+  else
+    select string_agg(k, ',' order by k collate "C") into names from jsonb_object_keys(new.data) as k where k <> 'slot';
+    new.fields := concat_ws(',', case when new.data ? 'slot' then 'slot:' || left(new.data ->> 'slot', 10) end, names);
+    new.private := exists (select 1 from jsonb_object_keys(new.data) as k where k = any(case when new.kind = 'student'
+      then array[${S.E.students.fields.filter(f => f.pii).map(f => lit(f.n)).join(', ')}]
+      else array[${S.E.guardians.fields.filter(f => f.pii).map(f => lit(f.n)).join(', ')}] end));
+  end if;
+  if (select count(*) from public.requests x where x.by_user = auth.uid()::text and x.status = 'pending') >= 30 then
+    raise exception 'Too many waiting requests.' using errcode = '23514';
+  end if;
+  return new;`, 'allowed text[]; names text;'),
   guard_complaint: trigger('guard_complaint', `  if auth.uid() is not null and coalesce(app.my_role(), '') not in ('super_admin', 'admin', 'staff', 'teacher') then
     new.status := 'open'; new.reply := null;
   end if;
@@ -286,7 +378,8 @@ const own = {
   staff_id: '"staff_id" = (select app.my_staff_id())',
   by_user: `"by_user" = ${me}`,
   route_vehicle: '"id" in (select app.my_vehicles())',
-  leave: `"by_user" = ${me} or "student_id" in (select app.my_students()) or "staff_id" = (select app.my_staff_id())`
+  leave: `"by_user" = ${me} or "student_id" in (select app.my_students()) or "staff_id" = (select app.my_staff_id()) or "student_id" in (select app.class_students())`,
+  paper: `"student_id" in (select app.my_students()) or "guardian_id" = (select app.my_guardian_id()) or "staff_id" = (select app.my_staff_id())`
 };
 const AUDIENCE = { parent: ['all', 'parents'], student: ['all', 'students'], other: ['all', 'staff'] };
 const roles = S.OPT.role;
@@ -310,8 +403,22 @@ const policySql = (t, name, cmd, using, check, restrictive) =>
   `drop policy if exists ${q(name)} on public.${q(t)};\ncreate policy ${q(name)} on public.${q(t)} ${restrictive ? 'as restrictive ' : ''}for ${cmd} to authenticated` +
   (using ? `\n  using (${using})` : '') + (check ? `\n  with check (${check})` : '') + ';';
 
+/* what a family asks to have changed: an admin sees all of it, a class teacher that of the class (private
+   details only with permission), a family its own; only the database's own function answers it */
+function requestRules() {
+  const boss = `${role} in ('super_admin', 'admin')`;
+  const mine = `"by_user" = ${me} and ${role} is not null`;
+  return [
+    policySql('requests', 'read', 'select', `${boss}\n    or (${role} = 'teacher' and "student_id" in (select app.class_students()) and (not coalesce("private", false) or (select app.sees_private())))\n    or (${mine})`),
+    policySql('requests', 'add', 'insert', null, `${boss}\n    or (${role} in ('parent', 'student') and "by_user" = ${me} and "status" = 'pending' and "student_id" in (select app.my_students())\n      and ("guardian_id" is null or (${role} = 'parent' and "guardian_id" = (select app.my_guardian_id())) or (${role} = 'student' and "guardian_id" in (select app.my_guardians()))))`),
+    policySql('requests', 'change', 'update', boss, boss),
+    policySql('requests', 'remove', 'delete', `${boss}\n    or (${mine} and "status" = 'pending')`)
+  ].join('\n');
+}
+
 function rowRules(t) {
   const def = S.E[t];
+  if (t === 'requests') return requestRules();
   const list = [];
   let read = rule(t, 'r', own[def.own]);
   if (def.own === 'audience') {
@@ -320,6 +427,15 @@ function rowRules(t) {
     read = `${role} in (${full.map(lit).join(', ')})` + Object.entries(AUDIENCE).map(([r, a]) => `\n    or (${role} = ${lit(r)} and "audience" in (${a.map(lit).join(', ')})` +
       (classed && (r === 'parent' || r === 'student') ? ' and ("class_id" is null or "class_id" in (select app.my_classes()))' : '') + ')').join('');
   }
+  /* scanned papers: a family sees its own (a child also their parents'), each member of staff their own,
+     and with the admin's permission the office sees all and a teacher those of children and parents */
+  if (t === 'documents') {
+    read = [`${role} in ('super_admin', 'admin')`, `(${role} = 'staff' and (select app.sees_private()))`,
+      `(${role} = 'teacher' and (select app.sees_private()) and "staff_id" is null)`,
+      `(${role} is not null and "staff_id" = (select app.my_staff_id()))`,
+      `(${role} = 'parent' and ("student_id" in (select app.my_students()) or "guardian_id" = (select app.my_guardian_id())))`,
+      `(${role} = 'student' and ("student_id" in (select app.my_students()) or "guardian_id" in (select app.my_guardians())))`].join('\n    or ');
+  }
   /* a person always sees what they themselves added (the app reads a new row back);
      not through this door for those who read a view, or private columns would slip out */
   const viewers = roles.filter(r => S.viaView(r, t));
@@ -327,7 +443,10 @@ function rowRules(t) {
 
   /* adding: someone limited to their own rows may only file things about themselves */
   const mineOnly = [`"by_user" = ${me}`];
-  if (def.fields.some(f => f.n === 'student_id')) mineOnly.push('("student_id" is null or "student_id" in (select app.my_students()))');
+  /* a class teacher may also file a leave for a child of that class */
+  if (def.fields.some(f => f.n === 'student_id')) mineOnly.push(t === 'leaves'
+    ? '("student_id" is null or "student_id" in (select app.my_students()) or "student_id" in (select app.class_students()))'
+    : '("student_id" is null or "student_id" in (select app.my_students()))');
   if (def.fields.some(f => f.n === 'staff_id')) mineOnly.push('("staff_id" is null or "staff_id" = (select app.my_staff_id()))');
   if (roles.some(r => r !== 'super_admin' && S.can(r, t, 'c'))) list.push(policySql(t, 'add', 'insert', null, rule(t, 'c', mineOnly.join(' and '))));
   else list.push(policySql(t, 'add', 'insert', null, `${role} = 'super_admin'`));
@@ -350,12 +469,13 @@ function rowRules(t) {
   /* a teacher writes only for their own classes */
   if (def.teaches) {
     const today = "(now() at time zone 'Asia/Kolkata')::date";
-    const cond = def.teaches === 'marks' ? 'app.teaches("student_id", "subject_id")'
-      : def.teaches === 'attendance' ? `app.teaches("student_id", null) and "date" between ${today} - 7 and ${today} + 1`
-      : 'app.teaches("student_id", null)';
-    const check = `${role} <> 'teacher' or (${cond})`;
+    const cond = def.teaches === 'marks' ? 'app.teaches("student_id", "subject_id")' : 'app.teaches("student_id", null)';
+    /* attendance: the last week and tomorrow; an approved leave may be marked further ahead */
+    const days = `"date" between ${today} - 7 and ${today} + 1`;
+    const check = `${role} <> 'teacher' or (${cond}${def.teaches === 'attendance' ? ` and (${days} or ("status" = 'L' and app.on_leave("student_id", "date")))` : ''})`;
+    const before = def.teaches === 'attendance' ? `${role} <> 'teacher' or (${cond} and (${days} or app.on_leave("student_id", "date")))` : check;
     list.push(policySql(t, 'teach_add', 'insert', null, check, true));
-    list.push(policySql(t, 'teach_change', 'update', check, check, true));
+    list.push(policySql(t, 'teach_change', 'update', before, check, true));
   }
   return list.join('\n');
 }
@@ -433,10 +553,10 @@ begin
     alter table public.sessions add constraint sessions_current_is_open check (active or not coalesce(is_current, false));
   end if;
 
-  for f in select * from (values ${LINKS.map(([t, c, r]) => `(${lit(t)},${lit(c)},${lit(r)})`).join(',')}) v(t, c, r) loop
+  for f in select * from (values ${LINKS.map(([t, c, r, d]) => `(${lit(t)},${lit(c)},${lit(r)},${lit(d)})`).join(',')}) v(t, c, r, d) loop
     execute format('alter table public.%I drop constraint if exists %I', f.t, f.t || '_' || f.c || '_fkey');
     if not exists (select 1 from pg_constraint where conrelid = format('public.%I', f.t)::regclass and conname = f.t || '_' || f.c || '_school_fkey') then
-      execute format('alter table public.%I add constraint %I foreign key (school_id, %I) references public.%I (school_id, id) on delete restrict', f.t, f.t || '_' || f.c || '_school_fkey', f.c, f.r);
+      execute format('alter table public.%I add constraint %I foreign key (school_id, %I) references public.%I (school_id, id) on delete %s', f.t, f.t || '_' || f.c || '_school_fkey', f.c, f.r, f.d);
     end if;
     execute format('drop index if exists public.%I', f.t || '_' || f.c || '_idx');
     execute format('create index if not exists %I on public.%I (%I, school_id)', f.t || '_' || f.c || '_sidx', f.t, f.c);
@@ -446,6 +566,10 @@ begin
     execute format('create unique index if not exists %I on public.%I (school_id, %s)', f.t || '_' || f.c || '_school_key', f.t,
       case when f.low then format('lower(%I)', f.c) else format('%I', f.c) end);
   end loop;
+  -- father and mother may share one phone, so a parent's number is unique only with the relation
+  drop index if exists public.guardians_mobile_key;
+  drop index if exists public.guardians_mobile_school_key;
+${PER_SCHOOL.map(([t, g]) => `  create unique index if not exists "${t}_${g.join('_')}_school_key" on public.${q(t)} (school_id, ${g.map(q).join(', ')});`).join('\n')}
 ${YEARLY.map(([t, g]) => `  alter table public.${t} drop constraint if exists ${keyName(t, g.filter(x => x !== 'session_id'))};
   if not exists (select 1 from pg_constraint where conrelid = 'public.${t}'::regclass and conname = '${keyName(t, g)}') then
     alter table public.${t} add constraint ${keyName(t, g)} ${uniqueRule(g)};
@@ -517,6 +641,89 @@ revoke all on function public.desk_save(text, text, jsonb) from public, anon;
 grant execute on function public.desk_save(text, text, jsonb) to authenticated;
 revoke all on function public.desk_delete(text, text) from public, anon;
 grant execute on function public.desk_delete(text, text) to authenticated;`;
+
+/* The office clerk reads no other staff records, but admission asks which member of staff is the parent:
+   names to choose from, and for the one chosen what the form needs. No salary, address or identity numbers. */
+const STAFF_CONTACTS = `create or replace function public.staff_contacts(p_id text default null) returns json language sql stable security definer set search_path = '' as $$
+  select coalesce(json_agg(case when p_id is null
+      then json_build_object('id', s.id, 'name', s.name, 'designation_id', s.designation_id, 'active', s.active)
+      else json_build_object('id', s.id, 'name', s.name, 'mobile', s.mobile, 'email', s.email, 'qualification', s.qualification, 'designation_id', s.designation_id, 'photo', s.photo)
+      end order by s.name), '[]'::json)
+  from public.staff s
+  where (select app.my_role()) in ('super_admin', 'admin', 'staff') and s.school_id = (select app.my_school()) and (p_id is null or s.id = p_id)
+$$;
+revoke all on function public.staff_contacts(text) from public, anon;
+grant execute on function public.staff_contacts(text) to authenticated;`;
+
+/* Yes or no to what a family asked. The answerer is checked here (an admin, or the class teacher of that
+   child) and the change is made here, so that a teacher needs no right to write students or parents. */
+const askable = t => `array[${S.ASKABLE[t].map(lit).join(', ')}]`;
+/* from what was asked, the columns that may be written; an emptied box becomes NULL */
+const wanted = t => `select coalesce(jsonb_object_agg(key, case when value = '""'::jsonb then 'null'::jsonb else value end), '{}'::jsonb) into patch
+        from jsonb_each(r.data) where key = any(${askable(t)});`;
+const write = (t, row) => `select string_agg(format('%I = x.%I', k, k), ', '), coalesce(jsonb_object_agg(k, to_jsonb(${row}) -> k), '{}'::jsonb) into cols, was
+        from jsonb_object_keys(patch) as k;
+      if cols is not null then
+        execute format('update public.${t} t set %s from jsonb_populate_record(null::public.${t}, $1) x where t.id = $2', cols) using patch, ${row}.id;
+      end if;`;
+const DECIDE = `create or replace function public.decide_request(p_id text, p_ok boolean, p_reason text default null) returns void language plpgsql security definer set search_path = '' as $$
+declare
+  r public.requests; st public.students; p public.guardians;
+  who text := app.my_role(); school text := app.my_school();
+  patch jsonb; was jsonb; cols text; vals text; col text; gid text;
+begin
+  select * into r from public.requests where id = p_id and school_id = school for update;
+  if r.id is null or not coalesce(who in ('super_admin', 'admin') or (who = 'teacher' and r.student_id in (select app.class_students())
+      and (not coalesce(r.private, false) or app.sees_private())), false) then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  if r.status is distinct from 'pending' then raise exception 'Already decided.' using errcode = '42501'; end if;
+  if coalesce(p_ok, false) then
+    select * into st from public.students where id = r.student_id and school_id = school for update;
+    if r.guardian_id is not null and not coalesce(r.guardian_id in (st.guardian_id, st.father_id, st.mother_id, st.local_guardian_id), false) then
+      raise exception 'Not allowed.' using errcode = '42501';
+    end if;
+    if r.kind = 'student' then
+      ${wanted('students')}
+      if patch ->> 'consent' = 'true' then
+        patch := patch || jsonb_build_object('consent_date', (now() at time zone 'Asia/Kolkata')::date);
+      end if;
+      ${write('students', 'st')}
+    elsif r.kind = 'parent' then
+      select * into p from public.guardians where id = r.guardian_id and school_id = school for update;
+      ${wanted('guardians')}
+      ${write('guardians', 'p')}
+    elsif r.kind = 'newparent' then
+      col := case r.data ->> 'slot' when 'father' then 'father_id' when 'mother' then 'mother_id' when 'guardian' then 'local_guardian_id' end;
+      if col is null then raise exception 'Not allowed.' using errcode = '42501'; end if;
+      -- someone is in that place already (a child saved long ago has only a first contact)
+      if (to_jsonb(st) ->> col) is not null or exists (select 1 from public.guardians x where x.id = st.guardian_id and x.relation = r.data ->> 'slot'
+          and x.id is distinct from st.father_id and x.id is distinct from st.mother_id and x.id is distinct from st.local_guardian_id) then
+        raise exception 'Already filled.' using errcode = '23514';
+      end if;
+      -- a brother or sister may have this person already
+      select x.id into gid from public.guardians x where x.school_id = school and x.relation = r.data ->> 'slot' and x.mobile = r.data ->> 'mobile' limit 1;
+      if gid is null then
+        ${wanted('guardians')}
+        select coalesce(jsonb_object_agg(key, value), '{}'::jsonb) || jsonb_build_object('relation', r.data ->> 'slot') into patch from jsonb_each(patch) where value <> 'null'::jsonb;
+        select string_agg(format('%I', k), ', '), string_agg(format('x.%I', k), ', ') into cols, vals from jsonb_object_keys(patch) as k;
+        execute format('insert into public.guardians (school_id, %s) select $2, %s from jsonb_populate_record(null::public.guardians, $1) x returning id', cols, vals)
+          into gid using patch, school;
+      end if;
+      execute format('update public.students set %I = $1, guardian_id = coalesce(guardian_id, $1) where id = $2', col) using gid, st.id;
+    elsif r.kind = 'document' then
+      insert into public.documents (school_id, student_id, guardian_id, kind, title, image)
+        values (school, case when r.guardian_id is null then st.id end, r.guardian_id, coalesce(r.data ->> 'kind', 'other'), nullif(r.data ->> 'title', ''), r.data ->> 'image');
+    elsif r.kind = 'removedoc' then
+      delete from public.documents d where d.id = r.data ->> 'doc_id' and d.school_id = school
+        and (d.student_id = st.id or d.guardian_id in (st.guardian_id, st.father_id, st.mother_id, st.local_guardian_id));
+    end if;
+  end if;
+  update public.requests set status = case when coalesce(p_ok, false) then 'approved' else 'rejected' end, reason = nullif(left(trim(coalesce(p_reason, '')), 100), ''),
+    decided_by = (select left(x.name, 60) from public.profiles x where x.id = auth.uid()), "old" = was where id = r.id;
+end $$;
+revoke all on function public.decide_request(text, boolean, text) from public, anon;
+grant execute on function public.decide_request(text, boolean, text) to authenticated;`;
 
 /* the driver's bus: the children on it and whom to call, nothing else */
 const MY_BUS = `create or replace function public.my_bus() returns json language sql stable security definer set search_path = '' as $$
@@ -672,6 +879,7 @@ for (const t of ORDER) {
   say(`create table if not exists public.${q(t)} (\n  ${cols.join(',\n  ')}\n);`);
   for (const [tt, n] of NEW_COLUMNS) if (tt === t) say(addColumn(t, n));
   if (t === 'school') say(CODE_INDEX);
+  (LATER[t] || []).forEach(say);
   say('');
 }
 
@@ -729,7 +937,7 @@ create table if not exists public."wa_sessions" (
 `);
 
 say(`-- Who is signed in? These answer nothing for a login that is not approved, so it sees nothing.
-${['my_role', 'sees_private', 'my_staff_id', 'my_guardian_id', 'my_students', 'my_sections', 'my_classes', 'my_school', 'is_owner', 'my_guardians', 'my_vehicles', 'teaches'].map(n => fn[n]).join('\n')}
+${['my_role', 'sees_private', 'my_staff_id', 'my_guardian_id', 'my_students', 'my_sections', 'my_classes', 'my_school', 'is_owner', 'my_guardians', 'my_vehicles', 'teaches', 'class_students', 'on_leave'].map(n => fn[n]).join('\n')}
 ${LOCK_FUNCTIONS}
 `);
 
@@ -749,6 +957,34 @@ alter table public."wa_inbox" enable row level security;
 alter table public."wa_sessions" enable row level security;
 `);
 
+/* ---------- what has changed ---------- */
+/* one number per school and list, raised by every change: between screens the app fetches only what moved */
+const VERSIONS = `create table if not exists public."table_versions" (
+  "school_id" text not null default '',
+  "name" text not null,
+  "version" bigint not null default 1,
+  primary key ("school_id", "name")
+);
+alter table public."table_versions" enable row level security;
+${policySql('table_versions', 'read', 'select', `"school_id" = '' or "school_id" = (select app.my_school()) or (select app.is_owner())`)}
+create or replace function app.touch() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.table_versions as v (school_id, name)
+  select distinct coalesce(to_jsonb(f)->>'school_id', ''), tg_table_name::text from fresh f order by 1
+  on conflict (school_id, name) do update set version = v.version + 1;
+  return null;
+end $$;`;
+const TOUCHED = `do $$
+declare t text; k text[];
+begin
+  foreach t in array array[${ORDER.concat(['profiles']).map(lit).join(', ')}] loop
+    foreach k slice 1 in array array[['add', 'insert', 'new'], ['change', 'update', 'new'], ['remove', 'delete', 'old']] loop
+      execute format('drop trigger if exists erp_touch_%s on public.%I', k[1], t);
+      execute format('create trigger erp_touch_%s after %s on public.%I referencing %s table as fresh for each statement execute function app.touch()', k[1], k[2], t, k[3]);
+    end loop;
+  end loop;
+end $$;`;
+
 /* ---------- guards that row rules cannot express ---------- */
 say(`-- remember who added each row
 ${fn.stamp}
@@ -756,11 +992,17 @@ ${fn.stamp}
 -- write down the day a student, a fee or a bus route is switched off: fees are counted up to it
 ${fn.mark_off}
 
+-- roll numbers: one per child in a section
+${fn.free_roll}
+
 -- receipts: the money facts never change; a wrong receipt is cancelled, not edited
 ${fn.lock_receipt}
 
--- leave: only the office (or a teacher, for children) can approve or reject
+-- leave: the class teacher or an admin answers a child's, only an admin a staff leave
 ${fn.guard_leave}
+
+-- what a family asks to have changed
+${fn.guard_request}
 
 -- online payments
 ${fn.guard_claim}
@@ -781,6 +1023,9 @@ ${fn.write_log}
 -- many schools: a record stays in its school; marks and date sheets carry their school year;
 -- every school has a code; only the owner switches a school off
 ${['keep_school', 'fill_session', 'school_code', 'guard_school'].map(n => fn[n]).join('\n')}
+
+-- what has changed since a screen was loaded
+${VERSIONS}
 ${LOCK_FUNCTIONS}
 `);
 
@@ -788,8 +1033,10 @@ for (const t of ORDER.concat(['profiles'])) {
   const trig = (name, when, f) => say(`drop trigger if exists ${name} on public.${q(t)};\ncreate trigger ${name} ${when} on public.${q(t)} for each row execute function app.${f}();`);
   if (t !== 'profiles') trig('erp_stamp', 'before insert or update', 'stamp');
   if (t === 'payments') trig('erp_lock', 'before update', 'lock_receipt');
+  if (t === 'students') trig('erp_roll', 'before update', 'free_roll');
   if (S.E[t] && S.E[t].fields.some(f => f.n === 'disabled_on')) trig('erp_off', 'before update', 'mark_off');
   if (t === 'leaves') trig('erp_guard', 'before insert or update', 'guard_leave');
+  if (t === 'requests') trig('erp_guard', 'before insert', 'guard_request');
   if (t === 'claims') trig('erp_guard', 'before insert or update', 'guard_claim');
   if (t === 'complaints') trig('erp_guard', 'before insert', 'guard_complaint');
   if (t === 'profiles') trig('erp_guard', 'before update', 'guard_profile');
@@ -798,18 +1045,29 @@ for (const t of ORDER.concat(['profiles'])) {
 }
 
 say('\n' + manySchools());
+say(TOUCHED + '\n'); /* after the tables have their school: see VERSIONS */
 say(`
 -- one UPI number pays once (one turned down may be sent again), and one receipt answers one payment
 create unique index if not exists "claims_utr_key" on public."claims" (school_id, "utr") where "status" <> 'rejected';
 create unique index if not exists "claims_payment_key" on public."claims" ("payment_id") where "payment_id" is not null;
+-- a roll number is used once in a section. Where two children already share one, this is said and left for later.
+do $$ begin
+  create unique index if not exists "students_roll_key" on public."students" (school_id, "section_id", "roll_no") where "roll_no" is not null and "active";
+exception when unique_violation then
+  raise warning 'Two children of one section have the same roll number: correct them, then run this file again.';
+end $$;
 `);
 
-const ours = ORDER.concat(['profiles', 'audit_log', 'wa_inbox', 'wa_sessions', 'staff_names', 'student_basic', 'guardian_basic']).map(t => 'public.' + q(t)).join(', ');
+const ours = ORDER.concat(['profiles', 'audit_log', 'wa_inbox', 'wa_sessions', 'table_versions', 'staff_names', 'student_basic', 'guardian_basic']).map(t => 'public.' + q(t)).join(', ');
 say(`${VIEWS}
 
 ${BASIC}
 
 ${DESK}
+
+${STAFF_CONTACTS}
+
+${DECIDE}
 
 ${MY_BUS}
 
@@ -819,17 +1077,17 @@ revoke all on ${ours} from anon, authenticated;
 grant select, insert, update, delete on ${ours} to service_role;
 grant select, insert, update, delete on ${ORDER.map(t => 'public.' + q(t)).join(', ')} to authenticated;
 grant select, update on public."profiles" to authenticated;
-grant select on public."audit_log", public."staff_names", public."student_basic", public."guardian_basic" to authenticated;
+grant select on public."audit_log", public."table_versions", public."staff_names", public."student_basic", public."guardian_basic" to authenticated;
 `);
 say(LOGIN_SQL + '\n');
 
 /* ================= supabase/migrate-multischool.sql ================= */
 const migrate = [`-- Brings a school database made before "many schools" up to date. Safe to run again.
 -- GENERATED by tools/make-sql.mjs. A new database only needs schema.sql.`,
-  ...NEW_COLUMNS.map(([t, n]) => addColumn(t, n)), CODE_INDEX, PROFILE_SCHOOL, SEE_PRIVATE, LOG_SCHOOL,
+  ...NEW_COLUMNS.map(([t, n]) => addColumn(t, n)), ...Object.values(LATER).flat(), CODE_INDEX, PROFILE_SCHOOL, SEE_PRIVATE, LOG_SCHOOL,
   `create index if not exists "profiles_school_id_idx" on public."profiles" ("school_id");`,
   `create index if not exists "audit_log_school_idx" on public."audit_log" ("school_id", "at" desc);`,
-  ...['my_role', 'my_school', 'is_owner', 'guard_profile', 'new_profile', 'write_log', 'keep_school', 'fill_session', 'school_code', 'guard_school'].map(n => fn[n]),
+  ...['my_role', 'my_school', 'is_owner', 'my_students', 'my_guardians', 'guard_profile', 'new_profile', 'write_log', 'keep_school', 'fill_session', 'school_code', 'guard_school'].map(n => fn[n]),
   LOCK_FUNCTIONS,
   manySchools(),
   policySql('school', 'add', 'insert', null, `${role} = 'super_admin'`),

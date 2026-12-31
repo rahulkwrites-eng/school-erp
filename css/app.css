@@ -147,8 +147,20 @@ img.logo { object-fit: cover; border-radius: 50%; }
 .fld.nudge { animation: shake .3s; }
 .err { display: block; color: var(--err); font-size: .82rem; }
 .err:empty { display: none; }
+/* the red star of a box that has to be filled */
+.fld .req { color: var(--err); font-size: 1.15em; font-weight: 800; line-height: 1; }
+/* a value said back in words, like a birth date */
+.fld .say { display: block; color: var(--pri); font-size: .82rem; }
+.fld .say:empty { display: none; }
+/* what is still needed before Save, each a button that goes to its box */
+.todo { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin-top: 12px; }
+.todo button.chip { min-height: 34px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); white-space: normal; }
+.btn.pending { opacity: .65; }
+.chip.alert { white-space: normal; }
 .hint { display: block; color: var(--warn); font-size: .82rem; }
 .fld.switch { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 48px; cursor: pointer; }
+/* a long label stays beside its knob, not under it */
+.fld.switch > span:not(.knob) { flex: 1 1 10ch; min-width: 0; }
 .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .knob { position: relative; width: 52px; height: 30px; flex: none; border-radius: 99px; background: var(--line); transition: background .2s; }
 .knob::after { content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); transition: inset-inline-start .2s; }
@@ -260,6 +272,8 @@ img.avatar { object-position: 50% 20%; }
 .bigicon { font-size: 3.4rem; line-height: 1.15; animation: wobble 1.2s ease-in-out; }
 .dialog .form, .dialog .kv, .dialog .stack { text-align: start; }
 .toasts { position: fixed; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 200; display: grid; justify-items: center; gap: 8px; width: max-content; max-width: 92vw; pointer-events: none; }
+/* with a popup open, its buttons are at the bottom: the small message goes to the top instead */
+body:has(> .shade) .toasts { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; }
 .toast { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 99px; background: var(--ink); color: var(--bg); font-weight: 700; animation: rise .25s; }
 .confetti { position: fixed; inset: 0; z-index: 150; overflow: hidden; pointer-events: none; }
 .confetti span { position: absolute; top: -40px; font-size: 1.3rem; animation: fall linear forwards; }
@@ -468,12 +482,20 @@ ul.plain { margin: 0 0 8px; padding-left: 20px; }
 .panel.nudge p { margin: 0; }
 .contacts h3 { margin-bottom: 4px; }
 .contacts p { margin: 4px 0; }
-.docs { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-.docs > * { flex: 0 0 calc(50% - 5px); max-width: 190px; }
-.docs > .empty { flex-basis: 100%; max-width: none; }
-.docs figure { margin: 0; text-align: center; }
-.docs img { width: 100%; border-radius: 12px; border: 1px solid var(--line); }
-.lockimg { display: grid; place-items: center; aspect-ratio: 4 / 3; border-radius: 12px; background: var(--soft); font-size: 2.6rem; }
+/* papers: a tick for each one that is there (tap to see it), a plus for each one still missing */
+.docs { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.docchip { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; max-width: 100%; padding: 6px 12px; border: 2px dashed color-mix(in srgb, var(--pri) 45%, var(--line)); border-radius: 14px; background: var(--card); color: var(--pri); font-size: .88rem; font-weight: 700; text-align: start; }
+.docchip.has { border-style: solid; border-color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, var(--card)); color: var(--ink); }
+.docchip.wait { border-style: solid; border-color: var(--warn); background: color-mix(in srgb, var(--acc) 20%, var(--card)); color: var(--ink); }
+/* a change a family asked for: what is there now, and what it would become */
+.kv.changes .was { color: var(--mut); font-weight: 500; }
+.kv.changes .arrow { color: var(--mut); }
+.kv.changes .will { border-radius: 6px; padding: 0 4px; background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.kv.changes img { width: 72px; height: 72px; border-radius: 10px; object-fit: cover; vertical-align: middle; }
+section.requests { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+section.requests h3 { margin: 4px 0 0; }
+.papers { margin: 10px 0; text-align: center; }
+.papers h4 { margin: 0 0 6px; }
 .center { text-align: center; }
 
 /* ---------- the Demo | Real switch ---------- */
@@ -716,11 +738,18 @@ button.ring:hover { background: var(--soft); }
 .idcard dt { color: #4c4f6b; }
 .idcard dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; text-align: end; }
 .idcard .foot { width: 100%; margin-top: auto; padding: .35em; background: #ffb627; color: #1b1c2e; font-weight: 800; }
-.idcard.back .ret { margin: auto .8em .2em; color: #4c4f6b; }
-.idcard.back .addr { display: grid; gap: .15em; margin: 0 .8em; line-height: 1.3; }
+.idcard.idback .ret { margin: auto .8em .2em; color: #4c4f6b; }
+.idcard.idback .addr { display: grid; gap: .15em; margin: 0 .8em; line-height: 1.3; }
 .idcard .signline { display: grid; justify-items: center; width: 100%; margin-top: auto; padding: 0 1.2em 1em; color: #4c4f6b; }
 .idcard .signline i { width: 100%; height: 2.6em; border-bottom: 1px solid #4c4f6b; }
 .cert { font-size: 1.05rem; line-height: 2; text-align: justify; }
+.paper h3 { font-size: .95rem; margin: 12px 0 4px; padding-bottom: 2px; border-bottom: 2px solid #3d3b8e; break-after: avoid; }
+.paper .kv.two { columns: 2 230px; column-gap: 18px; }
+.paper .kv.two > div { break-inside: avoid; }
+.paper .admhead { display: flex; gap: 12px; align-items: center; }
+.paper .admhead p { margin: 0; color: var(--mut); }
+.paper .checks { columns: 2 180px; list-style: none; padding: 0; margin: 4px 0; }
+.paper .family-table th { text-align: start; }
 .stamp { display: inline-block; padding: 2px 14px; border: 3px solid #b3261e; color: #b3261e; transform: rotate(-7deg); }
 .page + .page { margin-top: 22px; border-top: 2px dashed #b9bbd2; padding-top: 14px; }
 .paper .page { padding-bottom: 0; }
@@ -846,3 +875,25 @@ button.ring:hover { background: var(--soft); }
 .remind .acts > * { flex: 1 1 130px; justify-content: center; }
 .row.log .change { display: block; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .cols.many .col:nth-child(even) b { bottom: calc(100% + 16px); } .cols.many .col i { height: calc((100% - 2.7rem) * var(--v)); } }
+
+/* the admission form: the child, then father, mother and guardian, then home */
+.family { text-align: start; }
+.family .fhead { display: flex; align-items: center; gap: 6px; margin: 18px 0 10px; padding-bottom: 4px; border-bottom: 2px solid var(--line); }
+.family .fhead:first-child { margin-top: 0; }
+details.fpart { margin-bottom: 10px; }
+details.fpart > summary { display: flex; align-items: center; gap: 6px; min-height: 40px; cursor: pointer; color: var(--pri); font-weight: 700; list-style: none; }
+details.fpart > summary::-webkit-details-marker { display: none; }
+details.fpart > summary::after { content: "▾"; margin-inline-start: auto; color: var(--pri); }
+details.fpart:not([open]) > summary::after { content: "▸"; }
+[dir="rtl"] details.fpart:not([open]) > summary::after { transform: scaleX(-1); }
+details.fpart.big { padding: 2px 10px; border: 2px solid var(--line); border-radius: 18px; }
+details.fpart.big > summary { min-height: 48px; color: var(--ink); font-size: 1.05rem; }
+details.fpart.big[open] { padding-bottom: 8px; }
+details.fpart.big .note { margin-top: 0; }
+.logins .had { margin: 4px 0; }
+.person h3, .siblings h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.person h3 .chip { margin-inline-start: auto; }
+.siblings .row { margin-bottom: 6px; }
+.siblings .linklike { min-height: 40px; padding: 4px 0; border: 0; background: none; color: var(--pri); font-weight: 700; text-align: start; }
+.siblings .linklike small { font-weight: 500; }
+.siblings .btn.small { min-height: 40px; padding-block: .3rem; font-size: .88rem; }

@@ -21,6 +21,56 @@ alter table public."vehicles" add column if not exists "staff_id" text reference
 alter table public."students" add column if not exists "disabled_on" date;
 alter table public."fee_heads" add column if not exists "disabled_on" date;
 alter table public."routes" add column if not exists "disabled_on" date;
+alter table public."guardians" add column if not exists "kinship" text check (char_length("kinship") <= 40);
+alter table public."guardians" add column if not exists "mobile2" text check ("mobile2" ~ '^[6-9][0-9]{9}$');
+alter table public."guardians" add column if not exists "qualification" text check (char_length("qualification") <= 60);
+alter table public."guardians" add column if not exists "job_title" text check (char_length("job_title") <= 60);
+alter table public."guardians" add column if not exists "income" numeric(12,2) check ("income" between 0 and 100000000);
+alter table public."guardians" add column if not exists "office_address" text check (char_length("office_address") <= 500);
+alter table public."guardians" add column if not exists "office_phone" text check ("office_phone" ~ '^\+?[0-9][0-9 -]{4,14}[0-9]$');
+alter table public."guardians" add column if not exists "pan" text check ("pan" ~ '^[A-Z]{5}[0-9]{4}[A-Z]$');
+alter table public."students" add column if not exists "father_id" text references public."guardians"(id) on delete restrict;
+alter table public."students" add column if not exists "mother_id" text references public."guardians"(id) on delete restrict;
+alter table public."students" add column if not exists "local_guardian_id" text references public."guardians"(id) on delete restrict;
+alter table public."students" add column if not exists "family_id" text check (char_length("family_id") <= 100);
+alter table public."students" add column if not exists "lives_with" text check ("lives_with" in ('both', 'mother', 'father', 'guardian'));
+alter table public."students" add column if not exists "emergency_name" text check (char_length("emergency_name") between 2 and 60 and "emergency_name" !~ '[0-9<>@#$%^&*=+|~;:?!_]');
+alter table public."students" add column if not exists "emergency_relation" text check (char_length("emergency_relation") <= 40);
+alter table public."students" add column if not exists "emergency_mobile" text check ("emergency_mobile" ~ '^[6-9][0-9]{9}$');
+alter table public."students" add column if not exists "pickup" text check (char_length("pickup") <= 100);
+alter table public."students" add column if not exists "staff_parent_id" text references public."staff"(id) on delete restrict;
+alter table public."students" add column if not exists "email" text check ("email" ~ '^[^\s@]+@[^\s@]+\.[^\s@]{2,}$') check (char_length("email") <= 64);
+alter table public."students" add column if not exists "religion" text check ("religion" in ('hindu', 'muslim', 'christian', 'sikh', 'buddhist', 'jain', 'parsi', 'other'));
+alter table public."students" add column if not exists "perm_address" text check (char_length("perm_address") <= 500);
+alter table public."students" add column if not exists "perm_pincode" text check ("perm_pincode" ~ '^[1-9][0-9]{5}$');
+alter table public."students" add column if not exists "birth_place" text check (char_length("birth_place") <= 60);
+alter table public."students" add column if not exists "mother_tongue" text check (char_length("mother_tongue") <= 30);
+alter table public."students" add column if not exists "nationality" text check (char_length("nationality") <= 30);
+alter table public."students" add column if not exists "aadhaar_name" text check (char_length("aadhaar_name") between 2 and 60 and "aadhaar_name" !~ '[0-9<>@#$%^&*=+|~;:?!_]');
+alter table public."students" add column if not exists "rte" boolean default false;
+alter table public."students" add column if not exists "bpl" boolean default false;
+alter table public."students" add column if not exists "cwsn" text check ("cwsn" in ('visual', 'hearing', 'speech', 'locomotor', 'intellectual', 'learning', 'multiple', 'other'));
+alter table public."students" add column if not exists "height_cm" integer check ("height_cm" between 40 and 230);
+alter table public."students" add column if not exists "weight_kg" numeric(8,2) check ("weight_kg" between 2 and 200);
+alter table public."students" add column if not exists "health_alert" text check (char_length("health_alert") <= 100);
+alter table public."students" add column if not exists "medical_history" text check (char_length("medical_history") <= 500);
+alter table public."students" add column if not exists "prev_school" text check (char_length("prev_school") <= 80);
+alter table public."students" add column if not exists "prev_class" text check ("prev_class" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("prev_class") <= 10);
+alter table public."students" add column if not exists "prev_tc_no" text check ("prev_tc_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("prev_tc_no") <= 20);
+alter table public."students" add column if not exists "prev_tc_date" date;
+alter table public."students" add column if not exists "consent" boolean default false;
+alter table public."students" add column if not exists "consent_date" date;
+alter table public."staff" add column if not exists "pan" text check ("pan" ~ '^[A-Z]{5}[0-9]{4}[A-Z]$');
+alter table public."documents" add column if not exists "guardian_id" text references public."guardians"(id) on delete restrict;
+alter table public."documents" add column if not exists "staff_id" text references public."staff"(id) on delete restrict;
+alter table public."guardians" alter column "mobile" drop not null;
+alter table public."documents" alter column "student_id" drop not null;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conrelid = 'public.documents'::regclass and conname = 'documents_one_owner') then
+    alter table public."documents" add constraint documents_one_owner check (num_nonnulls("student_id", "guardian_id", "staff_id") = 1);
+  end if;
+end $$;
+alter table public."documents" drop constraint if exists documents_kind_check, add constraint documents_kind_check check ("kind" in ('birth', 'transfer', 'marksheet', 'medical', 'aadhaar', 'pan', 'idproof', 'address', 'caste', 'income', 'qualification', 'experience', 'other'));
 create unique index if not exists "school_code_key" on public."school" (lower("code"));
 alter table public."profiles" add column if not exists "school_id" text references public."school"(id) on delete restrict;
 alter table public."profiles" add column if not exists "see_private" boolean default false;
@@ -37,6 +87,13 @@ create or replace function app.my_school() returns text language sql stable secu
 $$;
 create or replace function app.is_owner() returns boolean language sql stable security definer set search_path = '' as $$
   select coalesce(app.my_role() = 'super_admin', false)
+$$;
+create or replace function app.my_students() returns setof text language sql stable security definer set search_path = '' as $$
+  select s.id from public.students s join public.profiles p on p.id = auth.uid() and p.status = 'active' and p.active
+  where (p.role = 'student' and s.id = p.student_id) or (p.role = 'parent' and p.guardian_id in (s.guardian_id, s.father_id, s.mother_id, s.local_guardian_id) and s.active)
+$$;
+create or replace function app.my_guardians() returns setof text language sql stable security definer set search_path = '' as $$
+  select unnest(array[s.guardian_id, s.father_id, s.mother_id, s.local_guardian_id]) from public.students s where s.id in (select app.my_students())
 $$;
 create or replace function app.guard_profile() returns trigger language plpgsql security definer set search_path = '' as $$
 declare r text := app.my_role();
@@ -91,7 +148,7 @@ begin
   if tg_op = 'UPDATE' then
     was := to_jsonb(old);
     -- what was changed, from what to what; private details and pictures are only named, never copied
-    select jsonb_object_agg(k, case when k = any(array['logo', 'photo', 'salary', 'address', 'aadhaar4', 'category', 'pincode', 'pen', 'apaar', 'image']) then 'true'::jsonb else jsonb_build_array(was -> k, j -> k) end)
+    select jsonb_object_agg(k, case when k = any(array['logo', 'photo', 'salary', 'address', 'aadhaar4', 'pan', 'income', 'office_address', 'category', 'religion', 'pincode', 'perm_address', 'perm_pincode', 'aadhaar_name', 'pen', 'apaar', 'bpl', 'cwsn', 'medical_history', 'image', 'data', 'old']) then 'true'::jsonb else jsonb_build_array(was -> k, j -> k) end)
       into diff from jsonb_object_keys(j) as k
       where (j -> k) is distinct from (was -> k) and k not in ('id', 'by_user', 'created_at', 'school_id');
     if diff is null then return null; end if;
@@ -149,7 +206,7 @@ do $many$
 declare
   t text; f record; first_school text; has boolean;
   mine text := '(select app.is_owner()) or school_id = (select app.my_school())';
-  tenant text[] := array['sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types', 'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework', 'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'events', 'notices', 'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves'];
+  tenant text[] := array['sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types', 'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework', 'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices', 'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves'];
 begin
   foreach t in array tenant loop
     execute format('alter table public.%I add column if not exists school_id text references public.school(id) on delete restrict', t);
@@ -214,19 +271,23 @@ begin
     alter table public.sessions add constraint sessions_current_is_open check (active or not coalesce(is_current, false));
   end if;
 
-  for f in select * from (values ('designations','department_id','departments'),('staff','designation_id','designations'),('duties','staff_id','staff'),('sections','class_id','classes'),('sections','teacher_id','staff'),('vehicles','staff_id','staff'),('routes','vehicle_id','vehicles'),('students','section_id','sections'),('students','guardian_id','guardians'),('students','route_id','routes'),('enrolments','student_id','students'),('enrolments','session_id','sessions'),('enrolments','section_id','sections'),('fee_structure','class_id','classes'),('fee_structure','fee_head_id','fee_heads'),('fee_structure','session_id','sessions'),('documents','student_id','students'),('timetable','section_id','sections'),('timetable','period_id','periods'),('timetable','subject_id','subjects'),('timetable','teacher_id','staff'),('homework','section_id','sections'),('homework','subject_id','subjects'),('homework','teacher_id','staff'),('student_attendance','student_id','students'),('staff_attendance','staff_id','staff'),('exam_schedule','exam_type_id','exam_types'),('exam_schedule','class_id','classes'),('exam_schedule','subject_id','subjects'),('exam_schedule','session_id','sessions'),('marks','student_id','students'),('marks','exam_type_id','exam_types'),('marks','subject_id','subjects'),('marks','session_id','sessions'),('marks','section_id','sections'),('remarks','student_id','students'),('remarks','session_id','sessions'),('concessions','student_id','students'),('concessions','session_id','sessions'),('payments','student_id','students'),('payments','fee_head_id','fee_heads'),('claims','student_id','students'),('claims','payment_id','payments'),('expenses','expense_head_id','expense_heads'),('salaries','staff_id','staff'),('leaves','staff_id','staff'),('leaves','student_id','students'),('leaves','leave_type_id','leave_types'),('notices','class_id','classes'),('complaints','student_id','students'),('enquiries','class_id','classes'),('certificates','student_id','students'),('issues','book_id','books'),('issues','student_id','students'),('allocations','student_id','students'),('allocations','room_id','rooms'),('stock_moves','item_id','items'),('profiles','staff_id','staff'),('profiles','student_id','students'),('profiles','guardian_id','guardians')) v(t, c, r) loop
+  for f in select * from (values ('designations','department_id','departments','restrict'),('staff','designation_id','designations','restrict'),('duties','staff_id','staff','restrict'),('sections','class_id','classes','restrict'),('sections','teacher_id','staff','restrict'),('vehicles','staff_id','staff','restrict'),('routes','vehicle_id','vehicles','restrict'),('students','section_id','sections','restrict'),('students','guardian_id','guardians','restrict'),('students','father_id','guardians','restrict'),('students','mother_id','guardians','restrict'),('students','local_guardian_id','guardians','restrict'),('students','route_id','routes','restrict'),('students','staff_parent_id','staff','restrict'),('enrolments','student_id','students','restrict'),('enrolments','session_id','sessions','restrict'),('enrolments','section_id','sections','restrict'),('fee_structure','class_id','classes','restrict'),('fee_structure','fee_head_id','fee_heads','restrict'),('fee_structure','session_id','sessions','restrict'),('documents','student_id','students','restrict'),('documents','guardian_id','guardians','restrict'),('documents','staff_id','staff','restrict'),('timetable','section_id','sections','restrict'),('timetable','period_id','periods','restrict'),('timetable','subject_id','subjects','restrict'),('timetable','teacher_id','staff','restrict'),('homework','section_id','sections','restrict'),('homework','subject_id','subjects','restrict'),('homework','teacher_id','staff','restrict'),('student_attendance','student_id','students','restrict'),('staff_attendance','staff_id','staff','restrict'),('exam_schedule','exam_type_id','exam_types','restrict'),('exam_schedule','class_id','classes','restrict'),('exam_schedule','subject_id','subjects','restrict'),('exam_schedule','session_id','sessions','restrict'),('marks','student_id','students','restrict'),('marks','exam_type_id','exam_types','restrict'),('marks','subject_id','subjects','restrict'),('marks','session_id','sessions','restrict'),('marks','section_id','sections','restrict'),('remarks','student_id','students','restrict'),('remarks','session_id','sessions','restrict'),('concessions','student_id','students','restrict'),('concessions','session_id','sessions','restrict'),('payments','student_id','students','restrict'),('payments','fee_head_id','fee_heads','restrict'),('claims','student_id','students','restrict'),('claims','payment_id','payments','restrict'),('expenses','expense_head_id','expense_heads','restrict'),('salaries','staff_id','staff','restrict'),('leaves','staff_id','staff','restrict'),('leaves','student_id','students','restrict'),('leaves','leave_type_id','leave_types','restrict'),('requests','student_id','students','cascade'),('requests','guardian_id','guardians','cascade'),('notices','class_id','classes','restrict'),('complaints','student_id','students','restrict'),('enquiries','class_id','classes','restrict'),('certificates','student_id','students','restrict'),('issues','book_id','books','restrict'),('issues','student_id','students','restrict'),('allocations','student_id','students','restrict'),('allocations','room_id','rooms','restrict'),('stock_moves','item_id','items','restrict'),('profiles','staff_id','staff','restrict'),('profiles','student_id','students','restrict'),('profiles','guardian_id','guardians','restrict')) v(t, c, r, d) loop
     execute format('alter table public.%I drop constraint if exists %I', f.t, f.t || '_' || f.c || '_fkey');
     if not exists (select 1 from pg_constraint where conrelid = format('public.%I', f.t)::regclass and conname = f.t || '_' || f.c || '_school_fkey') then
-      execute format('alter table public.%I add constraint %I foreign key (school_id, %I) references public.%I (school_id, id) on delete restrict', f.t, f.t || '_' || f.c || '_school_fkey', f.c, f.r);
+      execute format('alter table public.%I add constraint %I foreign key (school_id, %I) references public.%I (school_id, id) on delete %s', f.t, f.t || '_' || f.c || '_school_fkey', f.c, f.r, f.d);
     end if;
     execute format('drop index if exists public.%I', f.t || '_' || f.c || '_idx');
     execute format('create index if not exists %I on public.%I (%I, school_id)', f.t || '_' || f.c || '_sidx', f.t, f.c);
   end loop;
-  for f in select * from (values ('sessions','name',true),('classes','name',true),('departments','name',true),('designations','name',true),('subjects','name',true),('periods','name',true),('exam_types','name',true),('grades','name',true),('fee_heads','name',true),('expense_heads','name',true),('leave_types','name',true),('staff','emp_code',true),('staff','mobile',false),('guardians','mobile',false),('vehicles','number',true),('routes','name',true),('students','adm_no',true),('rooms','name',true),('items','name',true),('payments','receipt_no',true),('certificates','number',true)) v(t, c, low) loop
+  for f in select * from (values ('sessions','name',true),('classes','name',true),('departments','name',true),('designations','name',true),('subjects','name',true),('periods','name',true),('exam_types','name',true),('grades','name',true),('fee_heads','name',true),('expense_heads','name',true),('leave_types','name',true),('staff','emp_code',true),('staff','mobile',false),('vehicles','number',true),('routes','name',true),('students','adm_no',true),('students','pen',false),('students','apaar',false),('rooms','name',true),('items','name',true),('payments','receipt_no',true),('certificates','number',true)) v(t, c, low) loop
     execute format('drop index if exists public.%I', f.t || '_' || f.c || '_key');
     execute format('create unique index if not exists %I on public.%I (school_id, %s)', f.t || '_' || f.c || '_school_key', f.t,
       case when f.low then format('lower(%I)', f.c) else format('%I', f.c) end);
   end loop;
+  -- father and mother may share one phone, so a parent's number is unique only with the relation
+  drop index if exists public.guardians_mobile_key;
+  drop index if exists public.guardians_mobile_school_key;
+  create unique index if not exists "guardians_relation_mobile_school_key" on public."guardians" (school_id, "relation", "mobile");
   alter table public.enrolments drop constraint if exists enrolments_student_id_key;
   if not exists (select 1 from pg_constraint where conrelid = 'public.enrolments'::regclass and conname = 'enrolments_student_id_session_id_key') then
     alter table public.enrolments add constraint enrolments_student_id_session_id_key unique nulls not distinct ("student_id", "session_id");
