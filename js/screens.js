@@ -533,7 +533,9 @@
       entity === 'users' && DB.remote && isBoss() ? btn('🧾', t('classSlips'), () => { beep('click'); g.Access.classSlips(paint); }, 'soft big', { id: 'classSlips' }) : null,
       entity === 'payments' && can(entity, 'c') ? btn('➕', t('collectFee'), () => g.App.go('do-fees'), 'primary big') : null,
       can(entity, 'c') && g.Bulk.can(entity) ? btn('📥', t('bulkUpload'), () => { beep('click'); g.Bulk.open(entity, paint); }, 'soft big', { id: 'bulkBtn' }) : null,
-      can(entity, 'u') && (entity === 'students' || entity === 'staff') ? btn('📸', t('bulkPhotos'), () => { beep('click'); g.Bulk.photos(entity, paint); }, 'soft big', { id: 'photosBtn' }) : null);
+      can(entity, 'u') && (entity === 'students' || entity === 'staff') ? btn('📸', t('bulkPhotos'), () => { beep('click'); g.Bulk.photos(entity, paint); }, 'soft big', { id: 'photosBtn' }) : null,
+      /* roll and admission numbers of a whole class at once: an admin, or the class teacher */
+      entity === 'students' && g.Numbers.mayOpen() ? btn('🔢', t('numbersBtn'), () => { beep('click'); g.Numbers.open(paint, state.section); }, 'soft big', { id: 'numbersBtn' }) : null);
     const extra = h('div', { class: 'actions start small' }, offBtn,
       btn('🖨️', t('printList'), () => printList(entity, data()), 'soft'),
       isBoss() ? btn('📤', t('exportCsv'), () => g.Print.csv(entity, data()), 'soft') : null);
@@ -814,7 +816,9 @@
   const OWNERS = ['student_id', 'guardian_id', 'staff_id']; /* whose paper it is: one of these */
   const HOOKS = {
     documents: { check: v => (OWNERS.filter(n => v[n]).length === 1 ? null : t('oneOwner')) },
-    students: { auto: 'adm_no', defaults: () => ({ adm_no: String(Math.max(100, ...DB.all('students').map(s => Number(s.adm_no) || 0)) + 1), join_date: U.today() }) },
+    /* admission and roll numbers are the app's to give; if another device took one meanwhile, the next ones */
+    students: { numbers: v => ({ adm_no: g.Calc.nextAdm(DB.all('students')), roll_no: g.Calc.nextRoll(DB.all('students'), v.section_id) }),
+      defaults: () => ({ adm_no: g.Calc.nextAdm(DB.all('students')), join_date: U.today() }) },
     staff: { auto: 'emp_code', defaults: () => ({ emp_code: nextNo('staff', 'emp_code', 'E', 3), join_date: U.today() }),
       after: async (rec, isNew) => { if (isNew) await g.Modules.offerWork(rec); } },
     certificates: {
@@ -920,6 +924,7 @@
   /* a number we filled in ourselves may be changed if it got taken meanwhile; a typed one may not */
   async function insertOne(entity, hook, values, start) {
     try {
+      if (hook.numbers) return await DB.insertNumbered(entity, null, () => hook.numbers(values), values);
       return hook.auto && values[hook.auto] === start[hook.auto]
         ? await DB.insertNumbered(entity, hook.auto, () => hook.defaults()[hook.auto], values)
         : await DB.insert(entity, values);

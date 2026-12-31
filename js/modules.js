@@ -152,7 +152,7 @@
         const past = DB.pastYear();
         const all = DB.where('student_attendance', { student_id: id }).filter(r => !past || Sc.inYear('student_attendance', r, past));
         const months = [...new Set(all.map(r => r.date.slice(0, 7)).concat((past ? String(past.start_date) : U.today()).slice(0, 7)))].sort().reverse();
-        const box = h('div');
+        const box = h('div', { class: 'stack' }); /* the calendar does not touch the cards above it */
         let month = months[0];
         const draw = () => {
           const stats = Fees.attendance(id, month);
@@ -166,7 +166,7 @@
             const st = by[month + '-' + U.pad(d)];
             cells.push(h('span', { class: 'cal ' + (st ? 'att-' + st : ''), title: st ? t('o_' + st) : '' }, h('i', null, d), st ? h('em', null, t('short_' + st)) : null));
           }
-          clear(box).append(h('div', { class: 'stats' }, [['🟢', stats.present, 'o_P'], ['🔴', stats.absent, 'o_A'], ['🟡', stats.leave, 'o_L']].concat(stats.half ? [['🌓', stats.half, 'o_H']] : [], [['📊', stats.percent + '%', 'percent']]).map(([i, v, k]) => h('div', { class: 'stat' }, icon(i), h('strong', null, v), h('span', null, t(k))))),
+          clear(box).append(h('div', { class: 'stats' }, [['🟢', stats.present, 'o_P'], ['🔴', stats.absent, 'o_A'], ['🟡', stats.leave, 'o_L'], ['🌓', stats.half, 'o_H'], ['📊', stats.percent + '%', 'percent']].map(([i, v, k]) => h('div', { class: 'stat' }, icon(i), h('strong', null, v), h('span', null, t(k))))),
             h('div', { class: 'calgrid' }, cells));
         };
         draw();
@@ -944,18 +944,19 @@
           /* someone who had passed out comes back when the earlier year is made current again */
           if (x.active === false && before.has(x.id) && !before.get(x.id)) patch.active = true;
           if (!Object.keys(patch).length) continue;
-          if (x.roll_no) { rolls.push({ id: x.id, roll: Number(x.roll_no) }); patch.roll_no = null; }
+          rolls.push({ id: x.id, roll: Number(x.roll_no) || 0 });
+          patch.roll_no = null;
           await DB.update('students', x.id, patch, { quiet: true });
           moved++;
         } else if (x.active !== false) { await DB.update('students', x.id, { active: false, disabled_on: target.start_date }, { quiet: true }); moved++; }
       }
-      /* the same number where it is free in the new class, else the next one */
-      rolls.sort((a, b) => a.roll - b.roll);
+      /* the same number where it is free in the new class, else the next one; those who had none come last */
+      rolls.sort((a, b) => (a.roll || 1e6) - (b.roll || 1e6));
       const late = [];
       const give = async (r, roll) => { await DB.update('students', r.id, { roll_no: roll }, { quiet: true }); };
       for (const r of rolls) {
         const x = DB.get('students', r.id);
-        if (x.active === false || C.rollTaken(DB.all('students'), Object.assign({}, x, { roll_no: r.roll }))) late.push(r);
+        if (x.active === false || !r.roll || C.rollTaken(DB.all('students'), Object.assign({}, x, { roll_no: r.roll }))) late.push(r);
         else await give(r, r.roll);
       }
       for (const r of late) {

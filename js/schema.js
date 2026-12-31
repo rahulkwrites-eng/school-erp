@@ -13,7 +13,7 @@
   const def = (name, d) => { d.name = name; E[name] = d; ORDER.push(name); };
 
   const OPT = {
-    board: ['CBSE', 'ICSE', 'State', 'other'],
+    board: ['CBSE', 'ICSE', 'NIOS', 'IB', 'Cambridge', 'State', 'other'],
     gender: ['male', 'female', 'other'],
     relation: ['father', 'mother', 'guardian'],
     livesWith: ['both', 'mother', 'father', 'guardian'],
@@ -60,6 +60,8 @@
       F('logo', 'image'),
       F('photo', 'image', { l: 'schoolPhoto' }),
       F('board', 'select', { opts: OPT.board }),
+      /* which state board, or which other one */
+      F('board_name', 'text', { l: 'boardName', max: 60, showIf: ['board', v => v === 'State' || v === 'other'] }),
       F('udise', 'udise'),
       F('affiliation', 'code', { l: 'affiliation' }),
       F('principal', 'name'),
@@ -210,6 +212,9 @@
       F('family_id', 'text', { l: 'siblings', hidden: 1 }),
       F('adm_no', 'code', { l: 'admNo', r: 1, u: 1, max: 12 }),
       F('roll_no', 'int', { l: 'rollNo', min: 1, max: 999 }),
+      /* given by the school board: registration from class 9, a board roll number in 10 and 12 */
+      F('board_reg_no', 'code', { l: 'boardRegNo', max: 20, u: 1 }),
+      F('board_roll_no', 'code', { l: 'boardRollNo', max: 20 }),
       /* soft: the screens ask for it; records made before stay as they are in the database */
       F('gender', 'select', { opts: OPT.gender, r: 1, soft: 1 }),
       F('dob', 'date', { past: 1, r: 1, soft: 1, age: [2, 25] }),
@@ -845,7 +850,7 @@
 
   /* What a family may ask to have changed. The rest (class, roll number, fees, bus, who is whose parent)
      is the school's to write. The database holds to the same lists (tools/make-sql.mjs). */
-  const SCHOOLS_OWN = ['section_id', 'guardian_id', 'father_id', 'mother_id', 'local_guardian_id', 'family_id', 'adm_no', 'roll_no',
+  const SCHOOLS_OWN = ['section_id', 'guardian_id', 'father_id', 'mother_id', 'local_guardian_id', 'family_id', 'adm_no', 'roll_no', 'board_reg_no', 'board_roll_no',
     'route_id', 'disabled_on', 'staff_parent_id', 'join_date', 'opening_due', 'consent_date', 'rte'];
   const ASKABLE = {
     students: E.students.fields.map(f => f.n).filter(n => !SCHOOLS_OWN.includes(n)),

@@ -15,7 +15,8 @@ create table if not exists public."school" (
   "logo_emoji" text check (char_length("logo_emoji") <= 4),
   "logo" text check ("logo" like 'data:image/%' and char_length("logo") < 1500000),
   "photo" text check ("photo" like 'data:image/%' and char_length("photo") < 1500000),
-  "board" text check ("board" in ('CBSE', 'ICSE', 'State', 'other')),
+  "board" text check ("board" in ('CBSE', 'ICSE', 'NIOS', 'IB', 'Cambridge', 'State', 'other')),
+  "board_name" text check (char_length("board_name") <= 60),
   "udise" text check ("udise" ~ '^[0-9]{11}$'),
   "affiliation" text check ("affiliation" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("affiliation") <= 20),
   "principal" text check (char_length("principal") between 2 and 60 and "principal" !~ '[0-9<>@#$%^&*=+|~;:?!_]'),
@@ -37,7 +38,9 @@ alter table public."school" add column if not exists "fee_due_day" integer check
 alter table public."school" add column if not exists "late_fee" numeric(12,2) check ("late_fee" between 0 and 10000);
 alter table public."school" add column if not exists "late_fee_from" text check ("late_fee_from" ~ '^[0-9]{4}-[0-9]{2}$');
 alter table public."school" add column if not exists "upi_id" text check ("upi_id" ~ '^[A-Za-z0-9._-]{2,40}@[A-Za-z]{2,20}$');
+alter table public."school" add column if not exists "board_name" text check (char_length("board_name") <= 60);
 create unique index if not exists "school_code_key" on public."school" (lower("code"));
+alter table public."school" drop constraint if exists school_board_check, add constraint school_board_check check ("board" in ('CBSE', 'ICSE', 'NIOS', 'IB', 'Cambridge', 'State', 'other'));
 
 create table if not exists public."sessions" (
   "id" text primary key default gen_random_uuid()::text,
@@ -260,6 +263,8 @@ create table if not exists public."students" (
   "family_id" text check (char_length("family_id") <= 100),
   "adm_no" text not null check ("adm_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("adm_no") <= 12),
   "roll_no" integer check ("roll_no" between 1 and 999),
+  "board_reg_no" text check ("board_reg_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("board_reg_no") <= 20),
+  "board_roll_no" text check ("board_roll_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("board_roll_no") <= 20),
   "gender" text check ("gender" in ('male', 'female', 'other')),
   "dob" date,
   "mobile" text check ("mobile" ~ '^[6-9][0-9]{9}$'),
@@ -339,6 +344,8 @@ alter table public."students" add column if not exists "prev_tc_no" text check (
 alter table public."students" add column if not exists "prev_tc_date" date;
 alter table public."students" add column if not exists "consent" boolean default false;
 alter table public."students" add column if not exists "consent_date" date;
+alter table public."students" add column if not exists "board_reg_no" text check ("board_reg_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("board_reg_no") <= 20);
+alter table public."students" add column if not exists "board_roll_no" text check ("board_roll_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("board_roll_no") <= 20);
 
 create table if not exists public."enrolments" (
   "id" text primary key default gen_random_uuid()::text,
@@ -1780,6 +1787,26 @@ begin
        and s.roll_no = new.roll_no and s.active and s.id <> new.id) then
     new.roll_no := null;
   end if;
+  if new.board_roll_no is not null and coalesce(new.active, true) and not coalesce(old.active, true)
+     and exists (select 1 from public.students s where s.school_id = new.school_id and lower(s.board_roll_no) = lower(new.board_roll_no)
+       and s.active and s.id <> new.id) then
+    new.board_roll_no := null;
+  end if;
+  return new;
+end $$;
+
+-- admission and roll numbers: not the office's to change
+create or replace function app.guard_numbers() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or coalesce(current_setting('app.renumber', true), '') = 'on'
+     or coalesce(app.my_role(), '') in ('super_admin', 'admin') then
+    return new;
+  end if;
+  if new.adm_no is distinct from old.adm_no
+     or (new.roll_no is distinct from old.roll_no and new.roll_no is not null and old.roll_no is not null
+       and new.section_id is not distinct from old.section_id and (coalesce(old.active, true) or not coalesce(new.active, true))) then
+    raise exception 'Only an admin or the class teacher changes these numbers.' using errcode = '42501';
+  end if;
   return new;
 end $$;
 
@@ -1960,6 +1987,7 @@ create or replace function app.write_log() returns trigger language plpgsql secu
 declare who text; j jsonb; was jsonb; diff jsonb;
 begin
   if auth.uid() is null then return null; end if; -- the server function writes its own entries
+  if coalesce(current_setting('app.renumber', true), '') = 'on' then return null; end if; -- and so does set_numbers
   select p.username into who from public.profiles p where p.id = auth.uid();
   if tg_op = 'DELETE' then j := to_jsonb(old); else j := to_jsonb(new); end if;
   if tg_op = 'UPDATE' then
@@ -2120,6 +2148,8 @@ drop trigger if exists erp_stamp on public."students";
 create trigger erp_stamp before insert or update on public."students" for each row execute function app.stamp();
 drop trigger if exists erp_roll on public."students";
 create trigger erp_roll before update on public."students" for each row execute function app.free_roll();
+drop trigger if exists erp_numbers on public."students";
+create trigger erp_numbers before update on public."students" for each row execute function app.guard_numbers();
 drop trigger if exists erp_off on public."students";
 create trigger erp_off before update on public."students" for each row execute function app.mark_off();
 drop trigger if exists erp_log on public."students";
@@ -2334,7 +2364,7 @@ begin
     execute format('drop index if exists public.%I', f.t || '_' || f.c || '_idx');
     execute format('create index if not exists %I on public.%I (%I, school_id)', f.t || '_' || f.c || '_sidx', f.t, f.c);
   end loop;
-  for f in select * from (values ('sessions','name',true),('classes','name',true),('departments','name',true),('designations','name',true),('subjects','name',true),('periods','name',true),('exam_types','name',true),('grades','name',true),('fee_heads','name',true),('expense_heads','name',true),('leave_types','name',true),('staff','emp_code',true),('staff','mobile',false),('vehicles','number',true),('routes','name',true),('students','adm_no',true),('students','pen',false),('students','apaar',false),('rooms','name',true),('items','name',true),('payments','receipt_no',true),('certificates','number',true)) v(t, c, low) loop
+  for f in select * from (values ('sessions','name',true),('classes','name',true),('departments','name',true),('designations','name',true),('subjects','name',true),('periods','name',true),('exam_types','name',true),('grades','name',true),('fee_heads','name',true),('expense_heads','name',true),('leave_types','name',true),('staff','emp_code',true),('staff','mobile',false),('vehicles','number',true),('routes','name',true),('students','adm_no',true),('students','board_reg_no',true),('students','pen',false),('students','apaar',false),('rooms','name',true),('items','name',true),('payments','receipt_no',true),('certificates','number',true)) v(t, c, low) loop
     execute format('drop index if exists public.%I', f.t || '_' || f.c || '_key');
     execute format('create unique index if not exists %I on public.%I (school_id, %s)', f.t || '_' || f.c || '_school_key', f.t,
       case when f.low then format('lower(%I)', f.c) else format('%I', f.c) end);
@@ -2411,6 +2441,7 @@ do $$ begin
 exception when unique_violation then
   raise warning 'Two children of one section have the same roll number: correct them, then run this file again.';
 end $$;
+create unique index if not exists "students_board_roll_key" on public."students" (school_id, lower("board_roll_no")) where "board_roll_no" is not null and "active";
 
 -- names of teachers for parents and children, without their private details
 create or replace view public."staff_names" as
@@ -2447,6 +2478,8 @@ create view public."student_basic" as
     "family_id",
     "adm_no",
     "roll_no",
+    "board_reg_no",
+    "board_roll_no",
     "gender",
     "dob",
     "mobile",
@@ -2524,7 +2557,7 @@ create view public."guardian_basic" as
 create or replace function public.desk_save(p_table text, p_id text, p_patch jsonb) returns integer language plpgsql security definer set search_path = '' as $$
 declare keys text[]; cols text; n integer := 0;
 begin
-  keys := case p_table when 'students' then array['name', 'section_id', 'guardian_id', 'father_id', 'mother_id', 'local_guardian_id', 'family_id', 'adm_no', 'roll_no', 'gender', 'dob', 'mobile', 'email', 'blood', 'route_id', 'birth_place', 'mother_tongue', 'nationality', 'rte', 'height_cm', 'weight_kg', 'health_alert', 'prev_school', 'prev_class', 'prev_tc_no', 'prev_tc_date', 'lives_with', 'emergency_name', 'emergency_relation', 'emergency_mobile', 'pickup', 'staff_parent_id', 'join_date', 'opening_due', 'consent', 'consent_date', 'photo', 'active'] when 'guardians' then array['name', 'relation', 'kinship', 'mobile', 'mobile2', 'email', 'qualification', 'occupation', 'job_title', 'office_phone', 'photo', 'active'] end;
+  keys := case p_table when 'students' then array['name', 'section_id', 'guardian_id', 'father_id', 'mother_id', 'local_guardian_id', 'family_id', 'adm_no', 'roll_no', 'board_reg_no', 'board_roll_no', 'gender', 'dob', 'mobile', 'email', 'blood', 'route_id', 'birth_place', 'mother_tongue', 'nationality', 'rte', 'height_cm', 'weight_kg', 'health_alert', 'prev_school', 'prev_class', 'prev_tc_no', 'prev_tc_date', 'lives_with', 'emergency_name', 'emergency_relation', 'emergency_mobile', 'pickup', 'staff_parent_id', 'join_date', 'opening_due', 'consent', 'consent_date', 'photo', 'active'] when 'guardians' then array['name', 'relation', 'kinship', 'mobile', 'mobile2', 'email', 'qualification', 'occupation', 'job_title', 'office_phone', 'photo', 'active'] end;
   if coalesce(app.my_role(), '') <> 'staff' or keys is null then
     raise exception 'Not allowed.' using errcode = '42501';
   end if;
@@ -2652,6 +2685,57 @@ create or replace function public.password_changed() returns void language sql s
 $$;
 revoke all on function public.password_changed() from public, anon;
 grant execute on function public.password_changed() to authenticated;
+
+create or replace function public.set_numbers(p_rows jsonb) returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  who text := app.my_role(); ids text[]; school text; was jsonb; me text; n integer := 0;
+begin
+  if coalesce(who, '') not in ('super_admin', 'admin', 'teacher') or jsonb_typeof(p_rows) is distinct from 'array' then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  select array_agg(e ->> 'id') into ids from jsonb_array_elements(p_rows) as e;
+  if ids is null or cardinality(ids) > 500 or cardinality(ids) <> (select count(distinct x) from unnest(ids) as x) then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  -- every child is on record, all of one school: the caller's own, except for the owner of many
+  select min(s.school_id) into school from public.students s where s.id = any(ids);
+  if (select count(*) from public.students s where s.id = any(ids) and s.school_id = school) <> cardinality(ids)
+     or (who <> 'super_admin' and school is distinct from app.my_school()) then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  if who = 'teacher' and exists (select 1 from unnest(ids) as x where x not in (select app.class_students())) then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  -- the old numbers, for the diary
+  select jsonb_object_agg(s.id, jsonb_build_object('adm_no', s.adm_no, 'roll_no', s.roll_no, 'board_reg_no', s.board_reg_no, 'board_roll_no', s.board_roll_no))
+    into was from public.students s where s.id = any(ids);
+  perform set_config('app.renumber', 'on', true);
+  update public.students s set
+    adm_no = case when e ? 'adm_no' and trim(e ->> 'adm_no') is distinct from s.adm_no then 'T' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 11) else s.adm_no end,
+    roll_no = case when e ? 'roll_no' then null else s.roll_no end,
+    board_reg_no = case when e ? 'board_reg_no' then null else s.board_reg_no end,
+    board_roll_no = case when e ? 'board_roll_no' then null else s.board_roll_no end
+  from jsonb_array_elements(p_rows) as e where s.id = e ->> 'id';
+  update public.students s set
+    adm_no = case when e ? 'adm_no' then trim(e ->> 'adm_no') else s.adm_no end,
+    roll_no = case when e ? 'roll_no' then nullif(trim(e ->> 'roll_no'), '')::integer else s.roll_no end,
+    board_reg_no = case when e ? 'board_reg_no' then nullif(trim(e ->> 'board_reg_no'), '') else s.board_reg_no end,
+    board_roll_no = case when e ? 'board_roll_no' then nullif(trim(e ->> 'board_roll_no'), '') else s.board_roll_no end
+  from jsonb_array_elements(p_rows) as e where s.id = e ->> 'id';
+  select p.username into me from public.profiles p where p.id = auth.uid();
+  insert into public.audit_log (by_user, action, entity, record_id, school_id, changes)
+  select coalesce(me, ''), 'update', 'students', s.id, s.school_id, d.diff
+    from public.students s cross join lateral (
+      select jsonb_object_agg(k, jsonb_build_array(was -> s.id -> k, to_jsonb(s) -> k)) as diff
+        from unnest(array['adm_no', 'roll_no', 'board_reg_no', 'board_roll_no']) as k
+        where (was -> s.id -> k) is distinct from (to_jsonb(s) -> k)) as d
+    where s.id = any(ids) and d.diff is not null;
+  get diagnostics n = row_count;
+  perform set_config('app.renumber', '', true);
+  return n;
+end $$;
+revoke all on function public.set_numbers(jsonb) from public, anon;
+grant execute on function public.set_numbers(jsonb) to authenticated;
 
 -- access for the API: signed-in people go through the row rules above; visitors get nothing but school_public()
 grant usage on schema public to anon, authenticated, service_role;

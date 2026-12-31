@@ -21,6 +21,16 @@
     students.some(x => x.id !== rec.id && x.active !== false && x.section_id === rec.section_id && Number(x.roll_no) === Number(rec.roll_no));
   /* the number after the highest one in the section */
   const nextRoll = (students, sectionId) => students.reduce((n, x) => (x.section_id === sectionId && x.active !== false ? Math.max(n, Number(x.roll_no) || 0) : n), 0) + 1;
+  /* the next admission number: one more than the highest number written in figures (the first is 101) */
+  const nextAdm = students => String(students.reduce((n, x) => Math.max(n, Number(x.adm_no) || 0), 100) + 1);
+  /* a board roll number belongs to one child among those on the rolls */
+  const boardRollTaken = (students, rec) => !!rec.board_roll_no && rec.active !== false &&
+    students.some(x => x.id !== rec.id && x.active !== false && String(x.board_roll_no || '').toLowerCase() === String(rec.board_roll_no).toLowerCase());
+  /* the section of a class with the fewest children; `sections` come in the order they are listed */
+  const roomiest = (sections, students) => {
+    const count = id => students.reduce((n, x) => (x.section_id === id && x.active !== false ? n + 1 : n), 0);
+    return sections.reduce((best, s) => (!best || count(s.id) < count(best.id) ? s : best), null);
+  };
 
   /* The class a child was in that year: written down when they were moved up; otherwise the one they are in. */
   function classIn(x, session) {
@@ -177,14 +187,20 @@
     [/^(play|playgroup|playschool|pg|prenursery)$/, 2, 3], [/^(nursery|nur|balvatika1|bv1)$/, 3, 4],
     [/^(lkg|kg1|jrkg|juniorkg|lowerkg|balvatika2|bv2)$/, 4, 5], [/^(ukg|kg2|srkg|seniorkg|upperkg|prep|preparatory|balvatika3|bv3)$/, 5, 6], [/^kg$/, 4, 6]
   ];
-  function ageBand(className, year) {
-    const words = String(className || '').toLowerCase().replace(/^\s*(class|standard|std|grade)\b[\s.\-_]*/, '').split(/[^a-z0-9]+/).filter(Boolean);
-    const whole = words.join('');
-    const early = PRE.find(([re]) => re.test(whole));
-    if (early) return { min: early[1], max: early[2] };
-    const first = words[0] || '';
+  const classWords = name => String(name || '').toLowerCase().replace(/^\s*(class|standard|std|grade)\b[\s.\-_]*/, '').split(/[^a-z0-9]+/).filter(Boolean);
+  /* 1 to 12 for a class named by its number ("IX", "Class 9", "9th"); 0 for any other */
+  function classNumber(name) {
+    const first = classWords(name)[0] || '';
     const n = ROMANS[first] || (/^\d{1,2}(st|nd|rd|th)?$/.test(first) ? parseInt(first, 10) : 0);
-    if (!(n >= 1 && n <= 12)) return null;
+    return n >= 1 && n <= 12 ? n : 0;
+  }
+  /* what a school board gives the children of this class */
+  const boardNumbers = name => { const n = classNumber(name); return { reg: n >= 9, roll: n === 10 || n === 12 }; };
+  function ageBand(className, year) {
+    const early = PRE.find(([re]) => re.test(classWords(className).join('')));
+    if (early) return { min: early[1], max: early[2] };
+    const n = classNumber(className);
+    if (!n) return null;
     const min = n + (n <= year - 2021 ? 5 : 4);
     return { min, max: n <= 10 ? min + 2 : null };
   }
@@ -210,5 +226,5 @@
     };
   }
 
-  g.Calc = { months, ratesFor, ledger, teaches, attendance, grade, result, PARENT_LINKS, parentIds, isParentOf, rollTaken, nextRoll, requestMarks, ageBand, ageCheck, startYear };
+  g.Calc = { months, ratesFor, ledger, teaches, attendance, grade, result, PARENT_LINKS, parentIds, isParentOf, rollTaken, nextRoll, nextAdm, boardRollTaken, roomiest, requestMarks, classNumber, boardNumbers, ageBand, ageCheck, startYear };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

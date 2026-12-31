@@ -113,15 +113,17 @@
       if (a.run) { const keep = await a.run(e); if (keep === false) return; }
       close();
     }, a.kind || 'soft', a.id ? { id: a.id } : null));
+    /* closing by hand (the cross, or Escape) can be asked about first: o.guard says whether to go on */
+    const dismiss = async () => { if (!o.guard || await o.guard()) close(); };
     const box = h('div', { class: 'dialog ' + (o.wide ? 'wide ' : '') + (o.fun ? 'fun ' + o.fun : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': id, tabIndex: -1 },
-      o.noX ? null : ibtn('✖️', t('close'), () => { beep('click'); close(); }, 'x'),
+      o.noX ? null : ibtn('✖️', t('close'), () => { beep('click'); dismiss(); }, 'x'),
       o.icon ? h('div', { class: 'bigicon', 'aria-hidden': 'true' }, o.icon) : null,
       o.title ? h('h2', { id }, o.title) : null,
       o.body || null,
       actions.length ? h('div', { class: 'actions' }, actions) : null);
     const shade = h('div', { class: 'shade' }, box);
     shade.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && !o.noX) { e.stopPropagation(); close(); }
+      if (e.key === 'Escape' && !o.noX) { e.stopPropagation(); dismiss(); }
       if (e.key === 'Tab') {
         const f = [...box.querySelectorAll('button,input,select,textarea,a[href],[tabindex="0"]')].filter(x => !x.disabled && x.offsetParent !== null);
         if (!f.length) return;
@@ -198,7 +200,7 @@
   function optionLabel(f, v) {
     if (f.n === 'day') return g.I18N.weekday(Number(v));
     if (f.opts === S.OPT.blood || f.opts === S.OPT.category) return v;
-    if (v === 'CBSE' || v === 'ICSE') return v;
+    if (f.opts === S.OPT.board && v !== 'State' && v !== 'other') return v; /* a board's own name */
     return t('o_' + v);
   }
   const fieldLabel = f => t(f.l || f.n.replace(/_id$/, ''));
@@ -387,7 +389,10 @@
 
       if (f.type === 'ref') {
         const list = (o.refList && o.refList(f) || DB.all(f.ref)).filter(r => ((o.open ? o.open(f, r) : r.active !== false) || r.id === start) && (!f.filter || Object.keys(f.filter).every(k => r[k] === f.filter[k])) && (!o.scope || o.scope(f.ref, r)));
-        const options = list.map(r => [r.id, ((o.refText && o.refText(f, r)) || title(f.ref, r)) + (r.active === false ? ' 🚫' : '')]).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
+        /* by name, or in the field's own order (classes: LKG, UKG, 1, 2 …) */
+        const rank = new Map(list.map(r => [r.id, f.order ? f.order(r) : 0]));
+        const options = list.map(r => [r.id, ((o.refText && o.refText(f, r)) || title(f.ref, r)) + (r.active === false ? ' 🚫' : '')]).sort((a, b) => rank.get(a[0]) - rank.get(b[0]) || a[1].localeCompare(b[1], undefined, { numeric: true }));
+        it.options = options;
         it.input = h('select', { id }, h('option', { value: '' }, ''), options.map(([v, l]) => h('option', { value: v }, l)));
         it.input.value = start;
       } else if (f.type === 'select') {
@@ -476,6 +481,7 @@
         const lockedNow = !o.free && locked && !(v && !bad);
         it.input.disabled = lockedNow || !!it.fixed;
         it.wrap.classList.toggle('locked', lockedNow);
+        it.wrap.classList.toggle('held', !!it.fixed && !lockedNow);
         it.wrap.classList.toggle('filled', v !== '' && v !== false);
         const showBad = bad && (it.touched || (v && it.f.type !== 'image'));
         /* a box with a mistake is never left shut away inside a part */
@@ -539,6 +545,15 @@
     api.hold = (n, on) => {
       const it = items.find(x => x.f.n === n);
       if (it && !it.fixed !== !on) { it.fixed = !!on; refresh(); }
+    };
+    /* keep only the choices that pass, like the sections of the class picked */
+    api.narrow = (n, keep) => {
+      const it = items.find(x => x.f.n === n);
+      if (!it || !it.options) return;
+      const had = it.input.value;
+      clear(it.input).append(h('option', { value: '' }, ''), ...it.options.filter(([v]) => keep(v)).map(([v, l]) => h('option', { value: v }, l)));
+      it.input.value = had && keep(had) ? had : '';
+      refresh();
     };
     /* a box that has to be filled from now on, or no longer */
     api.need = (n, on) => {

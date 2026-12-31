@@ -40,11 +40,14 @@ const NEW_COLUMNS = [['school', 'code'], ['marks', 'session_id'], ['marks', 'sec
   ...['father_id', 'mother_id', 'local_guardian_id', 'family_id', 'lives_with', 'emergency_name', 'emergency_relation', 'emergency_mobile', 'pickup', 'staff_parent_id'].map(n => ['students', n]),
   ...['email', 'religion', 'perm_address', 'perm_pincode', 'birth_place', 'mother_tongue', 'nationality', 'aadhaar_name', 'rte', 'bpl', 'cwsn', 'height_cm', 'weight_kg',
     'health_alert', 'medical_history', 'prev_school', 'prev_class', 'prev_tc_no', 'prev_tc_date', 'consent', 'consent_date'].map(n => ['students', n]),
-  ['staff', 'pan'], ['documents', 'guardian_id'], ['documents', 'staff_id']];
+  ['staff', 'pan'], ['documents', 'guardian_id'], ['documents', 'staff_id'],
+  ['school', 'board_name'], ['students', 'board_reg_no'], ['students', 'board_roll_no']];
 /* one parent (mobile may be left out), but never the same relation twice on one number */
 const PER_SCHOOL = TENANT.flatMap(t => (S.E[t].perSchool || []).map(g => [t, g]));
 /* what an older database still has too strict, and what it lacks besides columns */
 const LATER = {
+  /* more school boards than there were */
+  school: [`alter table public."school" drop constraint if exists school_board_check, add constraint school_board_check check ("board" in (${S.E.school.fields.find(f => f.n === 'board').opts.map(lit).join(', ')}));`],
   guardians: [`alter table public."guardians" alter column "mobile" drop not null;`],
   /* a paper belongs to a child, a parent or a member of staff: exactly one */
   documents: [`alter table public."documents" alter column "student_id" drop not null;`,
@@ -86,6 +89,7 @@ function column(t, f) {
   return parts.join(' ') + checks.map(x => ` check (${x})`).join('');
 }
 const addColumn = (t, n) => `alter table public.${q(t)} add column if not exists ${column(t, S.E[t].fields.find(f => f.n === n))};`;
+const BOARD_ROLL_INDEX = `create unique index if not exists "students_board_roll_key" on public."students" (school_id, lower("board_roll_no")) where "board_roll_no" is not null and "active";`;
 const CODE_INDEX = `create unique index if not exists "school_code_key" on public."school" (lower("code"));`;
 const PROFILE_SCHOOL = `alter table public."profiles" add column if not exists "school_id" text references public."school"(id) on delete restrict;`;
 const LOG_SCHOOL = `alter table public."audit_log" add column if not exists "school_id" text;`;
@@ -174,6 +178,23 @@ end $$;`,
      and exists (select 1 from public.students s where s.school_id = new.school_id and s.section_id = new.section_id
        and s.roll_no = new.roll_no and s.active and s.id <> new.id) then
     new.roll_no := null;
+  end if;
+  if new.board_roll_no is not null and coalesce(new.active, true) and not coalesce(old.active, true)
+     and exists (select 1 from public.students s where s.school_id = new.school_id and lower(s.board_roll_no) = lower(new.board_roll_no)
+       and s.active and s.id <> new.id) then
+    new.board_roll_no := null;
+  end if;
+  return new;`),
+  /* admission and roll numbers are given by the app; an admin or the class teacher changes them (set_numbers).
+     The office may fill an empty roll number and move a child to another section, not renumber. */
+  guard_numbers: trigger('guard_numbers', `  if auth.uid() is null or coalesce(current_setting('app.renumber', true), '') = 'on'
+     or coalesce(app.my_role(), '') in ('super_admin', 'admin') then
+    return new;
+  end if;
+  if new.adm_no is distinct from old.adm_no
+     or (new.roll_no is distinct from old.roll_no and new.roll_no is not null and old.roll_no is not null
+       and new.section_id is not distinct from old.section_id and (coalesce(old.active, true) or not coalesce(new.active, true))) then
+    raise exception 'Only an admin or the class teacher changes these numbers.' using errcode = '42501';
   end if;
   return new;`),
   stamp: trigger('stamp', `  if auth.uid() is not null then
@@ -316,6 +337,7 @@ end $$;`,
   on conflict (id) do nothing;
   return new;`, 'base text; uname text; n int := 0; phone text; wanted text; who text; school text;'),
   write_log: trigger('write_log', `  if auth.uid() is null then return null; end if; -- the server function writes its own entries
+  if coalesce(current_setting('app.renumber', true), '') = 'on' then return null; end if; -- and so does set_numbers
   select p.username into who from public.profiles p where p.id = auth.uid();
   if tg_op = 'DELETE' then j := to_jsonb(old); else j := to_jsonb(new); end if;
   if tg_op = 'UPDATE' then
@@ -725,6 +747,60 @@ end $$;
 revoke all on function public.decide_request(text, boolean, text) from public, anon;
 grant execute on function public.decide_request(text, boolean, text) to authenticated;`;
 
+/* Admission, roll and board numbers of several children written together, so that two can change places.
+   For an admin, or the class teacher of every one of those children. The old numbers are let go first,
+   then the new ones written; a number used twice stops the whole lot. */
+const SET_NUMBERS = `create or replace function public.set_numbers(p_rows jsonb) returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  who text := app.my_role(); ids text[]; school text; was jsonb; me text; n integer := 0;
+begin
+  if coalesce(who, '') not in ('super_admin', 'admin', 'teacher') or jsonb_typeof(p_rows) is distinct from 'array' then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  select array_agg(e ->> 'id') into ids from jsonb_array_elements(p_rows) as e;
+  if ids is null or cardinality(ids) > 500 or cardinality(ids) <> (select count(distinct x) from unnest(ids) as x) then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  -- every child is on record, all of one school: the caller's own, except for the owner of many
+  select min(s.school_id) into school from public.students s where s.id = any(ids);
+  if (select count(*) from public.students s where s.id = any(ids) and s.school_id = school) <> cardinality(ids)
+     or (who <> 'super_admin' and school is distinct from app.my_school()) then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  if who = 'teacher' and exists (select 1 from unnest(ids) as x where x not in (select app.class_students())) then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  -- the old numbers, for the diary
+  select jsonb_object_agg(s.id, jsonb_build_object('adm_no', s.adm_no, 'roll_no', s.roll_no, 'board_reg_no', s.board_reg_no, 'board_roll_no', s.board_roll_no))
+    into was from public.students s where s.id = any(ids);
+  perform set_config('app.renumber', 'on', true);
+  update public.students s set
+    adm_no = case when e ? 'adm_no' and trim(e ->> 'adm_no') is distinct from s.adm_no then 'T' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 11) else s.adm_no end,
+    roll_no = case when e ? 'roll_no' then null else s.roll_no end,
+    board_reg_no = case when e ? 'board_reg_no' then null else s.board_reg_no end,
+    board_roll_no = case when e ? 'board_roll_no' then null else s.board_roll_no end
+  from jsonb_array_elements(p_rows) as e where s.id = e ->> 'id';
+  update public.students s set
+    adm_no = case when e ? 'adm_no' then trim(e ->> 'adm_no') else s.adm_no end,
+    roll_no = case when e ? 'roll_no' then nullif(trim(e ->> 'roll_no'), '')::integer else s.roll_no end,
+    board_reg_no = case when e ? 'board_reg_no' then nullif(trim(e ->> 'board_reg_no'), '') else s.board_reg_no end,
+    board_roll_no = case when e ? 'board_roll_no' then nullif(trim(e ->> 'board_roll_no'), '') else s.board_roll_no end
+  from jsonb_array_elements(p_rows) as e where s.id = e ->> 'id';
+  select p.username into me from public.profiles p where p.id = auth.uid();
+  insert into public.audit_log (by_user, action, entity, record_id, school_id, changes)
+  select coalesce(me, ''), 'update', 'students', s.id, s.school_id, d.diff
+    from public.students s cross join lateral (
+      select jsonb_object_agg(k, jsonb_build_array(was -> s.id -> k, to_jsonb(s) -> k)) as diff
+        from unnest(array['adm_no', 'roll_no', 'board_reg_no', 'board_roll_no']) as k
+        where (was -> s.id -> k) is distinct from (to_jsonb(s) -> k)) as d
+    where s.id = any(ids) and d.diff is not null;
+  get diagnostics n = row_count;
+  perform set_config('app.renumber', '', true);
+  return n;
+end $$;
+revoke all on function public.set_numbers(jsonb) from public, anon;
+grant execute on function public.set_numbers(jsonb) to authenticated;`;
+
 /* the driver's bus: the children on it and whom to call, nothing else */
 const MY_BUS = `create or replace function public.my_bus() returns json language sql stable security definer set search_path = '' as $$
   select coalesce(json_agg(json_build_object('id', v.id, 'number', v.number, 'routes', (
@@ -995,6 +1071,9 @@ ${fn.mark_off}
 -- roll numbers: one per child in a section
 ${fn.free_roll}
 
+-- admission and roll numbers: not the office's to change
+${fn.guard_numbers}
+
 -- receipts: the money facts never change; a wrong receipt is cancelled, not edited
 ${fn.lock_receipt}
 
@@ -1034,6 +1113,7 @@ for (const t of ORDER.concat(['profiles'])) {
   if (t !== 'profiles') trig('erp_stamp', 'before insert or update', 'stamp');
   if (t === 'payments') trig('erp_lock', 'before update', 'lock_receipt');
   if (t === 'students') trig('erp_roll', 'before update', 'free_roll');
+  if (t === 'students') trig('erp_numbers', 'before update', 'guard_numbers');
   if (S.E[t] && S.E[t].fields.some(f => f.n === 'disabled_on')) trig('erp_off', 'before update', 'mark_off');
   if (t === 'leaves') trig('erp_guard', 'before insert or update', 'guard_leave');
   if (t === 'requests') trig('erp_guard', 'before insert', 'guard_request');
@@ -1056,6 +1136,7 @@ do $$ begin
 exception when unique_violation then
   raise warning 'Two children of one section have the same roll number: correct them, then run this file again.';
 end $$;
+${BOARD_ROLL_INDEX}
 `);
 
 const ours = ORDER.concat(['profiles', 'audit_log', 'wa_inbox', 'wa_sessions', 'table_versions', 'staff_names', 'student_basic', 'guardian_basic']).map(t => 'public.' + q(t)).join(', ');
@@ -1070,6 +1151,8 @@ ${STAFF_CONTACTS}
 ${DECIDE}
 
 ${MY_BUS}
+
+${SET_NUMBERS}
 
 -- access for the API: signed-in people go through the row rules above; visitors get nothing but school_public()
 grant usage on schema public to anon, authenticated, service_role;
@@ -1095,7 +1178,24 @@ const migrate = [`-- Brings a school database made before "many schools" up to d
   LOGIN_SQL
 ].join('\n') + '\n';
 
+/* ================= supabase/migrate-numbers.sql ================= */
+/* from the database before admission, roll and board numbers were looked after, in one short file */
+const numbers = [`-- Admission, roll and board numbers: new columns, who may change them, and the other school boards.
+-- GENERATED by tools/make-sql.mjs. Safe to run again. A new database only needs schema.sql.`,
+  ...[['school', 'board_name'], ['students', 'board_reg_no'], ['students', 'board_roll_no']].map(([t, n]) => addColumn(t, n)),
+  ...LATER.school,
+  `create unique index if not exists "students_board_reg_no_school_key" on public."students" (school_id, lower("board_reg_no"));`,
+  BOARD_ROLL_INDEX, fn.write_log, fn.free_roll, fn.guard_numbers, LOCK_FUNCTIONS,
+  `drop trigger if exists erp_numbers on public."students";\ncreate trigger erp_numbers before update on public."students" for each row execute function app.guard_numbers();`,
+  basicView('students', `${role} in ('teacher', 'staff')`),
+  `revoke all on public."student_basic" from anon, authenticated;
+grant select, insert, update, delete on public."student_basic" to service_role;
+grant select on public."student_basic" to authenticated;`,
+  DESK, SET_NUMBERS
+].join('\n') + '\n';
+
 fs.mkdirSync(path.join(root, 'supabase'), { recursive: true });
+fs.writeFileSync(path.join(root, 'supabase/migrate-numbers.sql'), numbers);
 fs.writeFileSync(path.join(root, 'supabase/schema.sql'), out.join('\n'));
 fs.writeFileSync(path.join(root, 'supabase/migrate-multischool.sql'), migrate);
 fs.writeFileSync(path.join(root, 'supabase/migrate-logins.sql'), '-- Username sign-in, the 3-try lock and the school list. Safe to run again.\n-- GENERATED by tools/make-sql.mjs. A new database only needs schema.sql.\n' + LOGIN_SQL + '\n');

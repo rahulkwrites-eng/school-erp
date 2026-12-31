@@ -30,7 +30,7 @@
     const s = DB.school();
     return h('header', { class: 'letterhead' }, g.App.logo(s, 'small'), h('div', null, h('h2', null, s.name),
       h('p', null, [s.address, s.pincode, s.phone ? '☎ ' + s.phone : '', s.email].filter(Boolean).join(' · ')),
-      h('p', null, [s.board ? (s.board === 'State' || s.board === 'other' ? t('o_' + s.board) : s.board) : '', s.udise ? 'UDISE ' + s.udise : '', s.affiliation ? t('affiliation') + ' ' + s.affiliation : ''].filter(Boolean).join(' · '))));
+      h('p', null, [s.board ? (s.board === 'State' || s.board === 'other' ? s.board_name || t('o_' + s.board) : s.board) : '', s.udise ? 'UDISE ' + s.udise : '', s.affiliation ? t('affiliation') + ' ' + s.affiliation : ''].filter(Boolean).join(' · '))));
   }
 
   const SHEET_CSS = 'body{font:14px/1.45 system-ui,"Noto Sans",sans-serif;color:#1b1c2e;margin:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #889;padding:5px 8px;text-align:start}' +
@@ -332,7 +332,7 @@
     const day = d => Number(d.slice(8, 10)) + ' ' + g.I18N.weekdayShort(new Date(d + 'T00:00').getDay());
     const part = list => table([t('date'), t('status')], list.map(r => [day(r.date), t('o_' + r.status)]));
     const half = Math.ceil(rows.length / 2);
-    sheet(t('studentAttendance') + ' · ' + g.I18N.monthName(month), [kv([[t('name'), s.name], [t('class'), M().sectionName(s.section_id)], [t('o_P'), c.present], [t('o_A'), c.absent], [t('o_L'), c.leave], [t('percent'), c.percent + '%']]),
+    sheet(t('studentAttendance') + ' · ' + g.I18N.monthName(month), [kv([[t('name'), s.name], [t('class'), M().sectionName(s.section_id)], [t('o_P'), c.present], [t('o_A'), c.absent], [t('o_L'), c.leave], [t('o_H'), c.half], [t('percent'), c.percent + '%']]),
       h('div', { class: 'twocol' }, part(rows.slice(0, half)), rows.length > 1 ? part(rows.slice(half)) : null)]);
   }
 

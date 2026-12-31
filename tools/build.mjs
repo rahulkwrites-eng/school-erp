@@ -15,7 +15,7 @@ import { fileURLToPath } from 'url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const jsDir = path.join(root, 'js'), i18nDir = path.join(root, 'i18n');
 const LANGS = 13;
-const ORDER = ['config', 'schema', 'i18n-data', 'i18n', 'calc', 'store', 'remote', 'ui', 'photo', 'qr', 'doodles', 'auth', 'screens', 'modules', 'modules2', 'access', 'family', 'requests', 'setup', 'seed', 'demo', 'print', 'bulk', 'bot', 'app', 'start'];
+const ORDER = ['config', 'schema', 'i18n-data', 'i18n', 'calc', 'store', 'remote', 'ui', 'photo', 'qr', 'doodles', 'auth', 'screens', 'modules', 'modules2', 'access', 'family', 'numbers', 'requests', 'setup', 'seed', 'demo', 'print', 'bulk', 'bot', 'app', 'start'];
 const problems = [];
 const read = f => fs.readFileSync(f, 'utf8');
 
@@ -61,7 +61,7 @@ for (const [name, def] of Object.entries(S.E)) {
   for (const fld of def.fields) {
     if (!fld.hidden) need(fld.l || fld.n.replace(/_id$/, ''), name + '.' + fld.n);
     if (fld.type === 'select' && fld.opts !== S.OPT.blood && fld.opts !== S.OPT.category && fld.n !== 'day') {
-      for (const o of fld.opts) if (!['CBSE', 'ICSE'].includes(o)) need('o_' + o, name + '.' + fld.n);
+      for (const o of fld.opts) if (!['CBSE', 'ICSE', 'NIOS', 'IB', 'Cambridge'].includes(o)) need('o_' + o, name + '.' + fld.n);
     }
   }
 }

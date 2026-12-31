@@ -12,10 +12,11 @@
 
   /* ---------- which lists can be filled from a file, and in which column order ---------- */
   const COLS = {
-    students: ['adm_no', 'name', 'class', 'section', 'roll_no', 'gender', 'dob', 'parent_name', 'parent_mobile', 'relation', 'mother_name', 'mother_mobile',
+    /* a student sheet has no admission or roll number: the app gives them when the file is saved */
+    students: ['name', 'class', 'section', 'gender', 'dob', 'parent_name', 'parent_mobile', 'relation', 'mother_name', 'mother_mobile',
       'mobile', 'email', 'blood', 'category', 'religion', 'route_id', 'address', 'pincode', 'perm_address', 'perm_pincode', 'emergency_name', 'emergency_relation', 'emergency_mobile',
       'birth_place', 'mother_tongue', 'nationality', 'height_cm', 'weight_kg', 'health_alert', 'medical_history', 'prev_school', 'prev_class', 'prev_tc_no', 'prev_tc_date',
-      'rte', 'bpl', 'cwsn', 'aadhaar4', 'pen', 'apaar', 'join_date'],
+      'rte', 'bpl', 'cwsn', 'aadhaar4', 'pen', 'apaar', 'board_reg_no', 'board_roll_no', 'join_date'],
     guardians: ['name', 'relation', 'kinship', 'mobile', 'mobile2', 'email', 'qualification', 'occupation', 'job_title', 'income', 'office_address', 'office_phone', 'address', 'aadhaar4'],
     staff: ['emp_code', 'name', 'kind', 'mobile', 'designation_id', 'gender', 'dob', 'join_date', 'email', 'qualification', 'salary', 'address', 'aadhaar4'],
     subjects: ['name', 'max_marks'],
@@ -75,8 +76,9 @@
       const f = def.fields.find(x => x.n === key);
       let labelKey = extra || (f && (f.l || f.n.replace(/_id$/, ''))), required = !!(f && f.r && f.d === undefined);
       if (key === 'student_id') labelKey = 'admNo';
-      if (extra) required = ['class', 'section', 'parent_name', 'parent_mobile'].includes(key);
-      if (key === 'adm_no' || key === 'emp_code') required = false; /* given out by the app when left empty */
+      /* a child's section may be left empty: the class's emptiest one is taken */
+      if (extra) required = ['class', 'section', 'parent_name', 'parent_mobile'].includes(key) && !(entity === 'students' && key === 'section');
+      if (key === 'emp_code') required = false; /* given out by the app when left empty */
       const label = t(labelKey);
       const names = new Set([key, ...everyLang(labelKey), ...(ALSO[key] || [])].map(norm));
       return { key, f: extra ? null : f, label, required, names };
@@ -230,7 +232,7 @@
       return f.opts.includes(v) ? v : null;
     }
     if (f.opts === S.OPT.category) return { gen: 'GEN', general: 'GEN', obc: 'OBC', sc: 'SC', st: 'ST', ews: 'EWS' }[s.replace(/[^a-z]/g, '')] || null;
-    const direct = f.opts.find(o => String(o).toLowerCase() === s || (o === 'CBSE' || o === 'ICSE' ? false : everyLang('o_' + o).some(x => x.toLowerCase() === s)));
+    const direct = f.opts.find(o => String(o).toLowerCase() === s || (['CBSE', 'ICSE', 'NIOS', 'IB', 'Cambridge'].includes(o) ? false : everyLang('o_' + o).some(x => x.toLowerCase() === s)));
     if (direct) return direct;
     const alias = (ALIAS[f.n] || {})[s];
     return alias && f.opts.includes(alias) ? alias : null;
@@ -415,6 +417,13 @@
     }
     const seen = new Map(), unique = new Map(), newParents = new Map(), mums = new Map();
     const year = g.Calc.startYear(DB.current(), U.today());
+    /* how full each section is, counting the lines of this file that go into it */
+    const load = new Map();
+    if (entity === 'students') for (const s of DB.live('students')) load.set(s.section_id, (load.get(s.section_id) || 0) + 1);
+    const emptiest = list => list.slice().sort((a, b) => (load.get(a.id) || 0) - (load.get(b.id) || 0) || String(a.name).localeCompare(String(b.name)))[0] || null;
+    /* numbers typed into a student file are not taken over: said above the list */
+    const numberWords = new Set(['adm_no', 'roll_no', ...everyLang('admNo'), ...everyLang('rollNo'), ...ALSO.adm_no, ...ALSO.roll_no].map(norm));
+    const unused = entity === 'students' && rows[header.i].some(x => numberWords.has(norm(x)));
 
     const out = data.map(({ line, cells }) => {
       const raw = key => (has(key) ? cells[header.at[key]] || '' : '');
@@ -432,7 +441,7 @@
         const joined = !cls && !secText && classText.match(/^(.*?)[\s\-/]*([A-Za-z])$/);
         if (joined && look.classes.get(classKey(joined[1]))) { cls = look.classes.get(classKey(joined[1])); secText = joined[2]; }
         const inClass = cls ? look.sections.filter(s => s.class_id === cls.id) : [];
-        const section = inClass.find(s => norm(s.name) === norm(secText)) || (!secText && inClass.length === 1 ? inClass[0] : null);
+        const section = inClass.find(s => norm(s.name) === norm(secText)) || (!secText && (inClass.length === 1 ? inClass[0] : entity === 'students' ? emptiest(inClass) : null)) || null;
         if (!classText) bad(colOf('class'), t('errRequired'), true);
         else if (!cls) bad(colOf('class'), t('errNotFound', { value: iso(classText) }), true);
         else if (!section) bad(colOf('section'), secText ? t('errNotFound', { value: iso(secText) }) : t('errRequired'), true);
@@ -506,10 +515,10 @@
             if (unique.has(k)) { status = 'bad'; errors.push({ key: f.n, label: fieldLabel(f), message: t('bulkSameAs', { n: unique.get(k) }) }); }
             else unique.set(k, line);
           }
-          /* two rows of one file may not give two children of a section the same roll number */
-          if (entity === 'students' && values.roll_no && values.section_id) {
-            const k = 'roll|' + values.section_id + '|' + Number(values.roll_no);
-            if (unique.has(k)) { status = 'bad'; errors.push({ key: 'roll_no', label: fieldLabel(def.fields.find(x => x.n === 'roll_no')), message: t('bulkSameAs', { n: unique.get(k) }) }); }
+          /* two rows of one file may not give two children the same board roll number */
+          if (entity === 'students' && values.board_roll_no) {
+            const k = 'board_roll|' + String(values.board_roll_no).toLowerCase();
+            if (unique.has(k)) { status = 'bad'; errors.push({ key: 'board_roll_no', label: fieldLabel(def.fields.find(x => x.n === 'board_roll_no')), message: t('bulkSameAs', { n: unique.get(k) }) }); }
             else unique.set(k, line);
           }
           /* the birth date has to suit the class: a slip is refused, a little outside is let through and pointed out */
@@ -525,16 +534,24 @@
           }
         }
       }
+      if (entity === 'students' && status === 'ok') load.set(values.section_id, (load.get(values.section_id) || 0) + 1);
       return { line, cells, values, errors, notes, status, odd };
     });
-    return { entity, cols, header, rows: out, newParents: [...newParents.values()], parentKeys: [...newParents.keys()] };
+    return { entity, cols, header, unused, rows: out, newParents: [...newParents.values()], parentKeys: [...newParents.keys()] };
   }
 
-  /* numbers left empty are given out in order, above every number already used */
+  /* Admission numbers in the order of the file, above every number already used; roll numbers after the ones
+     in the section, in the order of the names. Staff IDs left empty are given out the same way. */
   function number(entity, good) {
     if (entity === 'students') {
-      let top = Math.max(100, ...DB.all('students').map(s => Number(s.adm_no) || 0), ...good.map(r => Number(r.values.adm_no) || 0));
-      for (const r of good) if (!r.values.adm_no) r.values.adm_no = String(++top);
+      let top = Number(g.Calc.nextAdm(DB.all('students'))) - 1;
+      for (const r of good) r.values.adm_no = String(++top);
+      const roll = new Map();
+      for (const r of good.slice().sort((a, b) => String(a.values.name).localeCompare(String(b.values.name)))) {
+        const at = r.values.section_id;
+        r.values.roll_no = roll.has(at) ? roll.get(at) : g.Calc.nextRoll(DB.all('students'), at);
+        roll.set(at, r.values.roll_no + 1);
+      }
     }
     if (entity === 'staff') {
       const tail = v => Number((String(v || '').match(/(\d+)$/) || [])[1]) || 0;
@@ -590,7 +607,7 @@
       birth_place: 'Delhi', mother_tongue: 'Hindi', nationality: 'Indian', height_cm: '125', weight_kg: '24',
       author: 'Vishnu Sharma', isbn: '9788126415786', shelf: 'S2', unit: 'box', number: 'DL1PC1234', address: 'House 12, Gandhi Nagar', pincode: '110001',
       email: 'name@example.com', qualification: 'B.Ed', occupation: 'Shopkeeper', reason: 'Sibling', paid_to: 'Stationery shop', note: { expenses: 'Bill 25', enquiries: 'Will visit on Monday' }, body: 'Please tell your family.',
-      details: { events: 'All parents are welcome', homework: 'Page 12 to 15' }, stops: 'Main road, Market', capacity: '40', qty: '10', min_qty: '5', copies: '3', max_marks: '100', fee: '600', amount: '500', salary: '25000', roll_no: '1'
+      details: { events: 'All parents are welcome', homework: 'Page 12 to 15' }, stops: 'Main road, Market', capacity: '40', qty: '10', min_qty: '5', copies: '3', max_marks: '100', fee: '600', amount: '500', salary: '25000'
     };
     if (col.key === 'class') return cls.name || '1';
     if (col.key === 'section') return (DB.live('sections').find(s => s.class_id === cls.id) || {}).name || 'A';
@@ -598,7 +615,7 @@
     if (col.key === 'student_id') return (first('students').adm_no) || '101';
     const f = col.f;
     if (!f) return fixed[col.key] || '';
-    if (['adm_no', 'emp_code', 'aadhaar4', 'pen', 'apaar'].includes(col.key)) return ''; /* optional, or filled in by the app */
+    if (['emp_code', 'aadhaar4', 'pen', 'apaar', 'board_reg_no', 'board_roll_no'].includes(col.key)) return ''; /* optional, or filled in by the app */
     if (entity === 'students' && ['mobile', 'email', 'religion', 'cwsn'].includes(col.key)) return '';
     if (entity === 'guardians' && ['mobile2', 'income', 'office_phone'].includes(col.key)) return '';
     if (f.type === 'ref') {
@@ -711,7 +728,8 @@
         error ? h('p', { class: 'note warn', role: 'alert' }, '⚠️ ' + error) : null,
         h('ol', { class: 'steps' },
           h('li', null, h('p', null, t('bulkStep1')), h('div', { class: 'actions' }, btn('⬇️', t('bulkTemplate'), () => { beep('click'); template(entity); }, 'soft big', { id: 'bulkTemplate' }))),
-          h('li', null, h('p', null, t('bulkStep2')), h('p', { class: 'bulkcols' }, columns(entity).map(c => h('span', { class: 'bulkcol' + (c.required ? ' req' : '') }, c.label + (c.required ? ' *' : '')))), help(entity)),
+          h('li', null, h('p', null, t('bulkStep2')), h('p', { class: 'bulkcols' }, columns(entity).map(c => h('span', { class: 'bulkcol' + (c.required ? ' req' : '') }, c.label + (c.required ? ' *' : '')))),
+            entity === 'students' ? h('p', { class: 'note' }, '🔢 ' + t('bulkAutoNumbers')) : null, help(entity)),
           h('li', null, h('p', null, t('bulkStep3')), chooser('bulkFile', t('bulkChoose'), '.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', false, files => read(files[0]))))
       ].filter(Boolean));
     }
@@ -873,7 +891,8 @@
       }
 
       function goodTable(good) {
-        const show = plan.cols.filter(c => plan.header.at[c.key] !== undefined).slice(0, 4);
+        /* a student's section is shown even when the file left it to the app */
+        const show = plan.cols.filter(c => plan.header.at[c.key] !== undefined || (entity === 'students' && c.key === 'section')).slice(0, 4);
         /* class and section are shown as understood ("IX" or "5-B" may have been written) */
         const cell = (r, c) => {
           const section = (c.key === 'class' || c.key === 'section') && DB.get('sections', r.values.section_id);
@@ -918,6 +937,8 @@
 
       clear(box).append(...[
         error ? h('p', { class: 'note warn', role: 'alert' }, '⚠️ ' + error) : null,
+        plan.unused ? h('p', { class: 'note warn' }, '🔢 ' + t('bulkNumbersNotUsed')) : null,
+        entity === 'students' ? h('p', { class: 'note' }, '🔢 ' + t('bulkAutoNumbers')) : null,
         statsBox, nothing, parents, oddAges, hint, list, more, goodBox, leftOut, saveBar,
         h('div', { class: 'actions' }, btn('↩️', t('bulkOther'), () => { beep('click'); clearTimeout(timer); start(); }, 'soft'), problemsBtn)
       ].filter(Boolean));

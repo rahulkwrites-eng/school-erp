@@ -208,6 +208,7 @@
             others.some(r => group.every(n => String(r[n] ?? '').toLowerCase() === String(row[n]).toLowerCase()))) return group[group.length - 1];
       }
       if (t === 'students' && g.Calc.rollTaken(others, Object.assign({}, row, { id }))) return 'roll_no';
+      if (t === 'students' && g.Calc.boardRollTaken(others, Object.assign({}, row, { id }))) return 'board_roll_no';
       return null;
     },
 
@@ -251,10 +252,22 @@
       return recs;
     },
 
-    /* A receipt or admission number can be taken from another device in the meantime: look again and take the next one. */
+    /* admission, roll and board numbers of several children written together, so that two can change places */
+    async setNumbers(rows) {
+      if (!rows.length) return;
+      if (this.remote) return this.remote.setNumbers(rows);
+      for (const r of rows) {
+        const patch = Object.assign({}, r);
+        delete patch.id;
+        await this.update('students', r.id, patch);
+      }
+    },
+
+    /* A receipt or admission number can be taken from another device in the meantime: look again and take the next one.
+       `make` gives the number for `field`, or (with no field) every number the record needs. */
     async insertNumbered(t, field, make, row, opt) {
       for (let tries = 0; ; tries++) {
-        try { return await this.insert(t, Object.assign({}, row, { [field]: make() }), opt); }
+        try { return await this.insert(t, Object.assign({}, row, field ? { [field]: make() } : make()), opt); }
         catch (e) {
           if (!this.remote || e.code !== '23505' || tries >= 2 || /_pkey/.test(e.raw || '')) throw e;
           await this.remote.reloadTable(t);
@@ -272,9 +285,16 @@
       if ('active' in patch && !!patch.active !== (rec.active !== false) && (g.SCHEMA.E[t] || { fields: [] }).fields.some(f => f.n === 'disabled_on')) {
         patch = Object.assign({}, patch, { disabled_on: patch.active ? null : patch.disabled_on || today() });
       }
-      /* a child moved or brought back into a section where the roll number is taken gets a new one later */
-      if (t === 'students' && !('roll_no' in patch) && (('section_id' in patch && patch.section_id !== rec.section_id) || (patch.active === true && rec.active === false)) && g.Calc.rollTaken(this.rows(t), Object.assign({}, rec, patch))) {
-        patch = Object.assign({}, patch, { roll_no: null });
+      /* a child moved to another section gets the next roll number there; one brought back keeps theirs
+         unless somebody else has it by now */
+      if (t === 'students') {
+        const moved = 'section_id' in patch && patch.section_id !== rec.section_id;
+        const back = patch.active === true && rec.active === false;
+        const next = Object.assign({}, rec, patch);
+        if ((moved || back) && next.active !== false && !('roll_no' in patch) && (moved || !next.roll_no || g.Calc.rollTaken(this.rows(t), next))) {
+          patch = Object.assign({}, patch, { roll_no: g.Calc.nextRoll(this.rows(t).filter(x => x.id !== id), next.section_id) });
+        }
+        if (back && g.Calc.boardRollTaken(this.rows(t), next)) patch = Object.assign({}, patch, { board_roll_no: null });
       }
       if (this.remote) await this.remote.update(t, id, patch);
       const changes = this.cloud() || (opt && opt.quiet) ? null : this.diff(t, rec, patch);

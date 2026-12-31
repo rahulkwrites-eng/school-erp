@@ -489,6 +489,12 @@
       await call('/rest/v1/rpc/decide_request', { method: 'POST', body: { p_id: id, p_ok: !!ok, p_reason: reason || '' } });
       for (const t of ['requests', 'students', 'guardians', 'documents']) await Remote.reloadTable(t);
     },
+    /* admission, roll and board numbers of several children together: the database checks who may */
+    async setNumbers(rows) {
+      wrote('students');
+      await call('/rest/v1/rpc/set_numbers', { method: 'POST', body: { p_rows: rows } });
+      await Remote.reloadTable('students');
+    },
     get staffList() { return contacts; },
     staffContact: async id => ((await staffContacts(id)) || [])[0] || null,
     picture: async (t, id, field) => {

@@ -75,6 +75,7 @@ button:disabled { cursor: not-allowed; }
 .ibtn.on { outline: 3px solid var(--acc); }
 .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 12px; }
 .actions.start { margin-top: 0; }
+@media (max-width: 640px) { .actions.start:has(> :nth-child(4):last-child) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; } .actions.start:has(> :nth-child(4):last-child) > .btn { flex-direction: column; justify-content: center; gap: 4px; min-width: 0; padding-inline: 8px; line-height: 1.25; } }
 .actions.small .btn { min-height: 40px; font-size: .9rem; }
 .actions.split .btn { flex: 1 1 130px; }
 .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
@@ -144,6 +145,9 @@ img.logo { object-fit: cover; border-radius: 50%; }
 .fld.bad input, .fld.bad select, .fld.bad textarea { border-color: var(--err); }
 .fld.good input, .fld.good select, .fld.good textarea { border-color: var(--ok); }
 .fld.locked { opacity: .5; }
+/* filled by the app, not to be typed in */
+.fld.held input, .fld.held select, .fld.held textarea { background: var(--soft); border: 2px dashed var(--line); color: var(--ink); -webkit-text-fill-color: var(--ink); opacity: 1; }
+.fld.held label::after { content: ' 🔒'; }
 .fld.nudge { animation: shake .3s; }
 .err { display: block; color: var(--err); font-size: .82rem; }
 .err:empty { display: none; }
@@ -906,3 +910,22 @@ details.fpart.big .note { margin-top: 0; }
 .siblings .linklike { min-height: 40px; padding: 4px 0; border: 0; background: none; color: var(--pri); font-weight: 700; text-align: start; }
 .siblings .linklike small { font-weight: 500; }
 .siblings .btn.small { min-height: 40px; padding-block: .3rem; font-size: .88rem; }
+
+/* roll, admission and board numbers of a whole class */
+.numbering .note { text-align: center; }
+.numbering .tools { margin: 8px 0 10px; }
+.numlist { display: grid; gap: 8px; }
+.numrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+.numname { display: flex; flex: 1 1 150px; align-items: center; gap: 8px; min-width: 0; }
+.numname .avatar { width: 34px; height: 34px; font-size: 1.1rem; }
+.numname strong { min-width: 0; overflow-wrap: anywhere; }
+.numboxes { display: flex; flex: 3 1 210px; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.numbox { display: grid; flex: 1 1 96px; gap: 2px; min-width: 0; color: var(--mut); font-size: .74rem; font-weight: 700; }
+.numbox input { width: 100%; min-width: 0; min-height: 44px; padding: 4px 10px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-size: 1rem; font-variant-numeric: tabular-nums; }
+.numbox input.new { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 16%, var(--card)); }
+.numbox input.bad { border-color: var(--err); background: color-mix(in srgb, var(--err) 11%, var(--card)); }
+.numrow > .err { flex-basis: 100%; }
+/* the overlay keeps 16px under the popup: the bar sits that much lower, so nothing shows beneath it */
+.dialog.numbering .actions { position: sticky; bottom: -16px; z-index: 2; margin-inline: -18px; margin-bottom: -18px; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); border-radius: 0 0 26px 26px; background: var(--card); }
+.numbering .actions > .count { flex-basis: 100%; }
+.numbering .count.warn { color: var(--err); font-weight: 700; }

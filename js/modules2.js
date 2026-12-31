@@ -650,7 +650,7 @@
     const known = DB.one('guardians', { mobile: enquiry.mobile });
     const who = known ? { guardian_id: known.id } : { newParent: { slot: 'guardian', name: enquiry.parent_name, mobile: enquiry.mobile } };
     Sc.edit('students', null, async () => { await DB.update('enquiries', enquiry.id, { status: 'admitted' }); celebrate(t('admitted'), enquiry.child_name, '🎒'); if (after) after(); },
-      { preset: Object.assign({ name: enquiry.child_name, section_id: sections[0].id }, who) });
+      { preset: Object.assign({ name: enquiry.child_name, section_id: C.roomiest(sections, DB.all('students')).id }, who) });
   };
 
   /* ---------- day book: what came in and went out on one day ---------- */

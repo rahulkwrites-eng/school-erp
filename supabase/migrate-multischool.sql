@@ -63,6 +63,10 @@ alter table public."students" add column if not exists "consent_date" date;
 alter table public."staff" add column if not exists "pan" text check ("pan" ~ '^[A-Z]{5}[0-9]{4}[A-Z]$');
 alter table public."documents" add column if not exists "guardian_id" text references public."guardians"(id) on delete restrict;
 alter table public."documents" add column if not exists "staff_id" text references public."staff"(id) on delete restrict;
+alter table public."school" add column if not exists "board_name" text check (char_length("board_name") <= 60);
+alter table public."students" add column if not exists "board_reg_no" text check ("board_reg_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("board_reg_no") <= 20);
+alter table public."students" add column if not exists "board_roll_no" text check ("board_roll_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("board_roll_no") <= 20);
+alter table public."school" drop constraint if exists school_board_check, add constraint school_board_check check ("board" in ('CBSE', 'ICSE', 'NIOS', 'IB', 'Cambridge', 'State', 'other'));
 alter table public."guardians" alter column "mobile" drop not null;
 alter table public."documents" alter column "student_id" drop not null;
 do $$ begin
@@ -143,6 +147,7 @@ create or replace function app.write_log() returns trigger language plpgsql secu
 declare who text; j jsonb; was jsonb; diff jsonb;
 begin
   if auth.uid() is null then return null; end if; -- the server function writes its own entries
+  if coalesce(current_setting('app.renumber', true), '') = 'on' then return null; end if; -- and so does set_numbers
   select p.username into who from public.profiles p where p.id = auth.uid();
   if tg_op = 'DELETE' then j := to_jsonb(old); else j := to_jsonb(new); end if;
   if tg_op = 'UPDATE' then
@@ -279,7 +284,7 @@ begin
     execute format('drop index if exists public.%I', f.t || '_' || f.c || '_idx');
     execute format('create index if not exists %I on public.%I (%I, school_id)', f.t || '_' || f.c || '_sidx', f.t, f.c);
   end loop;
-  for f in select * from (values ('sessions','name',true),('classes','name',true),('departments','name',true),('designations','name',true),('subjects','name',true),('periods','name',true),('exam_types','name',true),('grades','name',true),('fee_heads','name',true),('expense_heads','name',true),('leave_types','name',true),('staff','emp_code',true),('staff','mobile',false),('vehicles','number',true),('routes','name',true),('students','adm_no',true),('students','pen',false),('students','apaar',false),('rooms','name',true),('items','name',true),('payments','receipt_no',true),('certificates','number',true)) v(t, c, low) loop
+  for f in select * from (values ('sessions','name',true),('classes','name',true),('departments','name',true),('designations','name',true),('subjects','name',true),('periods','name',true),('exam_types','name',true),('grades','name',true),('fee_heads','name',true),('expense_heads','name',true),('leave_types','name',true),('staff','emp_code',true),('staff','mobile',false),('vehicles','number',true),('routes','name',true),('students','adm_no',true),('students','board_reg_no',true),('students','pen',false),('students','apaar',false),('rooms','name',true),('items','name',true),('payments','receipt_no',true),('certificates','number',true)) v(t, c, low) loop
     execute format('drop index if exists public.%I', f.t || '_' || f.c || '_key');
     execute format('create unique index if not exists %I on public.%I (school_id, %s)', f.t || '_' || f.c || '_school_key', f.t,
       case when f.low then format('lower(%I)', f.c) else format('%I', f.c) end);

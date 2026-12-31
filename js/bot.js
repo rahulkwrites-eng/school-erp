@@ -10,7 +10,7 @@
   const words = s => tidy(s).split(' ');
   const norm = s => tidy(s).trim().toLowerCase();
   /* the Hindi way to type each command, used in help and in the practice buttons */
-  const HINDI = { help: 'मदद', my: 'मेरा', info: 'जानकारी', find: 'खोजो', 'present all': 'हाज़िर सब', absent: 'गैरहाज़िर', attendance: 'हाज़िरी', fees: 'फीस', pay: 'जमा', dues: 'बकाया', marks: 'अंक', result: 'रिज़ल्ट',
+  const HINDI = { help: 'मदद', my: 'मेरा', info: 'जानकारी', find: 'खोजो', 'present all': 'हाज़िर सब', absent: 'गैरहाज़िर', half: 'आधा दिन', attendance: 'हाज़िरी', fees: 'फीस', pay: 'जमा', dues: 'बकाया', marks: 'अंक', result: 'रिज़ल्ट',
     'add student': 'जोड़ो बच्चा', 'add teacher': 'जोड़ो शिक्षक', 'add notice': 'जोड़ो सूचना', 'add homework': 'जोड़ो होमवर्क', 'add subject': 'जोड़ो विषय', 'add enquiry': 'जोड़ो पूछताछ', update: 'बदलो',
     'disable student': 'बंद बच्चा', 'delete student': 'हटाओ बच्चा', 'list students': 'सूची बच्चे', homework: 'होमवर्क', timetable: 'समयसारणी', notices: 'सूचना', holidays: 'छुट्टियाँ', lang: 'भाषा' };
   const HINDI_KEYS = Object.keys(HINDI).sort((a, b) => b.length - a.length);
@@ -35,6 +35,7 @@
     present: words('present haazir hazir upasthit हाज़िर हाजिर उपस्थित'),
     absent: words('absent gairhazir gairhaazir anupasthit अनुपस्थित गैरहाज़िर गैरहाजिर'),
     leave: words('leave chutti छुट्टी'),
+    half: words('half halfday adha aadha आधा हाफ़ हाफ'),
     attendance: words('attendance hazri haziri haajri हाज़िरी हाजिरी उपस्थिति'),
     fees: words('fees fee feez फीस शुल्क shulk'),
     pay: words('pay jama जमा receive'),
@@ -268,7 +269,7 @@
     const year = await sessionNow(ctx);
     const rows = (await ctx.db.list('student_attendance', { student_id: s.id })).filter(r => !year || (r.date >= year.start_date && r.date <= year.end_date));
     const month = C.attendance(rows.filter(r => r.date.startsWith(ctx.today.slice(0, 7))));
-    return '🙋 ' + ctx.say('att', { name: s.name, percent: C.attendance(rows).percent, p: month.present, a: month.absent, l: month.leave });
+    return '🙋 ' + ctx.say('att', { name: s.name, percent: C.attendance(rows).percent, p: month.present, a: month.absent, l: month.leave, h: month.half });
   }
   async function feeText(ctx, s) {
     const l = await ledger(ctx, s);
@@ -319,6 +320,7 @@
     line(may(ctx, 'students', 'r') && !fam, 'find Riya', 'h_find');
     line(may(ctx, 'student_attendance', 'c'), 'present all 1A', 'h_presentall');
     line(may(ctx, 'student_attendance', 'c'), 'absent 101 102', 'h_absent');
+    line(may(ctx, 'student_attendance', 'c'), 'half 101', 'h_half');
     line(may(ctx, 'student_attendance', 'r'), fam ? 'attendance' : 'attendance 101', 'h_att');
     line(may(ctx, 'payments', 'r'), fam ? 'fees' : 'fees 101', 'h_fees');
     line(may(ctx, 'payments', 'c'), 'pay 101 500 upi', 'h_pay');
@@ -540,8 +542,9 @@
       if (!sec) return no(ctx, 'notfound', { what: cls });
       let guardian = (await ctx.db.list('guardians', { mobile }))[0];
       if (!guardian) guardian = await add(ctx, 'guardians', { name: parent, relation: 'guardian', mobile });
-      const adm_no = await nextNumber(ctx, 'students', 'adm_no', '', 1, 100);
-      return done({ name, section_id: sec.id, guardian_id: guardian.id, adm_no, join_date: ctx.today }, '👨‍👩‍👧 ' + guardian.name + ' · ' + mobile);
+      const adm_no = C.nextAdm(await ctx.db.list('students', {})); /* the same rule as the admission form */
+      const roll_no = C.nextRoll(await ctx.db.list('students', { section_id: sec.id }), sec.id);
+      return done({ name, section_id: sec.id, guardian_id: guardian.id, adm_no, roll_no, join_date: ctx.today }, '👨‍👩‍👧 ' + guardian.name + ' · ' + mobile);
     }
     if (entity === 'guardians') {
       const [name, mobile] = p;
@@ -673,7 +676,9 @@
       if (!sec) return no(ctx, 'notfound', { what: value });
       patch.section_id = sec.id;
     } else if (field === 'roll_no') {
-      if (target !== 'students' || !/^\d{1,3}$/.test(value) || Number(value) < 1) return no(ctx, 'badvalue', { value });
+      /* a child's roll number is for an admin to change (a class teacher does it on the numbers screen) */
+      if (target !== 'students' || !['admin', 'super_admin'].includes(ctx.user.role)) return denied(ctx);
+      if (!/^\d{1,3}$/.test(value) || Number(value) < 1) return no(ctx, 'badvalue', { value });
       patch.roll_no = Number(value);
     } else if (field === 'mobile') {
       if (!fits('mobile', value)) return no(ctx, 'badvalue', { value });
@@ -686,13 +691,13 @@
     if (bad !== null) return no(ctx, 'clash', { value: bad });
     if (target === 'students' && ('roll_no' in patch || 'section_id' in patch)) {
       const now = Object.assign({}, rec, patch);
-      if (C.rollTaken(await ctx.db.list('students', { section_id: now.section_id }), now)) {
-        if (patch.roll_no) return no(ctx, 'clash', { value: patch.roll_no });
-        patch.roll_no = null; /* the number is taken in the new section: a new one is given later */
-      }
+      const mates = (await ctx.db.list('students', { section_id: now.section_id })).filter(x => x.id !== rec.id);
+      /* a child who changes section takes the next roll number there */
+      if ('section_id' in patch) { if (patch.section_id !== rec.section_id && now.active !== false) patch.roll_no = C.nextRoll(mates, now.section_id); }
+      else if (C.rollTaken(mates, now)) return no(ctx, 'clash', { value: patch.roll_no });
     }
     await ctx.db.update(target, rec.id, patch);
-    return yes('✅ ' + ctx.say('saved', { what: await label(ctx, type, Object.assign({}, found.rec, target === type ? patch : {})) + ' — ' + ctx.tl(field === 'section_id' ? 'class' : field === 'roll_no' ? 'rollNo' : field) + ': ' + value }));
+    return yes('✅ ' + ctx.say('saved', { what: await label(ctx, type, Object.assign({}, found.rec, target === type ? patch : {})) + ' — ' + ctx.tl(field === 'section_id' ? 'class' : field === 'roll_no' ? 'rollNo' : field) + ': ' + value + (field === 'section_id' && patch.roll_no ? ' · ' + ctx.tl('rollNo') + ' ' + patch.roll_no : '') }));
   }
 
   /* delete, disable, enable */
@@ -792,6 +797,8 @@
       return rows.length ? yes(lines(ctx, out, 15)) : no(ctx, 'notfound', { what: q });
     }
     if (verb === 'present' || verb === 'absent' || verb === 'leave') return mark(ctx, { present: 'P', absent: 'A', leave: 'L' }[verb], args);
+    /* "half 101" and "half day 101" say the same thing */
+    if (verb === 'half') return mark(ctx, 'H', ['day', 'din', 'दिन'].includes(norm(args[0] || '')) ? args.slice(1) : args);
     if (verb === 'attendance') return may(ctx, 'student_attendance', 'r') ? each(ctx, args.join(' '), attText, 'attendance 101') : denied(ctx);
     if (verb === 'fees') return may(ctx, 'payments', 'r') ? each(ctx, args.join(' '), feeText, 'fees 101') : denied(ctx);
     if (verb === 'pay') return payAsk(ctx, args);

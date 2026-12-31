@@ -150,8 +150,10 @@
     return ['name', 'mobile'].concat(slot === 'guardian' ? ['kinship'] : []).map(loose)
       .concat({ type: 'head', label: t('moreDetails') }, MORE.map(loose), { type: 'head', end: true });
   }
-  /* the child's boxes, in their parts; the permanent address can be copied from the present one */
-  function childFields(hidden) {
+  const classNameOf = id => (DB.get('classes', id) || {}).name || '';
+  /* the child's boxes, in their parts; the permanent address can be copied from the present one. The class is
+     picked first and offers its sections; board numbers are asked from class 9, or when already written. */
+  function childFields(hidden, had) {
     const list = S.E.students.fields.filter(f => !LINKS.includes(f.n) && !HOME.includes(f.n) && !['consent', 'consent_date', 'photo'].includes(f.n));
     const out = [];
     let part = '';
@@ -162,7 +164,9 @@
         if (part) out.push({ type: 'head', label: t(part) });
       }
       if (f.n === 'perm_address' && !hidden.includes('address')) out.push({ n: 'same_address', type: 'bool', l: 'sameAddress' });
-      out.push(f);
+      if (f.n === 'section_id') out.push({ n: 'class_id', type: 'ref', ref: 'classes', l: 'class', r: 1, order: c => Number(c.order_no) || 0 });
+      const board = f.n === 'board_reg_no' ? 'reg' : f.n === 'board_roll_no' ? 'roll' : '';
+      out.push(board ? Object.assign({}, f, { showIf: ['class_id', v => !!had[f.n] || C.boardNumbers(classNameOf(v))[board]] }) : f);
     }
     if (part) out.push({ type: 'head', end: true });
     out.push(field('students', 'photo'));
@@ -216,10 +220,43 @@
 
     /* ----- the child ----- */
     start.same_address = !!(start.address && start.perm_address === start.address && (start.perm_pincode || '') === (start.pincode || ''));
-    const child = form(childFields(rules.hide), start, { isNew, hide: rules.hide, scope: Sc.scopeFor(), open: Sc.openFor('students'),
+    const inClass = (sectionId, classId) => (DB.get('sections', sectionId) || {}).class_id === classId;
+    start.class_id = (DB.get('sections', start.section_id) || {}).class_id || '';
+    /* the roll number the app gives: a child stays on theirs until they change section */
+    const rollFor = sectionId => {
+      const now = rec && (DB.get('students', rec.id) || rec);
+      if (now && sectionId === (now.section_id || '') && (now.roll_no || now.active === false)) return now.roll_no || '';
+      return sectionId ? C.nextRoll(DB.all('students').filter(s => s.id !== selfId), sectionId) : '';
+    };
+    if (isNew) start.roll_no = rollFor(start.section_id);
+    const openClass = c => DB.all('sections').some(s => s.class_id === c.id && g.Modules.takesNew(s));
+    const openRef = Sc.openFor('students');
+    const given = () => t(isNew ? 'autoNumber' : 'autoNumberKept');
+    const child = form(childFields(rules.hide, rec || {}), start, { isNew, hide: rules.hide, scope: Sc.scopeFor(),
+      open: (f, r) => (f.n === 'class_id' ? openClass(r) : openRef(f, r)),
       /* the birth date is said back in words, with the age, so that a slip is seen at once */
-      say: { dob: v => g.I18N.dateWords(v) + ' · ' + t('ageYears', { n: years(v) }) } });
+      say: { dob: v => g.I18N.dateWords(v) + ' · ' + t('ageYears', { n: years(v) }), adm_no: given, roll_no: given } });
     child.el.dataset.part = 'child';
+    /* the app gives these two; whoever may change them does it for the whole class at once */
+    child.hold('adm_no', true);
+    child.hold('roll_no', true);
+    if (rec && child.part('roll_no') && g.Numbers.mayOpen(rec.section_id)) child.part('roll_no').append(btn('🔢', t('numbersBtn'), () => {
+      beep('click');
+      g.Numbers.open(() => { child.set('adm_no', (DB.get('students', rec.id) || rec).adm_no); check(); }, rec.section_id);
+    }, 'link', { id: 'formNumbers' }));
+    /* the class picked offers its own sections, the one with the fewest children ready chosen */
+    let classNow = start.class_id;
+    child.narrow('section_id', id => !classNow || inClass(id, classNow));
+    function place() {
+      const cls = child.get('class_id');
+      if (cls !== classNow) {
+        classNow = cls;
+        child.narrow('section_id', id => !cls || inClass(id, cls));
+        const best = rec && inClass(rec.section_id, cls) ? rec.section_id : (C.roomiest(g.Modules.openSections().filter(s => s.class_id === cls), DB.all('students')) || {}).id;
+        if (cls && best) child.set('section_id', best);
+      }
+      child.set('roll_no', rollFor(child.get('section_id')));
+    }
     function sameAddress() {
       const on = !!child.get('same_address');
       if (on) { child.set('perm_address', child.get('address')); child.set('perm_pincode', child.get('pincode')); }
@@ -258,6 +295,7 @@
     const childPapers = [];
     let chosen = null;   /* a brother or sister picked on this form */
     let agreed = '';     /* ... whose parents somebody has said are these, though not clearly the same */
+    const cut = new Set(); /* saved people somebody has already agreed to take off this child */
     const staffRecs = new Map();   /* member of staff picked -> what the school's record says of them */
 
     function makePerson(slot, record, typed, from) {
@@ -266,7 +304,13 @@
       const f = form(personFields(slot), Object.assign({}, typed || {}, record || {}, { relation: slot }), { isNew: !record, hide, free: true });
       f.prefix = t('o_' + slot);
       const others = record ? childrenOf(record.id, selfId) : [];
-      const drop = record ? btn('✂️', t('notThisPerson'), () => { beep('click'); makePerson(slot, null); check(); }, 'link drop') : null;
+      /* one tap by mistake must not empty the box: ask first */
+      const drop = record ? btn('✂️', t('notThisPerson'), async () => {
+        beep('click');
+        if (!(await confirm(t('dropAsk', { name: record.name }), t('dropNote'), { icon: '✂️', yes: t('remove'), yesIcon: '✂️', no: t('cancel'), danger: true }))) return;
+        cut.add(record.id);
+        makePerson(slot, null); check();
+      }, 'link drop') : null;
       const old = person[slot];
       const pending = old && !record ? old.pending : [];
       /* the guardian's part stays shut until it is tapped, or until it is needed */
@@ -527,7 +571,7 @@
     function check() {
       if (checking) return;
       checking = true;
-      try { sameAddress(); needs(); judge(); } finally { checking = false; }
+      try { sameAddress(); place(); needs(); judge(); } finally { checking = false; }
       const ok = todo.update();
       if (saveBtn) saveBtn.classList.toggle('pending', !ok);
       paintLogins();
@@ -552,6 +596,16 @@
       const values = Object.assign({}, isNew ? rules.fixed : {}, child.values(), second.values(), last.values(),
         { lives_with: topValues.lives_with, staff_parent_id: topValues.staff_parent_id });
       delete values.same_address;
+      delete values.class_id; /* the class is the section's */
+      /* the app gives the numbers: a new child the next free ones, a child who changes section the next roll
+         number there; a number already on record is not touched by this form */
+      if (isNew) Object.assign(values, hook.numbers(values));
+      else {
+        delete values.adm_no;
+        const now = DB.get('students', rec.id) || rec;
+        if (values.section_id === (now.section_id || '') && (now.roll_no || now.active === false)) delete values.roll_no;
+        else values.roll_no = rollFor(values.section_id);
+      }
       /* boxes this login was not shown stay out of the record */
       for (const n of rules.hide) delete values[n];
       if ('consent' in values) values.consent_date = values.consent ? (start.consent && start.consent_date) || U.today() : null;
@@ -568,7 +622,10 @@
       if (!typed[main]) return wrong(person[main].form, 'name', t('needContact'));
       if (!typed[main].mobile) return wrong(person[main].form, 'mobile', t('errRequired'));
 
-      const clash = DB.clash('students', Object.assign({}, rec || {}, values), selfId);
+      /* numbers that stay as they are on record are not held against this save */
+      const same = Object.assign({}, rec || {}, values);
+      if (!isNew) { same.adm_no = ''; if (!('roll_no' in values)) same.roll_no = ''; }
+      const clash = DB.clash('students', same, selfId);
       if (clash) return wrong(child, clash, clash === 'roll_no' ? t('rollTaken') : undefined);
 
       /* a brother or sister whose parents are not clearly these: somebody has to say so */
@@ -619,7 +676,7 @@
       }
 
       /* a father, mother or guardian on record is never taken off a child without saying so */
-      const gone = isNew ? [] : SLOTS.map(([s]) => s).filter(s => before[s] && !Object.values(use).some(u => u.id === before[s].id));
+      const gone = isNew ? [] : SLOTS.map(([s]) => s).filter(s => before[s] && !cut.has(before[s].id) && !Object.values(use).some(u => u.id === before[s].id));
       if (gone.length && !(await confirm(t('parentCutAsk'), h('div', { class: 'kin' }, gone.map(s => h('p', null, h('strong', null, t('o_' + s) + ': '), before[s].name))), { icon: '✂️', yes: t('saveAnyway'), no: t('cancel') }))) return false;
 
       const made = [];
@@ -649,7 +706,7 @@
       if (canLogin && want.student && !DB.all('users').some(u => u.student_id === out.id)) people.push({ role: 'student', link: out.id });
       for (const [slot] of SLOTS) if (canLogin && want[slot] && use[slot] && !DB.all('users').some(u => u.guardian_id === use[slot].id)) people.push({ role: 'parent', link: use[slot].id });
       m.close();
-      if (isNew) { beep('win'); confetti(); toast(t('added'), S.E.students.icon); } else saved();
+      if (isNew) { beep('win'); confetti(); toast(t('admittedWith', { name: out.name, adm: out.adm_no, roll: out.roll_no || '—' }), S.E.students.icon); } else saved();
       if (after) after(out);
       if (kept.length || lost) {
         await new Promise(r => setTimeout(r, 60)); /* a page change made by after() closes pop-ups: let it happen first */
