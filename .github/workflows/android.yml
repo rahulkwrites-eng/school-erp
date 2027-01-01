@@ -1,0 +1,69 @@
+name: Android app
+
+# builds the APK with the web app of the main branch inside it, and keeps it in apk/ on this branch
+on:
+  push:
+    branches: [android]
+    paths-ignore: ['apk/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: web
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Put the web app inside the APK
+        run: |
+          set -e
+          dest=android/app/src/main/assets/www
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          cp web/index.html web/manifest.webmanifest "$dest"/
+          cp -r web/css web/js web/icons "$dest"/
+
+      - name: Build the APK
+        run: |
+          mkdir -p apk
+          cd android
+          if VERSION_CODE=${{ github.run_number }} gradle --no-daemon assembleRelease > ../apk/build.full 2>&1; then
+            cp app/build/outputs/apk/release/app-release.apk ../apk/gyanodaya-erp.apk
+            echo "BUILD OK (web: $(git -C ../web rev-parse --short HEAD))" >> ../apk/build.full
+          else
+            rm -f ../apk/gyanodaya-erp.apk
+            echo "BUILD FAILED" >> ../apk/build.full
+          fi
+          tail -c 30000 ../apk/build.full > ../apk/build.log
+          rm ../apk/build.full
+
+      - name: Keep the APK and the build log
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A apk
+          git commit -m "APK build ${{ github.run_number }} [skip ci]" || exit 0
+          git push
+
+      - name: Check that the APK was made
+        run: test -f apk/gyanodaya-erp.apk

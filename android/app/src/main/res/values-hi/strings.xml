@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ज्ञानोदय</string>
+    <string name="press_back_again">बंद करने के लिए फिर से back दबाएँ</string>
+    <string name="saved">Downloads में सेव हुआ: %1$s</string>
+    <string name="not_saved">फ़ाइल सेव नहीं हो सकी</string>
+    <string name="cannot_open">इसे खोलने वाला कोई ऐप इस फ़ोन में नहीं है</string>
+</resources>
