@@ -38,17 +38,17 @@ Daemon will be stopped at the end of the build
 > Task :app:compileReleaseShaders NO-SOURCE
 > Task :app:generateReleaseAssets UP-TO-DATE
 > Task :app:mergeReleaseAssets
+> Task :app:extractReleaseVersionControlInfo
 > Task :app:processReleaseResources
 > Task :app:compressReleaseAssets
 > Task :app:mergeExtDexRelease
 > Task :app:compileReleaseJavaWithJavac
 > Task :app:dexBuilderRelease
-> Task :app:mergeReleaseGlobalSynthetics
-> Task :app:extractReleaseVersionControlInfo
 > Task :app:processReleaseJavaRes NO-SOURCE
+> Task :app:mergeReleaseGlobalSynthetics
 > Task :app:collectReleaseDependencies
-> Task :app:optimizeReleaseResources
 > Task :app:sdkReleaseDependencyData
+> Task :app:optimizeReleaseResources
 > Task :app:mergeReleaseJavaResource
 > Task :app:mergeDexRelease
 > Task :app:validateSigningRelease
@@ -58,8 +58,8 @@ Daemon will be stopped at the end of the build
 > Task :app:packageRelease
 > Task :app:createReleaseApkListingFileRedirect
 > Task :app:assembleRelease
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1798857949258.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1798874069679.json
 
-BUILD SUCCESSFUL in 46s
+BUILD SUCCESSFUL in 47s
 38 actionable tasks: 38 executed
-BUILD OK (web: 4b3b0e2)
+BUILD OK (web: a112ae4)
