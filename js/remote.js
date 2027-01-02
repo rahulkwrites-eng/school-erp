@@ -89,7 +89,7 @@
   const stamped = (t, data) => (t === 'school' || t === 'users' || data.school_id ? data : Object.assign({}, data, { school_id: DB.sid() }));
 
   /* big things no list shows stay behind until somebody asks for one (scanned papers are the biggest) */
-  const HEAVY = { documents: ['image'], requests: ['data', 'old'] };
+  const HEAVY = { documents: ['image'], requests: ['data', 'old'], questions: ['image'], papers: ['sections'], exam_sheets: ['questions'] };
   const columns = t => (HEAVY[t] ? S.E[t].fields.map(f => f.n).filter(n => !HEAVY[t].includes(n)).concat(['id', 'active', 'created_at', 'by_user', 'school_id']).join(',') : '*');
 
   async function fetchAll(name, filter, select) {
@@ -446,9 +446,16 @@
     /* the online admission form, for a visitor who has not signed in */
     applyInfo: code => call('/rest/v1/rpc/apply_form', { method: 'POST', body: { p_code: code }, anon: true }),
     applySend: (code, v) => call('/rest/v1/rpc/apply_admission', { method: 'POST', anon: true, body: { p_code: code, p_child: v.child_name, p_parent: v.parent_name, p_mobile: v.mobile, p_class: v.class_id, p_consent: !!v.consent, p_dob: v.dob || null, p_note: v.note || null } }),
+    /* the server's clock: an online exam's time does not depend on the phone's */
+    serverNow: () => call('/rest/v1/rpc/server_now', { method: 'POST', body: {} }),
     /* the driver's children and phone numbers */
     myBus: () => call('/rest/v1/rpc/my_bus', { method: 'POST', body: {} }),
     myHostel: () => call('/rest/v1/rpc/my_hostel', { method: 'POST', body: {} }),
+
+    /* news for this phone (the Android app): the database makes the phone a long word of its own */
+    phoneOn: () => call('/rest/v1/rpc/phone_on', { method: 'POST', body: {} }),
+    phoneOff: word => call('/rest/v1/rpc/phone_off', { method: 'POST', body: { p_key: word }, anon: true }),
+    phoneConfig: () => ({ url: base(), key: cfg().SUPABASE_KEY }),
 
     async signOut() {
       try { if (session) await call('/auth/v1/logout', { method: 'POST' }); } catch (e) { /* already signed out */ }

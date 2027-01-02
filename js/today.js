@@ -133,7 +133,7 @@
 
   /* ---------- five big cards ---------- */
   const GROUPS = [
-    ['study', '📚', 'famStudy', ['homework', 'online_classes', 'quiz', 'diary', 'stars', 'syllabus', 'marks', 'reportcard', 'progress', 'timetable', 'exam_schedule']],
+    ['study', '📚', 'famStudy', ['homework', 'online_classes', 'exams', 'quiz', 'diary', 'stars', 'syllabus', 'marks', 'reportcard', 'progress', 'timetable', 'exam_schedule']],
     ['fees', '💰', 'fees', ['fees', 'payments', 'concessions']],
     ['days', '🙋', 'famDays', ['attendance', 'leaves', 'early_pickups']],
     ['school', '🏫', 'famSchool', ['notices', 'slips', 'calendar', 'gallery', 'complaints', 'certificates', 'myrequests', 'documents', 'privacy']],

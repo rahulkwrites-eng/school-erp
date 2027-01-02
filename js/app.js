@@ -31,7 +31,8 @@
 
     canInstall() {
       const inside = (g.matchMedia && g.matchMedia('(display-mode: standalone)').matches) || g.navigator.standalone === true;
-      return !inside && /^https?:$/.test(location.protocol);
+      /* the Android app is installed already */
+      return !inside && !g.AndroidApp && /^https?:$/.test(location.protocol);
     },
     async install() {
       beep('click');
@@ -238,6 +239,7 @@
       if (this.picked && this.picked !== DB.sid()) toast(DB.school().name, DB.school().logo_emoji || '🏫');
       this.picked = '';
       if (DB.remote) g.Modules.sendHeld();
+      g.Phone.signedIn();
       this.whenFull();
       setTimeout(() => { if (!(Auth.user && Auth.user.must_change)) g.Screens.welcome(); }, 250);
     },
@@ -247,10 +249,12 @@
       this.asking = true;
       const yes = await confirm(t('signOutAsk'), t('signOutText'), { icon: '🚪', yes: t('signOut'), yesIcon: '🚪', no: t('cancel') });
       this.asking = false;
-      if (yes) await this.logout();
+      if (yes) await this.logout(false, true);
     },
-    async logout(silent) {
+    async logout(silent, asked) {
       clearInterval(this.idle);
+      /* signed out on purpose: this phone stops getting their news (an idle sign-out keeps it) */
+      if (asked && g.Phone) await g.Phone.off();
       await Auth.logout();
       if (!silent) { beep('pop'); toast(t('signedOut'), '👋'); }
       this.stack = [];
@@ -266,6 +270,8 @@
       this.warned = false;
       this.idle = setInterval(() => {
         if (!Auth.user) return clearInterval(this.idle);
+        /* a child writing an exam may be reading, or writing on paper: that is not being away */
+        if (g.Exams && g.Exams.writing()) touch();
         const gone = (Date.now() - last) / 60000;
         if (gone >= minutes) this.logout();
         else if (gone >= minutes - 1 && !this.warned) {

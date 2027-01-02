@@ -839,11 +839,14 @@
   /* what is on file for one child in one year, each with its exam and subject ('' when nothing is) */
   function sheetList(studentId, year) {
     if (!can('files', 'r')) return '';
-    const list = DB.all('files').filter(f => f.area === 'answer' && f.active !== false && f.student_id === studentId && String(f.ref_id).split('.')[0] === year);
+    /* a family sees a paper or a viva once that result is in (the database holds to the same) */
+    const marked = ref => { const [, exam, subject] = String(ref).split('.'); return !!DB.one('marks', { student_id: studentId, exam_type_id: exam, subject_id: subject, session_id: year }); };
+    const family = ['parent', 'student'].includes(role());
+    const list = DB.all('files').filter(f => f.area === 'answer' && f.active !== false && f.student_id === studentId && String(f.ref_id).split('.')[0] === year && (!family || marked(f.ref_id)));
     if (!list.length) return '';
     return h('div', { class: 'files' }, h('h4', null, icon('📎'), ' ', t('answerFiles')), h('div', { class: 'rows' }, list.map(f => {
       const [, ex, sub] = String(f.ref_id).split('.');
-      return h('div', { class: 'row static', 'data-file': f.id }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, '📄'),
+      return h('div', { class: 'row static', 'data-file': f.id }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, g.Files.face(f)),
         h('button', { type: 'button', class: 'grow plain', onclick: () => { beep('click'); g.Files.view(f); } }, h('strong', { dir: 'auto' }, f.name),
           h('small', null, [tv((DB.get('subjects', sub) || {}).name), tv((DB.get('exam_types', ex) || {}).name)].filter(Boolean).join(' · '))));
     })));
@@ -947,6 +950,7 @@
         beep('click');
         const redo = () => { b.textContent = label(); b.classList.toggle('has', !!count()); };
         modal({ icon: '📎', title: s.name, body: g.Files.panel({ area: 'answer', refId: ref, studentId: s.id, empty: t('noAnswerFiles'), add: true, keep: f => f.student_id === s.id,
+          record: ['Viva', s.name, U.today()].join(' '),
           remove: () => ['super_admin', 'admin', 'teacher'].includes(role()), onchange: redo }), actions: [{ icon: '👍', label: t('ok'), kind: 'soft' }] });
       });
       return b;

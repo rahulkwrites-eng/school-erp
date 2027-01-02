@@ -18,8 +18,8 @@ const table = e => (e === 'users' ? 'profiles' : e);
 /* parents before children */
 const ORDER = ['school', 'sessions', 'classes', 'departments', 'designations', 'subjects', 'class_subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types',
   'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'pickups', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'files', 'timetable', 'homework', 'online_classes', 'class_joins', 'doubts', 'quizzes', 'quiz_keys', 'quiz_answers',
-  'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'student_fees', 'payments', 'refunds', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices',
-  'complaints', 'wishes', 'diary', 'diary_reads', 'early_pickups', 'slips', 'slip_answers', 'stars', 'arrangements', 'bus_ticks', 'chapters', 'chapter_done', 'consents', 'hpc', 'hpc_home', 'enquiries', 'visitors', 'certificates', 'issues', 'book_losses', 'allocations', 'gate_passes', 'hostel_attendance', 'mess_menu', 'stock_moves'];
+  'student_attendance', 'staff_attendance', 'exam_schedule', 'questions', 'papers', 'online_exams', 'exam_sheets', 'exam_keys', 'exam_attempts', 'exam_checks', 'marks', 'remarks', 'concessions', 'student_fees', 'payments', 'refunds', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices',
+  'complaints', 'wishes', 'alerts', 'diary', 'diary_reads', 'early_pickups', 'slips', 'slip_answers', 'stars', 'arrangements', 'bus_ticks', 'chapters', 'chapter_done', 'consents', 'hpc', 'hpc_home', 'enquiries', 'visitors', 'certificates', 'issues', 'book_losses', 'allocations', 'gate_passes', 'hostel_attendance', 'mess_menu', 'stock_moves'];
 const absent = S.ORDER.filter(t => t !== 'users' && !ORDER.includes(t));
 if (absent.length) throw new Error('Add these tables to ORDER in make-sql.mjs: ' + absent.join(', '));
 
@@ -84,6 +84,8 @@ const LATER = {
   events: [`alter table public."events" drop constraint if exists events_kind_check, add constraint events_kind_check check ("kind" in (${S.E.events.fields.find(f => f.n === 'kind').opts.map(lit).join(', ')}));`],
   certificates: [`alter table public."certificates" alter column "student_id" drop not null;`, `alter table public."certificates" alter column "number" drop not null;`,
     `alter table public."certificates" drop constraint if exists certificates_kind_check, add constraint certificates_kind_check check ("kind" in (${S.E.certificates.fields.find(f => f.n === 'kind').opts.map(lit).join(', ')}));`],
+  /* more places a file can belong to than there were */
+  files: [`alter table public."files" drop constraint if exists files_area_check, add constraint files_area_check check ("area" in (${S.E.files.fields.find(f => f.n === 'area').opts.map(lit).join(', ')}));`],
   /* more school boards than there were */
   school: [`alter table public."school" drop constraint if exists school_board_check, add constraint school_board_check check ("board" in (${S.E.school.fields.find(f => f.n === 'board').opts.map(lit).join(', ')}));`],
   guardians: [`alter table public."guardians" alter column "mobile" drop not null;`],
@@ -197,6 +199,33 @@ $$;`,
   complaint_incharge: `create or replace function app.complaint_incharge() returns boolean language sql stable security definer set search_path = '' as $$
   select coalesce(exists (select 1 from public.profiles p where p.id = auth.uid() and p.complaint_incharge and app.my_role() in ('teacher', 'staff')), false)
 $$;`,
+  /* a child reads an online paper only after starting it (the clock is then running) and while it is open,
+     or once the result is out; and only their section's */
+  exam_visible: `create or replace function app.exam_visible(p_exam text) returns boolean language plpgsql stable security definer set search_path = '' as $$
+begin
+  return exists (select 1 from public.online_exams e where e.id = p_exam and e.school_id = app.my_school() and e.active
+    and e.section_id in (select app.my_sections())
+    and (coalesce(e.released, false) or (now() >= (e.date + e.from_time::time) at time zone 'Asia/Kolkata' and now() <= (e.date + e.to_time::time) at time zone 'Asia/Kolkata'
+      and exists (select 1 from public.exam_attempts a where a.online_exam_id = e.id and a.student_id in (select app.my_students())))));
+end $$;`,
+  /* the right answers, once the result is out and the school chose to show them */
+  exam_answers_shown: `create or replace function app.exam_answers_shown(p_exam text) returns boolean language plpgsql stable security definer set search_path = '' as $$
+begin
+  return exists (select 1 from public.online_exams e where e.id = p_exam and e.school_id = app.my_school() and e.active
+    and e.section_id in (select app.my_sections()) and coalesce(e.released, false) and coalesce(e.show_answers, false));
+end $$;`,
+  exam_released: `create or replace function app.exam_released(p_attempt text) returns boolean language plpgsql stable security definer set search_path = '' as $$
+begin
+  return exists (select 1 from public.exam_attempts a join public.online_exams e on e.id = a.online_exam_id
+    where a.id = p_attempt and coalesce(e.released, false));
+end $$;`,
+  /* the signed-in family's own paper, while answers may still be added */
+  attempt_open: `create or replace function app.attempt_open(p_attempt text) returns boolean language plpgsql stable security definer set search_path = '' as $$
+begin
+  return exists (select 1 from public.exam_attempts a join public.online_exams e on e.id = a.online_exam_id
+    where a.id = p_attempt and a.student_id in (select app.my_students()) and a.submitted_at is null and e.active and not coalesce(e.released, false)
+      and now() <= least(a.started_at::timestamptz + make_interval(mins => e.minutes), (e.date + e.to_time::time) at time zone 'Asia/Kolkata') + interval '2 minutes');
+end $$;`,
   in_admission_cell: `create or replace function app.in_admission_cell() returns boolean language sql stable security definer set search_path = '' as $$
   select coalesce(exists (select 1 from public.profiles p where p.id = auth.uid() and p.admission_cell), false)
 $$;`,
@@ -462,6 +491,39 @@ end $$;`,
   new.score := null;
   new.total := null;
   return new;`),
+  /* a child starts a paper only while it is open, changes answers only until sent or the time is over,
+     and never writes the start time or anything the teacher gives */
+  guard_attempt: trigger('guard_attempt', `  if auth.uid() is null or coalesce(app.my_role(), '') in ('super_admin', 'admin', 'teacher', 'staff') then return new; end if;
+  select x.* into e from public.online_exams x join public.students k on k.id = new.student_id
+    where x.id = new.online_exam_id and x.active and x.section_id = k.section_id and not coalesce(x.released, false);
+  if not found then
+    raise exception 'This exam is not open.' using errcode = '23514';
+  end if;
+  opens := (e.date + e.from_time::time) at time zone 'Asia/Kolkata';
+  closes := (e.date + e.to_time::time) at time zone 'Asia/Kolkata';
+  if tg_op = 'INSERT' then
+    if now() < opens or now() > closes then
+      raise exception 'This exam is not open.' using errcode = '23514';
+    end if;
+    new.started_at := to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"');
+    new.submitted_at := null;
+    new.away := 0;
+    return new;
+  end if;
+  if old.submitted_at is not null then
+    raise exception 'The answers are already sent.' using errcode = '23514';
+  end if;
+  if (new.online_exam_id, new.student_id, new.started_at, new.active) is distinct from (old.online_exam_id, old.student_id, old.started_at, old.active) then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  if now() > least(old.started_at::timestamptz + make_interval(mins => e.minutes), closes) + interval '2 minutes' then
+    raise exception 'The time is over.' using errcode = '23514';
+  end if;
+  new.away := greatest(coalesce(new.away, 0), coalesce(old.away, 0));
+  if new.submitted_at is not null then
+    new.submitted_at := to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"');
+  end if;
+  return new;`, 'e record; opens timestamptz; closes timestamptz;'),
   guard_bus: trigger('guard_bus', `  if auth.uid() is null or coalesce(app.my_role(), '') <> 'other' then return new; end if;
   if new.date is distinct from (now() at time zone 'Asia/Kolkata')::date then
     raise exception 'Only today can be ticked.' using errcode = '23514';
@@ -707,15 +769,22 @@ function fileRules() {
   const ownKid = `(${role} in ('parent', 'student') and "student_id" in (select app.my_students()))`;
   /* (the school column is added further down; a record's school is the signed-in person's own, but for the owner) */
   const inPlace = `split_part("path", '/', 2) = "area" and ((select app.is_owner()) or split_part("path", '/', 1) = (select app.my_school()))`;
+  /* answer papers and vivas: a teacher handles only the children they teach in that subject (ref_id: year.exam.subject) */
+  const theirs = `("area" <> 'answer' or ${role} <> 'teacher' or app.teaches("student_id", split_part("ref_id", '.', 3)))`;
+  /* ... and a family sees one once that result is in */
+  const marked = `exists (select 1 from public.marks m where m.student_id = files.student_id and m.session_id = split_part(files.ref_id, '.', 1)
+      and m.exam_type_id = split_part(files.ref_id, '.', 2) and m.subject_id = split_part(files.ref_id, '.', 3))`;
   const seen = (area, table) => `("area" = '${area}' and exists (select 1 from public.${table} x where x.id = "ref_id"))`;
   return [
     policySql('files', 'read', 'select', [`("by_user" = ${me} and ${role} is not null)`, boss, `("area" = 'ebook' and ${role} is not null)`,
-      `("area" in ('homework', 'answer') and (${staff} or ${ownKid}))`,
+      `("area" = 'homework' and (${staff} or ${ownKid}))`,
+      `("area" = 'answer' and (${staff} or (${ownKid} and ${marked})))`,
       `("area" = 'homework' and "student_id" is null and exists (select 1 from public.homework x where x.id = "ref_id"))`,
+      `("area" = 'exam' and (${role} in ('super_admin', 'admin', 'teacher') or ${ownKid}))`,
       seen('notice', 'notices'), seen('leave', 'leaves'), seen('complaint', 'complaints'), seen('gallery', 'events'), seen('expense', 'expenses'), seen('lesson', 'online_classes')].join('\n    or ')),
-    policySql('files', 'add', 'insert', null, `${inPlace}\n    and (("area" = 'ebook' and ${staff})\n    or ("area" = 'homework' and (${staff} or (${ownKid} and exists (select 1 from public.homework x where x.id = "ref_id"))))\n    or ("area" = 'answer' and ${role} in ('super_admin', 'admin', 'teacher'))\n    or ("area" = 'notice' and ${staff} and exists (select 1 from public.notices x where x.id = "ref_id"))\n    or (${seen('leave', 'leaves')})\n    or (${seen('complaint', 'complaints')})\n    or ("area" = 'gallery' and ${staff} and exists (select 1 from public.events x where x.id = "ref_id"))\n    or ("area" = 'expense' and ${role} in ('super_admin', 'admin', 'staff') and exists (select 1 from public.expenses x where x.id = "ref_id"))\n    or ("area" = 'lesson' and ${role} in ('super_admin', 'admin', 'teacher') and exists (select 1 from public.online_classes x where x.id = "ref_id")))`),
-    policySql('files', 'change', 'update', staff, `${staff} and ${inPlace}`),
-    policySql('files', 'remove', 'delete', `("area" in ('ebook', 'notice') and ${staff})\n    or ("area" = 'gallery' and ${staff} and "by_user" = ${me})\n    or ${boss}\n    or (${role} = 'teacher' and "area" <> 'expense')\n    or ("area" in ('leave', 'complaint', 'expense') and "by_user" = ${me})`)
+    policySql('files', 'add', 'insert', null, `${inPlace}\n    and (("area" = 'ebook' and ${staff})\n    or ("area" = 'homework' and (${staff} or (${ownKid} and exists (select 1 from public.homework x where x.id = "ref_id"))))\n    or ("area" = 'answer' and ${role} in ('super_admin', 'admin', 'teacher') and ${theirs})\n    or ("area" = 'exam' and (${boss} or (${ownKid} and app.attempt_open(split_part("ref_id", '.', 1)))))\n    or ("area" = 'notice' and ${staff} and exists (select 1 from public.notices x where x.id = "ref_id"))\n    or (${seen('leave', 'leaves')})\n    or (${seen('complaint', 'complaints')})\n    or ("area" = 'gallery' and ${staff} and exists (select 1 from public.events x where x.id = "ref_id"))\n    or ("area" = 'expense' and ${role} in ('super_admin', 'admin', 'staff') and exists (select 1 from public.expenses x where x.id = "ref_id"))\n    or ("area" = 'lesson' and ${role} in ('super_admin', 'admin', 'teacher') and exists (select 1 from public.online_classes x where x.id = "ref_id")))`),
+    policySql('files', 'change', 'update', `${staff} and ${theirs}`, `${staff} and ${inPlace} and ${theirs}`),
+    policySql('files', 'remove', 'delete', `("area" in ('ebook', 'notice') and ${staff})\n    or ("area" = 'gallery' and ${staff} and "by_user" = ${me})\n    or ${boss}\n    or (${role} = 'teacher' and "area" not in ('expense', 'exam') and ${theirs})\n    or ("area" = 'exam' and "by_user" = ${me} and app.attempt_open(split_part("ref_id", '.', 1)))\n    or ("area" in ('leave', 'complaint', 'expense') and "by_user" = ${me})`)
   ].join('\n');
 }
 
@@ -748,6 +817,7 @@ begin
       when 'complaint' then (select app.my_role()) is not null
       when 'notice' then (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher')
       when 'answer' then (select app.my_role()) in ('super_admin', 'admin', 'teacher')
+      when 'exam' then (select app.my_role()) in ('super_admin', 'admin') or app.attempt_open(split_part((storage.foldername(name))[3], '.', 1))
       when 'gallery' then (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher')
       when 'expense' then (select app.my_role()) in ('super_admin', 'admin', 'staff')
       when 'lesson' then (select app.my_role()) in ('super_admin', 'admin', 'teacher')
@@ -755,8 +825,11 @@ begin
   drop policy if exists "erp_files_remove" on storage.objects;
   create policy "erp_files_remove" on storage.objects for delete to authenticated using (bucket_id = 'erp-files'
     and ((select app.is_owner()) or (storage.foldername(name))[1] = (select app.my_school()))
-    and (owner_id = (select auth.uid())::text or (select app.my_role()) in ('super_admin', 'admin')
-      or ((select app.my_role()) in ('staff', 'teacher') and (storage.foldername(name))[2] <> 'expense')));
+    and ((owner_id = (select auth.uid())::text and ((storage.foldername(name))[2] <> 'exam' or app.attempt_open(split_part((storage.foldername(name))[3], '.', 1))))
+      or (select app.my_role()) in ('super_admin', 'admin')
+      or ((select app.my_role()) in ('staff', 'teacher') and (storage.foldername(name))[2] not in ('expense', 'answer', 'exam'))
+      or ((select app.my_role()) = 'teacher' and (storage.foldername(name))[2] = 'answer'
+        and exists (select 1 from public.files f where f.path = objects.name and app.teaches(f.student_id, split_part(f.ref_id, '.', 3))))));
 end $storage$;`;
 
 function certificateRules() {
@@ -836,6 +909,13 @@ function rowRules(t) {
       `(${role} = 'parent' and ("student_id" in (select app.my_students()) or "guardian_id" = (select app.my_guardian_id())))`,
       `(${role} = 'student' and ("student_id" in (select app.my_students()) or "guardian_id" in (select app.my_guardians())))`].join('\n    or ');
   }
+  /* an online paper: a child sees the questions only while it is open, the answers and marks only after */
+  if (t === 'exam_sheets' || t === 'exam_keys' || t === 'exam_checks') {
+    const ownExam = t === 'exam_sheets' ? 'app.exam_visible("online_exam_id")'
+      : t === 'exam_keys' ? 'app.exam_answers_shown("online_exam_id")'
+        : '"student_id" in (select app.my_students()) and app.exam_released("attempt_id")';
+    read = `${role} in ('super_admin', 'admin', 'teacher')\n    or (${role} in ('parent', 'student') and ${ownExam})`;
+  }
   /* a person always sees what they themselves added (the app reads a new row back);
      not through this door for those who read a view, or private columns would slip out */
   const viewers = roles.filter(r => S.viaView(r, t));
@@ -883,6 +963,7 @@ function rowRules(t) {
     list.push(policySql(t, 'teach_add', 'insert', null, check, true));
     list.push(policySql(t, 'teach_change', 'update', before, check, true));
   }
+  if (t === 'exam_attempts' || t === 'exam_checks') list.push(policySql(t, 'teach_remove', 'delete', `${role} <> 'teacher' or app.teaches("student_id", null)`, null, true));
   /* nobody marks attendance for a day that has not come; only a leave may be written ahead */
   if (t === 'student_attendance' || t === 'staff_attendance') {
     const notAhead = `"date" <= ${today} or "status" = 'L'`;
@@ -1261,7 +1342,14 @@ create or replace function public.password_changed() returns void language sql s
   update public.profiles set must_change = false where id = auth.uid() and must_change
 $$;
 revoke all on function public.password_changed() from public, anon;
-grant execute on function public.password_changed() to authenticated;`;
+grant execute on function public.password_changed() to authenticated;
+
+-- the server's clock, for the online exam timer
+create or replace function public.server_now() returns text language sql stable set search_path = '' as $$
+  select to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+$$;
+revoke all on function public.server_now() from public, anon;
+grant execute on function public.server_now() to authenticated;`;
 
 const VIEWS = `-- how many points each house has, day by day, without saying whose they are
 create or replace view public."house_scores" as
@@ -1420,6 +1508,76 @@ end $$;
 revoke all on function public.apply_admission(text, text, text, text, text, boolean, date, text) from public;
 grant execute on function public.apply_admission(text, text, text, text, text, boolean, date, text) to anon, authenticated;`;
 
+/* phones that asked to hear their family's news (the Android app). A phone holds a long random word of its
+   own, and with it can read only this: absences, notices, birthday wishes and fee reminders of its person. */
+const PHONE = `-- news for phones: only the three functions below touch this table
+create table if not exists public."phone_devices" (
+  "id" text primary key default gen_random_uuid()::text,
+  "profile_id" uuid not null references public."profiles"("id") on delete cascade,
+  "token_hash" text not null unique,
+  "created_at" timestamptz not null default now(),
+  "seen_at" timestamptz
+);
+create index if not exists "phone_devices_profile_idx" on public."phone_devices" ("profile_id");
+alter table public."phone_devices" enable row level security;
+revoke all on public."phone_devices" from anon, authenticated;
+
+create or replace function public.phone_on() returns text language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); word text;
+begin
+  if me is null or app.my_role() is null then raise exception 'Not allowed: sign in first'; end if;
+  word := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+  -- five phones for one login; the oldest makes room
+  delete from public.phone_devices where id in (select d.id from public.phone_devices d where d.profile_id = me order by d.created_at desc offset 4);
+  insert into public.phone_devices (profile_id, token_hash) values (me, encode(sha256(convert_to(word, 'UTF8')), 'hex'));
+  return word;
+end $$;
+revoke all on function public.phone_on() from public, anon;
+grant execute on function public.phone_on() to authenticated;
+
+create or replace function public.phone_off(p_key text) returns void language sql security definer set search_path = '' as $$
+  delete from public.phone_devices where token_hash = encode(sha256(convert_to(coalesce(p_key, ''), 'UTF8')), 'hex')
+$$;
+revoke all on function public.phone_off(text) from public;
+grant execute on function public.phone_off(text) to anon, authenticated;
+
+create or replace function public.phone_news(p_key text) returns json language plpgsql security definer set search_path = '' as $$
+declare
+  word text := encode(sha256(convert_to(coalesce(p_key, ''), 'UTF8')), 'hex');
+  me record; kids text[]; classes text[]; today date := (now() at time zone 'Asia/Kolkata')::date; list json;
+begin
+  select p.role, p.school_id, p.staff_id, p.student_id, p.guardian_id into me from public.phone_devices d join public.profiles p on p.id = d.profile_id
+    where d.token_hash = word and p.status = 'active' and p.active
+      and (p.role = 'super_admin' or exists (select 1 from public.school s where s.id = p.school_id and s.active));
+  if not found then return json_build_object('ok', false); end if;
+  update public.phone_devices set seen_at = now() where token_hash = word;
+  kids := array(select s.id from public.students s where s.school_id = me.school_id and ((me.role = 'student' and s.id = me.student_id)
+    or (me.role = 'parent' and me.guardian_id in (s.guardian_id, s.father_id, s.mother_id, s.local_guardian_id) and s.active)));
+  classes := array(select c.class_id from public.sections c join public.students s on s.section_id = c.id where s.id = any(kids));
+  select coalesce(json_agg(json_build_object('id', x.id, 'kind', x.kind, 'name', x.name, 'date', to_char(x.day, 'DD-MM-YYYY'), 'today', x.day = today, 'title', x.title, 'body', x.body) order by x.day desc, x.id), '[]'::json) into list from (
+    select 'abs:' || a.id as id, 'absent' as kind, split_part(s.name, ' ', 1) as name, a.date as day, null::text as title, null::text as body
+      from public.student_attendance a join public.students s on s.id = a.student_id
+      where a.student_id = any(kids) and a.status = 'A' and a.active and a.date between today - 2 and today
+    union all
+    select 'ntc:' || n.id, 'notice', null, n.date, n.title, left(coalesce(n.body, ''), 200)
+      from public.notices n where n.school_id = me.school_id and n.active and n.date between today - 6 and today
+        and n.audience = any(case me.role when 'parent' then array['all', 'parents'] when 'student' then array['all', 'students'] when 'teacher' then array['all', 'teachers', 'staff']
+          when 'staff' then array['all', 'staff'] when 'other' then array['all', 'staff'] else array['all', 'parents', 'students', 'teachers', 'staff'] end)
+        and (n.class_id is null or me.role not in ('parent', 'student') or n.class_id = any(classes))
+    union all
+    select 'wsh:' || w.id, 'wish', split_part(coalesce(s.name, t.name, ''), ' ', 1), w.date, null, w.message
+      from public.wishes w left join public.students s on s.id = w.student_id left join public.staff t on t.id = w.staff_id
+      where w.school_id = me.school_id and w.active and w.date = today and (w.student_id = any(kids) or (me.staff_id is not null and w.staff_id = me.staff_id))
+    union all
+    select 'alt:' || f.id, 'fee', split_part(s.name, ' ', 1), f.date, null, f.body
+      from public.alerts f join public.students s on s.id = f.student_id
+      where f.school_id = me.school_id and f.active and f.student_id = any(kids) and f.date between today - 6 and today
+  ) x;
+  return json_build_object('ok', true, 'school', (select s.name from public.school s where s.id = me.school_id), 'items', list);
+end $$;
+revoke all on function public.phone_news(text) from public;
+grant execute on function public.phone_news(text) to anon, authenticated;`;
+
 /* ================= supabase/schema.sql ================= */
 const out = [];
 const say = s => out.push(s);
@@ -1502,7 +1660,7 @@ create table if not exists public."wa_sessions" (
 `);
 
 say(`-- Who is signed in? These answer nothing for a login that is not approved, so it sees nothing.
-${['my_role', 'sees_private', 'my_staff_id', 'my_guardian_id', 'my_students', 'my_sections', 'my_classes', 'my_school', 'complaint_incharge', 'in_admission_cell', 'is_owner', 'my_guardians', 'my_vehicles', 'my_routes', 'bus_students', 'teaches', 'class_students', 'on_leave', 'my_hostel_students', 'is_warden'].map(n => fn[n]).join('\n')}
+${['my_role', 'sees_private', 'my_staff_id', 'my_guardian_id', 'my_students', 'my_sections', 'my_classes', 'my_school', 'complaint_incharge', 'in_admission_cell', 'is_owner', 'my_guardians', 'my_vehicles', 'my_routes', 'bus_students', 'teaches', 'class_students', 'on_leave', 'my_hostel_students', 'is_warden', 'exam_visible', 'exam_answers_shown', 'exam_released', 'attempt_open'].map(n => fn[n]).join('\n')}
 ${LOCK_FUNCTIONS}
 `);
 
@@ -1576,6 +1734,7 @@ ${fn.guard_early}
 ${fn.guard_slip}
 ${fn.guard_online}
 ${fn.guard_quiz}
+${fn.guard_attempt}
 ${fn.guard_bus}
 
 -- what a family asks to have changed
@@ -1635,6 +1794,7 @@ for (const t of ORDER.concat(['profiles'])) {
   if (t === 'slip_answers') trig('erp_guard', 'before insert or update', 'guard_slip');
   if (t === 'class_joins' || t === 'doubts') trig('erp_guard', 'before insert', 'guard_online');
   if (t === 'quiz_answers') trig('erp_guard', 'before insert', 'guard_quiz');
+  if (t === 'exam_attempts') trig('erp_guard', 'before insert or update', 'guard_attempt');
   if (t === 'bus_ticks') trig('erp_guard', 'before insert or update', 'guard_bus');
   if (t === 'requests') trig('erp_guard', 'before insert', 'guard_request');
   if (t === 'claims') trig('erp_guard', 'before insert or update', 'guard_claim');
@@ -1737,6 +1897,7 @@ grant select on public."audit_log", public."table_versions", public."staff_names
 `);
 say(LOGIN_SQL + '\n');
 say(APPLY + '\n');
+say(PHONE + '\n');
 say(STORAGE + '\n');
 
 /* ================= supabase/migrate-multischool.sql ================= */

@@ -119,18 +119,99 @@
     } }, icon('⤵️'), h('span', null, t('openFile'))))), actions: [{ icon: '👍', label: t('ok'), kind: 'soft' }] });
   }
 
-  /* o: { area, refId, studentId, title, empty, add (may add), remove (row => may take away), keep (row => shown), label, sub, onchange } */
+  /* ---------- recording a viva: small enough to keep, three minutes at most ---------- */
+  const LIMIT = 180;
+  const canRecord = () => !!(g.MediaRecorder && g.navigator.mediaDevices && g.navigator.mediaDevices.getUserMedia);
+  const mimeFor = video => (video ? ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'] : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'])
+    .find(m => g.MediaRecorder.isTypeSupported(m)) || '';
+  const clockText = n => Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+
+  /* records in the app itself; gives the file, or null when given up */
+  function record(video, name) {
+    const { h, btn, clear, beep, modal } = g.UI;
+    return new Promise(done => {
+      let stream = null, rec = null, parts = [], made = null, timer = 0, secs = 0, facing = 'environment', link = '', shut = false, over = false, box = null;
+      const finish = value => { if (!over) { over = true; done(value); } };
+      const screen = h(video ? 'video' : 'audio', video ? { class: 'filepic recview', playsInline: true, autoplay: true, id: 'recScreen' } : { id: 'recScreen', controls: true, hidden: true });
+      const face = video ? null : h('p', { class: 'recface', 'aria-hidden': 'true' }, '🎙️');
+      const clock = h('p', { class: 'center big', id: 'recClock' }, '0:00 / ' + clockText(LIMIT));
+      const bar = h('div', { class: 'actions mid' });
+      const note = h('p', { class: 'note' }, '⏱️ ' + t('recHint'));
+      const show = (...buttons) => clear(bar).append(...buttons.filter(Boolean));
+      const release = () => { if (stream) stream.getTracks().forEach(x => x.stop()); stream = null; };
+      const forget = () => { if (link) URL.revokeObjectURL(link); link = ''; };
+      const stop = () => { clearInterval(timer); if (rec && rec.state !== 'inactive') rec.stop(); };
+      async function open() {
+        release();
+        forget();
+        screen.removeAttribute('src');
+        clock.textContent = '0:00 / ' + clockText(LIMIT);
+        show();
+        try {
+          stream = await g.navigator.mediaDevices.getUserMedia({ audio: true,
+            video: video ? { facingMode: facing, width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15 } } : false });
+        } catch (e) {
+          note.textContent = '⚠️ ' + t(e && e.name === 'NotFoundError' ? 'recNone' : 'recDenied');
+          note.classList.add('warn');
+          return show(btn('🔁', t('recAgain'), () => { note.textContent = '⏱️ ' + t('recHint'); note.classList.remove('warn'); open(); }, 'soft', { id: 'recAgain' }));
+        }
+        if (shut) return release();
+        if (video) { screen.srcObject = stream; screen.muted = true; screen.controls = false; const p = screen.play(); if (p) p.catch(() => {}); } else screen.hidden = true;
+        show(btn('⏺️', t('recStart'), start, 'primary', { id: 'recStart' }),
+          video ? btn('🔄', t('flipCamera'), () => { facing = facing === 'environment' ? 'user' : 'environment'; open(); }, 'soft', { id: 'recFlip' }) : null);
+      }
+      function start() {
+        if (!stream) return;
+        parts = [];
+        const mime = mimeFor(video);
+        rec = new g.MediaRecorder(stream, Object.assign({ videoBitsPerSecond: 250000, audioBitsPerSecond: 32000 }, mime ? { mimeType: mime } : {}));
+        rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
+        rec.onstop = review;
+        rec.start(1000);
+        secs = 0;
+        timer = setInterval(() => { secs++; clock.textContent = clockText(secs) + ' / ' + clockText(LIMIT); if (secs >= LIMIT) stop(); }, 1000);
+        beep('click');
+        show(btn('⏹️', t('recStop'), stop, 'danger', { id: 'recStop' }));
+      }
+      /* look at it, then keep it or do it again */
+      function review() {
+        release();
+        if (shut) return;
+        const type = String(rec.mimeType || mimeFor(video) || (video ? 'video/webm' : 'audio/webm')).split(';')[0];
+        made = new g.File(parts, name + '.' + (/mp4/.test(type) ? (video ? 'mp4' : 'm4a') : 'webm'), { type });
+        link = URL.createObjectURL(made);
+        if (video) { screen.srcObject = null; screen.muted = false; screen.controls = true; } else screen.hidden = false;
+        screen.src = link;
+        show(btn('💾', t('save'), () => { finish(made); box.close(); }, 'primary', { id: 'recSave' }),
+          btn('🔁', t('recAgain'), open, 'soft', { id: 'recAgain' }));
+      }
+      const close = () => {
+        if (shut) return;
+        shut = true;
+        clearInterval(timer);
+        if (rec && rec.state !== 'inactive') rec.stop();
+        release();
+        forget();
+        finish(null);
+      };
+      box = modal({ icon: video ? '🎥' : '🎙️', title: t(video ? 'recVideo' : 'recAudio'), onClose: close,
+        body: h('div', { class: 'stack center' }, face, screen, clock, note, bar), actions: [{ icon: '↩️', label: t('cancel'), kind: 'soft', id: 'recCancel' }] });
+      open();
+    });
+  }
+
+  /* o: { area, refId, studentId, title, empty, add (may add), remove (row => may take away), keep (row => shown), label, sub, onchange, record (the name a recording gets) } */
   function panel(o) {
-    const { h, ibtn, clear, beep, toast, oops, confirm, icon } = g.UI;
+    const { h, btn, ibtn, clear, beep, toast, oops, confirm, icon } = g.UI;
     const box = h('div', { class: 'files', 'data-files': o.area });
     let busy = false;
     const paint = () => {
       const list = of(o.area, o.refId).filter(o.keep || (() => true));
-      const input = o.add ? h('input', { type: 'file', multiple: true, accept: ACCEPT, hidden: true, onchange: async e => {
-        const picked = [...e.target.files];
+      /* files chosen, or recorded just now */
+      const take = async (picked, input) => {
         if (!picked.length || busy) return;
         const bad = picked.map(f => problem(f, 'work')).filter(Boolean);
-        if (bad.length) { e.target.value = ''; return oops(t('oops'), bad.join(' ')); }
+        if (bad.length) { if (input) input.value = ''; return oops(t('oops'), bad.join(' ')); }
         busy = true;
         const ride = g.Doodles.bus(t('uploading'));
         try {
@@ -139,7 +220,10 @@
           if (o.onchange) o.onchange();
         } catch (err) { oops(t('oops'), err.message); }
         finally { ride.close(); busy = false; paint(); }
-      } }) : null;
+      };
+      const input = o.add ? h('input', { type: 'file', multiple: true, accept: ACCEPT, hidden: true, onchange: e => take([...e.target.files], e.target) }) : null;
+      const recorders = o.add && o.record && canRecord() ? h('div', { class: 'actions mid' }, [['🎥', 'recVideo', true], ['🎙️', 'recAudio', false]]
+        .map(([ic, key, video]) => btn(ic, t(key), async () => { const f = await record(video, o.record); if (f) await take([f]); }, 'soft', { id: key }))) : null;
       clear(box).append(...[
         o.title && (list.length || o.add || o.empty) ? h('h4', null, icon('📎'), ' ', o.title) : null,
         list.length ? h('div', { class: 'rows' }, list.map(f => h('div', { class: 'row static', 'data-file': f.id },
@@ -149,12 +233,13 @@
             if (!(await confirm(t('deleteAsk', { name: f.name }), ''))) return;
             try { await remove(f); beep('del'); if (o.onchange) o.onchange(); paint(); } catch (err) { oops(t('oops'), err.message); }
           }) : null))) : o.empty ? h('p', { class: 'muted' }, o.empty) : null,
-        input ? h('div', { class: 'actions mid' }, h('label', { class: 'btn soft filebtn', tabIndex: 0, role: 'button', onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); input.click(); } } }, icon('➕'), h('span', null, o.label || t('addFile')), input)) : null
+        input ? h('div', { class: 'actions mid' }, h('label', { class: 'btn soft filebtn', tabIndex: 0, role: 'button', onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); input.click(); } } }, icon('➕'), h('span', null, o.label || t('addFile')), input)) : null,
+        recorders
       ].filter(Boolean));
     };
     paint();
     return box;
   }
 
-  g.Files = { MAX, problem, kindOf, save, url, remove, of, size, panel, view };
+  g.Files = { MAX, problem, kindOf, save, url, remove, of, size, panel, view, face: f => FACE[typeOf(f)] };
 })(window);

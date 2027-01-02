@@ -640,7 +640,7 @@
       const values = all(), out = {};
       for (const it of items) {
         let v = valueOf(it);
-        if (!visible(it, values)) v = '';
+        if (!visible(it, values)) v = it.f.type === 'bool' ? false : ''; /* a hidden yes/no is a no, never an empty box */
         if ((it.f.type === 'int' || it.f.type === 'money' || it.f.type === 'num') && v !== '') v = Number(v);
         out[it.f.n] = v;
       }

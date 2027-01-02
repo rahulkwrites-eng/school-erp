@@ -64,7 +64,12 @@
     lead: ['new', 'followup', 'admitted', 'closed'],
     certKind: ['bonafide', 'dob', 'character', 'tc', 'feepaid', 'attendance', 'nodues', 'medium', 'merit', 'participation', 'other', 'experience', 'relieving', 'salary', 'service', 'noc', 'appointment', 'appreciation'],
     certState: ['requested', 'issued', 'rejected'],
-    fileArea: ['ebook', 'homework', 'answer', 'notice', 'leave', 'complaint', 'gallery', 'expense', 'lesson'],
+    alertKind: ['fee'],
+    /* the kinds of question a real paper has */
+    qtype: ['mcq', 'multi', 'ar', 'tf', 'blank', 'match', 'oneword', 'order', 'numeric', 'odd', 'vsa', 'sa', 'la', 'case', 'diagram', 'map'],
+    qlevel: ['easy', 'average', 'hard'],
+    qskill: ['knowledge', 'understanding', 'application'],
+    fileArea: ['ebook', 'homework', 'answer', 'notice', 'leave', 'complaint', 'gallery', 'expense', 'lesson', 'exam'],
     medium: ['english', 'hindi', 'both', 'regional'],
     vehicle: ['bus', 'van', 'auto'],
     conduct: ['excellent', 'good', 'fair'],
@@ -600,6 +605,118 @@
     title: ['student_id'], sub: ['date']
   });
 
+  /* ---------- examinations: a bank of questions, papers made from it, and papers taken online ---------- */
+  def('questions', {
+    icon: '❓', group: 'study', label: 'qbank', one: 'question', custom: true, mineToEdit: ['teacher'],
+    acl: { admin: 'crud', teacher: 'crud' },
+    fields: [
+      F('class_id', 'ref', { ref: 'classes', r: 1 }),
+      F('subject_id', 'ref', { ref: 'subjects', r: 1 }),
+      F('chapter', 'text', { max: 80 }),
+      F('qtype', 'select', { l: 'type', opts: OPT.qtype, r: 1 }),
+      F('marks', 'num', { r: 1, min: 0.5, max: 100 }),
+      F('level', 'select', { opts: OPT.qlevel, hidden: 1 }),
+      F('skill', 'select', { opts: OPT.qskill, hidden: 1 }),
+      F('question', 'area', { r: 1, max: 2000 }),
+      /* the choices, the right answer and the marking hints */
+      F('body', 'json', { hidden: 1 }),
+      F('image', 'image', { hidden: 1 })
+    ],
+    title: ['question'], sub: ['qtype', 'marks'], sort: '-created_at'
+  });
+  def('papers', {
+    icon: '📃', group: 'study', label: 'papers', one: 'paper', custom: true, mineToEdit: ['teacher'],
+    acl: { admin: 'crud', teacher: 'crud' },
+    fields: [
+      F('class_id', 'ref', { ref: 'classes', r: 1 }),
+      F('subject_id', 'ref', { ref: 'subjects', r: 1 }),
+      F('exam_type_id', 'ref', { ref: 'exam_types', l: 'exam' }),
+      F('session_id', 'ref', { ref: 'sessions', l: 'session', hidden: 1 }),
+      F('title', 'text', { r: 1, max: 100 }),
+      F('date', 'date'),
+      F('minutes', 'int', { hidden: 1, r: 1, min: 5, max: 360 }),
+      F('max_marks', 'int', { r: 1, min: 1, max: 1000 }),
+      F('instructions', 'area', { hidden: 1, max: 2000 }),
+      /* the sections with their questions, as they stand in this paper */
+      F('sections', 'json', { hidden: 1 })
+    ],
+    title: ['title'], sub: ['class_id', 'subject_id'], sort: '-created_at'
+  });
+  /* one paper set for one section, open between two times */
+  def('online_exams', {
+    icon: '🖥️', group: 'study', label: 'onlineExams', one: 'onlineExam', own: 'section_id', custom: true, mineToEdit: ['teacher'],
+    acl: { admin: 'crud', teacher: 'crud', parent: 'ro', student: 'ro' },
+    fields: [
+      F('paper_id', 'ref', { ref: 'papers', l: 'paper', hidden: 1 }),
+      F('section_id', 'ref', { ref: 'sections', r: 1 }),
+      F('subject_id', 'ref', { ref: 'subjects', r: 1 }),
+      F('exam_type_id', 'ref', { ref: 'exam_types', l: 'exam' }),
+      F('session_id', 'ref', { ref: 'sessions', l: 'session', hidden: 1 }),
+      F('title', 'text', { r: 1, max: 100 }),
+      F('date', 'date', { r: 1 }),
+      F('from_time', 'time', { r: 1, hidden: 1 }),
+      F('to_time', 'time', { r: 1, hidden: 1 }),
+      F('minutes', 'int', { hidden: 1, r: 1, min: 5, max: 360 }),
+      F('max_marks', 'num', { hidden: 1, r: 1, min: 1, max: 1000 }),
+      F('instructions', 'area', { hidden: 1, max: 2000 }),
+      F('released', 'bool', { hidden: 1 }),
+      F('show_answers', 'bool', { hidden: 1 })
+    ],
+    title: ['title'], sub: ['section_id', 'date'], sort: '-date'
+  });
+  /* the questions as a child sees them, without the answers; shown only while the exam is open */
+  def('exam_sheets', {
+    icon: '📄', group: 'study', label: 'onlineExams', one: 'onlineExam', custom: true, mineToEdit: ['teacher'],
+    uniq: [['online_exam_id']],
+    acl: { admin: 'crud', teacher: 'crud', parent: 'ro', student: 'ro' },
+    fields: [
+      F('online_exam_id', 'ref', { ref: 'online_exams', l: 'onlineExam', r: 1, weak: 1 }),
+      F('questions', 'json', { r: 1, hidden: 1 })
+    ],
+    title: ['online_exam_id']
+  });
+  def('exam_keys', {
+    icon: '🔑', group: 'study', label: 'onlineExams', one: 'onlineExam', custom: true, mineToEdit: ['teacher'],
+    uniq: [['online_exam_id']],
+    acl: { admin: 'crud', teacher: 'crud', parent: 'ro', student: 'ro' },
+    fields: [
+      F('online_exam_id', 'ref', { ref: 'online_exams', l: 'onlineExam', r: 1, weak: 1 }),
+      F('answers', 'json', { r: 1, hidden: 1 })
+    ],
+    title: ['online_exam_id']
+  });
+  /* one child's answers to one online exam */
+  def('exam_attempts', {
+    icon: '🖊️', group: 'study', label: 'onlineExams', one: 'onlineExam', own: 'student_id', custom: true, teaches: 'student',
+    uniq: [['online_exam_id', 'student_id']],
+    acl: { admin: 'crud', teacher: 'crud', parent: 'cruo', student: 'cruo' },
+    fields: [
+      F('online_exam_id', 'ref', { ref: 'online_exams', l: 'onlineExam', r: 1, weak: 1 }),
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('answers', 'json', { hidden: 1 }),
+      F('started_at', 'text', { hidden: 1, max: 30 }),
+      F('submitted_at', 'text', { hidden: 1, max: 30 }),
+      /* how often the child left the exam screen */
+      F('away', 'int', { hidden: 1, min: 0, max: 10000 })
+    ],
+    title: ['student_id']
+  });
+  /* what the teacher gave; a family sees it once the result is declared */
+  def('exam_checks', {
+    icon: '✔️', group: 'study', label: 'onlineExams', one: 'onlineExam', own: 'student_id', custom: true, teaches: 'student',
+    uniq: [['attempt_id']],
+    acl: { admin: 'crud', teacher: 'crud', parent: 'ro', student: 'ro' },
+    fields: [
+      F('attempt_id', 'ref', { ref: 'exam_attempts', l: 'onlineExam', r: 1, weak: 1 }),
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('marks', 'json', { hidden: 1 }),
+      F('score', 'num', { r: 1, min: 0, max: 1000 }),
+      F('max', 'num', { hidden: 1, r: 1, min: 0, max: 1000 }),
+      F('remark', 'text', { max: 300 })
+    ],
+    title: ['student_id']
+  });
+
   def('student_attendance', {
     icon: '🙋', group: 'study', label: 'studentAttendance', one: 'attendance', own: 'student_id', custom: true, teaches: 'attendance',
     uniq: [['student_id', 'date']],
@@ -1030,6 +1147,19 @@
       F('message', 'text', { max: 150 })
     ],
     title: ['student_id', 'staff_id'], sub: ['date']
+  });
+
+  /* a word the school sends to one family's phones: a fee that is due */
+  def('alerts', {
+    icon: '📲', group: 'office', label: 'phoneAlerts', one: 'phoneAlert', own: 'student_id', custom: true,
+    acl: { admin: 'crud', staff: 'crud', parent: 'ro', student: 'ro' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('kind', 'select', { opts: OPT.alertKind, d: 'fee', hidden: 1 }),
+      F('body', 'text', { l: 'message', r: 1, max: 300 }),
+      F('date', 'date', { r: 1, d: 'today' })
+    ],
+    title: ['student_id'], sub: ['date'], sort: '-date'
   });
 
   /* a teacher's note to the parents of one child, or of a whole class */

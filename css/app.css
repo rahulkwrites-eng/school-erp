@@ -339,6 +339,9 @@ body:has(> .shade) .toasts { top: calc(10px + env(safe-area-inset-top, 0px)); bo
 .actions.mid { justify-content: center; }
 .filebtn { cursor: pointer; }
 .filepic { max-width: 100%; max-height: 60vh; border-radius: 14px; }
+.recview { width: 100%; max-width: 340px; background: #000; margin: 0 auto; }
+.recface { font-size: 3.4rem; margin: 0; text-align: center; }
+
 .ticker .row .btn.mini { flex: 0 0 auto; min-height: 40px; padding: 0 12px; }
 .wishbanner { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 22px; background: linear-gradient(135deg, color-mix(in srgb, var(--acc) 30%, var(--card)), color-mix(in srgb, var(--sun) 40%, var(--card))); }
 .wishbanner .big { font-size: 2.6rem; animation: bob 1.4s ease-in-out infinite alternate; }
@@ -1269,3 +1272,119 @@ label.field textarea { resize: vertical; }
 .qblock input[type="text"] { min-width: 0; width: 100%; min-height: 44px; padding: 8px 12px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); }
 .optline { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
 .optline input[type="radio"] { width: 22px; height: 22px; flex: none; accent-color: var(--pri); }
+
+/* ---------- examinations ---------- */
+.stack.tight { gap: 6px; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0 10px; }
+input.mini { width: 5.5rem; min-height: 44px; padding: 6px 10px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); text-align: center; }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tools .pickhold { display: contents; }
+.tools .pickhold > .pick { flex: 1 1 auto; max-width: 20em; }
+.tools .pickhold > .pick select { flex: 1; }
+.rows.pickrows { max-height: 52vh; overflow-y: auto; }
+
+/* a question as it is read */
+.qview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; text-align: start; }
+.qview p, .qcard p, .qcheck p { margin: 0; overflow-wrap: anywhere; }
+.qtext { font-size: 1.08rem; font-weight: 600; white-space: pre-wrap; }
+.qimg { justify-self: center; max-width: 100%; max-height: 280px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+.passage { padding: 10px 12px; border-radius: 14px; background: var(--soft); white-space: pre-wrap; }
+.qview ul.qopts { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.qopts li { padding: 4px 10px; border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; }
+.qopts li.right { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--card)); font-weight: 700; }
+.keyline { padding: 6px 10px; border-radius: 12px; background: color-mix(in srgb, var(--ok) 12%, var(--card)); overflow-wrap: anywhere; white-space: pre-wrap; }
+.qpart { display: grid; gap: 4px; padding-top: 8px; border-top: 1px dashed var(--line); text-align: start; }
+
+/* writing a question */
+.pairline { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 6px; text-align: start; overflow-wrap: anywhere; }
+.pairline.head { font-size: .86rem; color: var(--mut); }
+.pairline input, .pairline select, .answerbox input[type="text"], .answerbox textarea, .qeditor input[type="text"], .qeditor textarea { width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); }
+.qeditor textarea, .answerbox textarea { resize: vertical; }
+.optline input[type="checkbox"] { width: 22px; height: 22px; flex: none; accent-color: var(--pri); }
+.optline input[type="text"] { flex: 1; }
+.qpic { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+.qpic img { max-width: 100%; max-height: 140px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+
+/* the question paper being built */
+.panel.papersec { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.sectop { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
+.sectop .secnote { flex: 1 1 230px; }
+input.sechead, input.secnote { min-width: 0; width: 100%; min-height: 42px; padding: 6px 10px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); }
+input.sechead { font-family: var(--display); font-weight: 800; }
+input.secnote { font-size: .9rem; }
+input.sechead:disabled, input.secnote:disabled { border-color: transparent; background: var(--soft); opacity: 1; }
+.qrow { display: flex; gap: 8px; padding-top: 8px; border-top: 1px dashed var(--line); text-align: start; }
+.qrow p { margin: 0; overflow-wrap: anywhere; }
+.qno { min-width: 1.8em; }
+.qor { color: var(--mut); }
+.qtools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+.qtools .btn { min-height: 36px; padding: .25rem .6rem; font-size: .84rem; }
+.qtools .ibtn.mini, .sectop .ibtn.mini { width: 36px; height: 36px; border-radius: 10px; }
+
+/* two buttons to a line; one left over sits in the middle */
+.actions.paperacts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: stretch; }
+.actions.paperacts > .btn { flex-direction: column; justify-content: center; gap: 3px; min-width: 0; padding-inline: 8px; line-height: 1.2; }
+.actions.paperacts > .btn:last-child:nth-child(odd) { grid-column: 1 / -1; justify-self: center; min-width: 50%; }
+.tools.bankfilters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tools.bankfilters > .pick, .tools.bankfilters .pickhold > .pick { width: 100%; max-width: none; }
+.tools.bankfilters .pick select, .tools.bankfilters .pick input { flex: 1; width: 100%; }
+.chips.secpick { justify-content: flex-start; }
+.row.examrow > .btn { margin-inline: auto; }
+
+/* writing an exam: the whole screen is the paper, so the menu steps aside */
+#app:has(.takepage) > nav.bottom { display: none; }
+#app:has(.takepage) { padding-bottom: 24px; }
+@media (min-width: 900px) { #app.inapp:has(.takepage) { padding-inline: 16px; } }
+.exambar { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px); z-index: 12; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; border: 2px solid var(--line); border-radius: 18px; background: var(--card); box-shadow: var(--shadow); }
+.clockface { font-family: var(--display); font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.clockface.low { color: var(--err); animation: low 1s ease-in-out infinite; }
+@keyframes low { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .clockface.low { animation: none; } }
+.savestate { min-width: 1.5em; text-align: end; }
+.palette { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.pal { width: 40px; height: 40px; padding: 0; border: 2px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-family: var(--display); font-weight: 800; }
+.pal.done { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 22%, var(--card)); }
+.pal.mark { border-color: var(--warn); background: color-mix(in srgb, var(--acc) 40%, var(--card)); }
+.pal.now { outline: 3px solid var(--pri); outline-offset: 1px; }
+.panel.qcard { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.qhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.qhead h3 { margin: 0; }
+.answerbox { text-align: start; }
+.optline.choice { padding: 6px 12px; border: 2px solid var(--line); border-radius: 14px; background: var(--card); overflow-wrap: anywhere; }
+.optline.choice:has(input:checked) { border-color: var(--pri); background: var(--soft); font-weight: 700; }
+ol.seq { margin: 0; padding-inline-start: 1.6em; text-align: start; }
+ol.seq li { margin: .3em 0; }
+.actions.takenav { flex-wrap: nowrap; gap: 6px; }
+.actions.takenav .btn { flex: 1 1 0; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; padding-inline: 6px; font-size: .88rem; line-height: 1.2; }
+.ansphotos { gap: 8px; }
+.panel p.big { margin: 0; font-size: 3rem; line-height: 1.2; }
+
+/* checking, and the result */
+.panel.qcheck { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; text-align: start; }
+.panel.qcheck.wait { border-color: var(--warn); border-width: 2px; }
+.given { padding: 6px 10px; border-radius: 12px; background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.markline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 700; }
+p.score { margin: 6px 0 0; font-family: var(--display); font-size: 2rem; font-weight: 800; }
+
+/* the paper as it is printed (the same rules are in js/print.js for the app and saved files) */
+.exampaper { text-align: start; overflow-wrap: anywhere; }
+.exampaper .papername { margin: 0; text-align: center; font-size: 1.15rem; }
+.exampaper .paperline { display: flex; justify-content: space-between; gap: 12px; margin: 6px 0; padding-block: 4px; border-block: 1px solid #889; font-weight: 700; }
+.exampaper ol.rules { margin: 2px 0 8px; padding-inline-start: 1.4em; }
+.exampaper .secnote { margin: 2px 0 6px; font-style: italic; }
+.exampaper div.rules { margin: 6px 0; font-size: .92rem; }
+.exampaper div.rules p { margin: 0; font-weight: 700; }
+.exampaper .q, .exampaper .qpart { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0; padding: 0; border: 0; break-inside: avoid; }
+.exampaper .qpart { margin: 4px 0; }
+.exampaper .q > div, .exampaper .qpart > div { flex: 1; min-width: 0; }
+.exampaper .q p { margin: 0 0 2px; white-space: pre-wrap; }
+.exampaper .qn { min-width: 2em; font-weight: 700; }
+.exampaper .qm { white-space: nowrap; font-weight: 700; }
+.exampaper ol.opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; margin: 2px 0; padding: 0; list-style: none; }
+.exampaper ol.opts.one { grid-template-columns: minmax(0, 1fr); font-weight: 400; }
+.exampaper .matchtable { width: auto; min-width: 60%; margin: 4px 0; }
+.exampaper .matchtable td, .exampaper .matchtable th { padding: 2px 10px; }
+.exampaper .passage { margin: 2px 0 6px; padding: 6px 10px; border: 1px solid #889; border-radius: 6px; background: none; }
+.exampaper .qimg { display: block; max-width: 70%; max-height: 230px; margin: 4px auto; border: 0; border-radius: 0; }
+.exampaper .keypage { break-before: page; }
+@media screen and (max-width: 420px) { .exampaper ol.opts { grid-template-columns: minmax(0, 1fr); } }

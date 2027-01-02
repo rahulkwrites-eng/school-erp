@@ -244,27 +244,30 @@
     } });
     modal({ icon: '🧠', title: z.title, body: h('div', { class: 'stack' }, h('p', { class: 'note' }, [subName(z.subject_id), M().sectionName(z.section_id), t('lastDate') + ' ' + day(z.last_date)].join(' · ')), h('div', { class: 'rows' }, rows)), actions });
   }
-  /* the scores become marks of the chosen exam, out of that exam's marks */
-  async function toReportCard(z, answered, total) {
-    const year = (DB.year() || {}).id, classId = (DB.get('sections', z.section_id) || {}).class_id;
-    const max = C.outOf(DB.get('exam_types', z.exam_type_id), DB.where('exam_schedule', { class_id: classId, session_id: year, exam_type_id: z.exam_type_id, subject_id: z.subject_id })[0]);
+  /* scores become marks of the chosen exam, out of that exam's marks (online tests and online exams).
+     o: { sectionId, subjectId, examTypeId, title, list: [{ s: student, got, of }] } */
+  async function toMarks(o) {
+    const year = (DB.year() || {}).id, classId = (DB.get('sections', o.sectionId) || {}).class_id;
+    const max = C.outOf(DB.get('exam_types', o.examTypeId), DB.where('exam_schedule', { class_id: classId, session_id: year, exam_type_id: o.examTypeId, subject_id: o.subjectId })[0]);
     if (DB.remote) await DB.remote.reloadTable('marks');
-    const had = x => DB.one('marks', { student_id: x.s.id, exam_type_id: z.exam_type_id, subject_id: z.subject_id, session_id: year });
-    const old = answered.filter(had).length;
-    const exam = tv((DB.get('exam_types', z.exam_type_id) || {}).name);
+    const had = x => DB.one('marks', { student_id: x.s.id, exam_type_id: o.examTypeId, subject_id: o.subjectId, session_id: year });
+    const old = o.list.filter(had).length;
+    const exam = tv((DB.get('exam_types', o.examTypeId) || {}).name);
     if (old && !(await confirm(t('toReportCard'), t('marksReplace', { n: old, exam }), { icon: '⚠️', yes: t('save') }))) return false;
     const fresh = [], changed = [];
-    for (const x of answered) {
-      const score = Math.round((scoreOf(z, x.a) / (total || 1)) * max * 2) / 2;
+    for (const x of o.list) {
+      const score = Math.round((x.got / (x.of || 1)) * max * 2) / 2;
       const row = had(x), patch = { score, max_marks: max, absent: false, grade: null };
       if (row) changed.push({ id: row.id, patch });
-      else fresh.push(Object.assign({ student_id: x.s.id, exam_type_id: z.exam_type_id, subject_id: z.subject_id, session_id: year, section_id: x.s.section_id }, patch));
+      else fresh.push(Object.assign({ student_id: x.s.id, exam_type_id: o.examTypeId, subject_id: o.subjectId, session_id: year, section_id: x.s.section_id }, patch));
     }
     try { await DB.saveDay('marks', fresh, changed); }
     catch (e) { oops(t('oops'), e.message); return false; }
-    celebrate(t('marksAdded', { n: answered.length, exam }), z.title, '💯');
+    celebrate(t('marksAdded', { n: o.list.length, exam }), o.title, '💯');
     return true;
   }
+  const toReportCard = (z, answered, total) => toMarks({ sectionId: z.section_id, subjectId: z.subject_id, examTypeId: z.exam_type_id, title: z.title,
+    list: answered.map(x => ({ s: x.s, got: scoreOf(z, x.a), of: total })) });
 
   function familyTests(root) {
     const box = h('div', { class: 'stack' });
@@ -306,5 +309,5 @@
   }
 
   g.Modules.quiz = quiz;
-  g.Online = { panels, joined, quiz };
+  g.Online = { panels, joined, quiz, toMarks };
 })(typeof window !== 'undefined' ? window : globalThis);

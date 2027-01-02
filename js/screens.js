@@ -113,6 +113,7 @@
     ent('homework'),
     ent('online_classes'),
     act('quiz', 'study', '🧠', 'onlineTests', () => can('quizzes', 'r')),
+    act('exams', 'study', '📝', 'examination', () => can('questions', 'r') || can('online_exams', 'r')),
     act('diary', 'study', '📔', 'diary', () => can('diary', 'r')),
     act('syllabus', 'study', '📑', 'syllabus', () => can('chapters', 'r')),
     act('stars', 'study', '⭐', 'stars', () => can('stars', 'r')),
@@ -341,8 +342,11 @@
   function home(root) {
     const r = role();
     const past = DB.pastYear();
-    const body = h('div', { class: 'stack' }, greeting(), past ? null : g.Modules.wishBanner(), past ? null : ticker(), past ? null : g.Modules.birthdayStrip());
+    const body = h('div', { class: 'stack' }, greeting(), past ? null : g.Modules.wishBanner(), past ? null : g.Phone.nudge(), past ? null : ticker(), past ? null : g.Modules.birthdayStrip());
     if (r === 'parent' || r === 'student') {
+      /* an exam that is on now comes first */
+      const exam = !past && g.Exams.nudge();
+      if (exam) body.append(exam);
       /* today first, then each child with their buttons, then five big cards (today.js) */
       body.append(...g.Today.home().filter(Boolean));
     } else {
@@ -387,7 +391,7 @@
       const quick = {
         super_admin: ['attendance', 'fees', 'students', 'daybook', 'reminders', 'reports'],
         admin: ['attendance', 'fees', 'students', 'daybook', 'reminders', 'reports'],
-        teacher: ['attendance', 'marks', 'homework', 'online_classes', 'quiz', 'diary', 'stars', 'syllabus', 'timetable', 'students', 'leaves', 'reports'],
+        teacher: ['attendance', 'marks', 'homework', 'online_classes', 'exams', 'quiz', 'diary', 'stars', 'syllabus', 'timetable', 'students', 'leaves', 'reports'],
         staff: ['fees', 'students', 'enquiries', 'visitors', 'certificates', 'daybook', 'reports'],
         other: ['mybus', 'staffatt', 'payroll', 'leaves', 'complaints', 'calendar']
       }[r] || [];

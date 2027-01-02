@@ -1194,6 +1194,7 @@
     const body = h('div', { class: 'stack' },
       h('section', { class: 'panel center' }, h('h3', null, '🎨 ' + t('look')), g.App.controls()),
       h('section', { class: 'panel center' }, h('h3', null, '🔐 ' + t('security')), idle, h('p', null, t('securityText'))),
+      g.Phone.card(),
       g.Remote.configured() ? null : h('section', { class: 'panel center' }, h('h3', null, '🎭 ' + t('modeSwitch')),
         h('div', { class: 'actions start' }, DB.demo
           ? [btn('🏫', t('modeReal'), () => g.App.switchMode('real'), 'primary'), btn('♻️', t('resetDemo'), () => g.App.resetDemo(), 'soft')]
@@ -1417,6 +1418,20 @@
       const all = h('button', { type: 'button', class: 'pickchip', id: 'tickAll', onclick: () => { beep('pop'); const on = able.some(x => !ticked.has(key(x))); able.forEach(x => (on ? ticked.add(key(x)) : ticked.delete(key(x)))); draw(); } }, '☑️ ' + t('selectAll'));
       box.append(h('div', { class: 'tools sendbar' }, all, send));
       count();
+      /* fee reminders to the families' phones: free, and once a day for a child */
+      if (list[0] === 'fees' && can('alerts', 'c')) {
+        const told = new Set(DB.where('alerts', { date: today }).map(a => a.student_id));
+        const chosen = () => { const some = list[3].filter(x => ticked.has(key(x))); return (some.length ? some : list[3]).filter(x => !told.has(x.s.id)); };
+        box.append(h('div', { class: 'tools sendbar' }, btn('🔔', t('sendPhones'), async () => {
+          const rows = chosen();
+          if (!rows.length) return toast(t('phoneSentToday'), '✅');
+          if (!(await confirm(t('sendPhones'), t('sendPhonesAsk', { n: rows.length }), { icon: '🔔', yes: t('send') }))) return;
+          try { await DB.insertMany('alerts', rows.map(x => ({ student_id: x.s.id, kind: 'fee', body: x.text.slice(0, 300), date: today }))); }
+          catch (e) { return oops(t('oops'), e.message); }
+          toast(t('phoneSent', { n: rows.length }), '🔔');
+          draw();
+        }, 'soft', { id: 'sendPhones' })));
+      }
       box.append(Sc.paged(list[3], x => {
         const gd = DB.get('guardians', x.s.guardian_id) || {}, mobile = gd.mobile || x.s.mobile, key = list[0] + ':' + x.s.id;
         const chip = h('span', { class: 'chip ok', hidden: !done.includes(key) }, '✔️ ' + t('sentToday'));
