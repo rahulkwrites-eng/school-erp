@@ -64,7 +64,7 @@
     lead: ['new', 'followup', 'admitted', 'closed'],
     certKind: ['bonafide', 'dob', 'character', 'tc', 'feepaid', 'attendance', 'nodues', 'medium', 'merit', 'participation', 'other', 'experience', 'relieving', 'salary', 'service', 'noc', 'appointment', 'appreciation'],
     certState: ['requested', 'issued', 'rejected'],
-    fileArea: ['ebook', 'homework', 'answer', 'notice', 'leave', 'complaint', 'gallery'],
+    fileArea: ['ebook', 'homework', 'answer', 'notice', 'leave', 'complaint', 'gallery', 'expense', 'lesson'],
     medium: ['english', 'hindi', 'both', 'regional'],
     vehicle: ['bus', 'van', 'auto'],
     conduct: ['excellent', 'good', 'fair'],
@@ -528,9 +528,76 @@
       F('date', 'date', { r: 1, d: 'today' }),
       F('start_time', 'time', { l: 'time', r: 1 }),
       F('link', 'url', { l: 'classLink', r: 1 }),
-      F('note', 'text', { max: 100 })
+      F('note', 'text', { max: 100 }),
+      /* the recorded lesson, to watch again */
+      F('recording', 'url', { l: 'recordingLink' })
     ],
     title: ['section_id', 'subject_id'], sub: ['date', 'start_time'], sort: '-date'
+  });
+  /* who joined an online class from the app: the class teacher turns these into attendance */
+  def('class_joins', {
+    icon: '🚪', group: 'study', label: 'onlineClasses', one: 'onlineClass', own: 'student_id', custom: true,
+    uniq: [['online_class_id', 'student_id']],
+    acl: { admin: 'crud', teacher: 'r', staff: 'r', parent: 'cro', student: 'cro' },
+    fields: [
+      F('online_class_id', 'ref', { ref: 'online_classes', l: 'onlineClass', r: 1, weak: 1 }),
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('date', 'date', { r: 1 })
+    ],
+    title: ['student_id'], sub: ['date']
+  });
+  /* a question under a lesson: the teacher answers; the child's parents and the admin see it too */
+  def('doubts', {
+    icon: '🤔', group: 'study', label: 'doubts', one: 'doubt', own: 'student_id', custom: true, teaches: 'student',
+    acl: { admin: 'crud', teacher: 'ru', staff: 'r', parent: 'cro', student: 'cro' },
+    fields: [
+      F('online_class_id', 'ref', { ref: 'online_classes', l: 'onlineClass', r: 1, weak: 1 }),
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('question', 'area', { r: 1 }),
+      F('answer', 'area'),
+      F('answered_by', 'text', { hidden: 1, max: 60 }),
+      F('date', 'date', { r: 1 })
+    ],
+    title: ['question'], sub: ['date'], sort: '-date'
+  });
+  /* a test with choices, taken in the app; the right answers are kept apart, where families cannot read them */
+  def('quizzes', {
+    icon: '🧠', group: 'study', label: 'onlineTests', one: 'onlineTest', own: 'section_id', custom: true, mineToEdit: ['teacher'],
+    acl: { admin: 'crud', teacher: 'crud', staff: 'r', parent: 'ro', student: 'ro' },
+    fields: [
+      F('section_id', 'ref', { ref: 'sections', r: 1 }),
+      F('subject_id', 'ref', { ref: 'subjects', r: 1 }),
+      F('title', 'text', { r: 1, max: 80 }),
+      F('questions', 'json', { r: 1, hidden: 1 }),
+      F('last_date', 'date', { r: 1, l: 'lastDate' }),
+      F('exam_type_id', 'ref', { ref: 'exam_types', l: 'exam' }),
+      F('released', 'bool', { hidden: 1 })
+    ],
+    title: ['title'], sub: ['subject_id', 'last_date'], sort: '-last_date'
+  });
+  def('quiz_keys', {
+    icon: '🔑', group: 'study', label: 'onlineTests', one: 'onlineTest', custom: true, mineToEdit: ['teacher'],
+    uniq: [['quiz_id']],
+    acl: { admin: 'crud', teacher: 'crud' },
+    fields: [
+      F('quiz_id', 'ref', { ref: 'quizzes', l: 'onlineTest', r: 1, weak: 1 }),
+      F('answer_key', 'text', { r: 1, max: 100, hidden: 1 })
+    ],
+    title: ['quiz_id']
+  });
+  def('quiz_answers', {
+    icon: '✅', group: 'study', label: 'onlineTests', one: 'onlineTest', own: 'student_id', custom: true, teaches: 'student',
+    uniq: [['quiz_id', 'student_id']],
+    acl: { admin: 'crud', teacher: 'ru', staff: 'r', parent: 'cro', student: 'cro' },
+    fields: [
+      F('quiz_id', 'ref', { ref: 'quizzes', l: 'onlineTest', r: 1, weak: 1 }),
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('answers', 'text', { r: 1, max: 100, hidden: 1 }),
+      F('score', 'int', { min: 0, max: 100 }),
+      F('total', 'int', { min: 0, max: 100 }),
+      F('date', 'date', { r: 1 })
+    ],
+    title: ['student_id'], sub: ['date']
   });
 
   def('student_attendance', {

@@ -644,7 +644,7 @@ alter table public."documents" drop constraint if exists documents_kind_check, a
 
 create table if not exists public."files" (
   "id" text primary key default gen_random_uuid()::text,
-  "area" text not null check ("area" in ('ebook', 'homework', 'answer', 'notice', 'leave', 'complaint', 'gallery')),
+  "area" text not null check ("area" in ('ebook', 'homework', 'answer', 'notice', 'leave', 'complaint', 'gallery', 'expense', 'lesson')),
   "ref_id" text not null check (char_length("ref_id") <= 60),
   "student_id" text references public."students"(id) on delete restrict,
   "name" text not null check (char_length("name") <= 120),
@@ -695,9 +695,73 @@ create table if not exists public."online_classes" (
   "start_time" text not null check ("start_time" ~ '^[0-9]{2}:[0-9]{2}$'),
   "link" text not null check ("link" ~ '^https://[^\s<>"'']{3,}$') check (char_length("link") <= 500),
   "note" text check (char_length("note") <= 100),
+  "recording" text check ("recording" ~ '^https://[^\s<>"'']{3,}$') check (char_length("recording") <= 500),
   "active" boolean not null default true,
   "created_at" timestamptz not null default now(),
   "by_user" text
+);
+alter table public."online_classes" add column if not exists "recording" text check ("recording" ~ '^https://[^\s<>"'']{3,}$') check (char_length("recording") <= 500);
+
+create table if not exists public."class_joins" (
+  "id" text primary key default gen_random_uuid()::text,
+  "online_class_id" text not null references public."online_classes"(id) on delete cascade,
+  "student_id" text not null references public."students"(id) on delete restrict,
+  "date" date not null,
+  "active" boolean not null default true,
+  "created_at" timestamptz not null default now(),
+  "by_user" text,
+  constraint "class_joins_online_class_id_student_id_key" unique ("online_class_id", "student_id")
+);
+
+create table if not exists public."doubts" (
+  "id" text primary key default gen_random_uuid()::text,
+  "online_class_id" text not null references public."online_classes"(id) on delete cascade,
+  "student_id" text not null references public."students"(id) on delete restrict,
+  "question" text not null check (char_length("question") <= 500),
+  "answer" text check (char_length("answer") <= 500),
+  "answered_by" text check (char_length("answered_by") <= 60),
+  "date" date not null,
+  "active" boolean not null default true,
+  "created_at" timestamptz not null default now(),
+  "by_user" text
+);
+
+create table if not exists public."quizzes" (
+  "id" text primary key default gen_random_uuid()::text,
+  "section_id" text not null references public."sections"(id) on delete restrict,
+  "subject_id" text not null references public."subjects"(id) on delete restrict,
+  "title" text not null check (char_length("title") <= 80),
+  "questions" jsonb not null check (jsonb_typeof("questions") = 'object' and char_length("questions"::text) < 1600000),
+  "last_date" date not null,
+  "exam_type_id" text references public."exam_types"(id) on delete restrict,
+  "released" boolean default false,
+  "active" boolean not null default true,
+  "created_at" timestamptz not null default now(),
+  "by_user" text
+);
+
+create table if not exists public."quiz_keys" (
+  "id" text primary key default gen_random_uuid()::text,
+  "quiz_id" text not null references public."quizzes"(id) on delete cascade,
+  "answer_key" text not null check (char_length("answer_key") <= 100),
+  "active" boolean not null default true,
+  "created_at" timestamptz not null default now(),
+  "by_user" text,
+  constraint "quiz_keys_quiz_id_key" unique ("quiz_id")
+);
+
+create table if not exists public."quiz_answers" (
+  "id" text primary key default gen_random_uuid()::text,
+  "quiz_id" text not null references public."quizzes"(id) on delete cascade,
+  "student_id" text not null references public."students"(id) on delete restrict,
+  "answers" text not null check (char_length("answers") <= 100),
+  "score" integer check ("score" between 0 and 100),
+  "total" integer check ("total" between 0 and 100),
+  "date" date not null,
+  "active" boolean not null default true,
+  "created_at" timestamptz not null default now(),
+  "by_user" text,
+  constraint "quiz_answers_quiz_id_student_id_key" unique ("quiz_id", "student_id")
 );
 
 create table if not exists public."student_attendance" (
@@ -2038,7 +2102,9 @@ create policy "read" on public."files" for select to authenticated
     or ("area" = 'notice' and exists (select 1 from public.notices x where x.id = "ref_id"))
     or ("area" = 'leave' and exists (select 1 from public.leaves x where x.id = "ref_id"))
     or ("area" = 'complaint' and exists (select 1 from public.complaints x where x.id = "ref_id"))
-    or ("area" = 'gallery' and exists (select 1 from public.events x where x.id = "ref_id")));
+    or ("area" = 'gallery' and exists (select 1 from public.events x where x.id = "ref_id"))
+    or ("area" = 'expense' and exists (select 1 from public.expenses x where x.id = "ref_id"))
+    or ("area" = 'lesson' and exists (select 1 from public.online_classes x where x.id = "ref_id")));
 drop policy if exists "add" on public."files";
 create policy "add" on public."files" for insert to authenticated
   with check (split_part("path", '/', 2) = "area" and ((select app.is_owner()) or split_part("path", '/', 1) = (select app.my_school()))
@@ -2048,7 +2114,9 @@ create policy "add" on public."files" for insert to authenticated
     or ("area" = 'notice' and (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher') and exists (select 1 from public.notices x where x.id = "ref_id"))
     or (("area" = 'leave' and exists (select 1 from public.leaves x where x.id = "ref_id")))
     or (("area" = 'complaint' and exists (select 1 from public.complaints x where x.id = "ref_id")))
-    or ("area" = 'gallery' and (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher') and exists (select 1 from public.events x where x.id = "ref_id"))));
+    or ("area" = 'gallery' and (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher') and exists (select 1 from public.events x where x.id = "ref_id"))
+    or ("area" = 'expense' and (select app.my_role()) in ('super_admin', 'admin', 'staff') and exists (select 1 from public.expenses x where x.id = "ref_id"))
+    or ("area" = 'lesson' and (select app.my_role()) in ('super_admin', 'admin', 'teacher') and exists (select 1 from public.online_classes x where x.id = "ref_id"))));
 drop policy if exists "change" on public."files";
 create policy "change" on public."files" for update to authenticated
   using ((select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher'))
@@ -2057,8 +2125,9 @@ drop policy if exists "remove" on public."files";
 create policy "remove" on public."files" for delete to authenticated
   using (("area" in ('ebook', 'notice') and (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher'))
     or ("area" = 'gallery' and (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher') and "by_user" = (select auth.uid())::text)
-    or (select app.my_role()) in ('super_admin', 'admin', 'teacher')
-    or ("area" in ('leave', 'complaint') and "by_user" = (select auth.uid())::text));
+    or (select app.my_role()) in ('super_admin', 'admin')
+    or ((select app.my_role()) = 'teacher' and "area" <> 'expense')
+    or ("area" in ('leave', 'complaint', 'expense') and "by_user" = (select auth.uid())::text));
 
 -- timetable
 alter table public."timetable" enable row level security;
@@ -2113,6 +2182,126 @@ create policy "change" on public."online_classes" for update to authenticated
 drop policy if exists "remove" on public."online_classes";
 create policy "remove" on public."online_classes" for delete to authenticated
   using ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
+
+-- class_joins
+alter table public."class_joins" enable row level security;
+drop policy if exists "read" on public."class_joins";
+create policy "read" on public."class_joins" for select to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher', 'staff')
+    or ((select app.my_role()) in ('parent', 'student') and ("student_id" in (select app.my_students())))
+    or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
+drop policy if exists "add" on public."class_joins";
+create policy "add" on public."class_joins" for insert to authenticated
+  with check ((select app.my_role()) in ('super_admin', 'admin')
+    or ((select app.my_role()) in ('parent', 'student') and ("by_user" = (select auth.uid())::text and ("student_id" is null or "student_id" in (select app.my_students())))));
+drop policy if exists "change" on public."class_joins";
+create policy "change" on public."class_joins" for update to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin'))
+  with check ((select app.my_role()) in ('super_admin', 'admin'));
+drop policy if exists "remove" on public."class_joins";
+create policy "remove" on public."class_joins" for delete to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin'));
+
+-- doubts
+alter table public."doubts" enable row level security;
+drop policy if exists "read" on public."doubts";
+create policy "read" on public."doubts" for select to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher', 'staff')
+    or ((select app.my_role()) in ('parent', 'student') and ("student_id" in (select app.my_students())))
+    or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
+drop policy if exists "add" on public."doubts";
+create policy "add" on public."doubts" for insert to authenticated
+  with check ((select app.my_role()) in ('super_admin', 'admin')
+    or ((select app.my_role()) in ('parent', 'student') and ("by_user" = (select auth.uid())::text and ("student_id" is null or "student_id" in (select app.my_students())))));
+drop policy if exists "change" on public."doubts";
+create policy "change" on public."doubts" for update to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher'))
+  with check ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
+drop policy if exists "remove" on public."doubts";
+create policy "remove" on public."doubts" for delete to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin'));
+drop policy if exists "teach_add" on public."doubts";
+create policy "teach_add" on public."doubts" as restrictive for insert to authenticated
+  with check ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", null)));
+drop policy if exists "teach_change" on public."doubts";
+create policy "teach_change" on public."doubts" as restrictive for update to authenticated
+  using ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", null)))
+  with check ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", null)));
+
+-- quizzes
+alter table public."quizzes" enable row level security;
+drop policy if exists "read" on public."quizzes";
+create policy "read" on public."quizzes" for select to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher', 'staff')
+    or ((select app.my_role()) in ('parent', 'student') and ("section_id" in (select app.my_sections())))
+    or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
+drop policy if exists "add" on public."quizzes";
+create policy "add" on public."quizzes" for insert to authenticated
+  with check ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
+drop policy if exists "change" on public."quizzes";
+create policy "change" on public."quizzes" for update to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher'))
+  with check ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
+drop policy if exists "remove" on public."quizzes";
+create policy "remove" on public."quizzes" for delete to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
+drop policy if exists "own_change" on public."quizzes";
+create policy "own_change" on public."quizzes" as restrictive for update to authenticated
+  using ((select app.my_role()) not in ('teacher') or "by_user" = (select auth.uid())::text)
+  with check ((select app.my_role()) not in ('teacher') or "by_user" = (select auth.uid())::text);
+drop policy if exists "own_remove" on public."quizzes";
+create policy "own_remove" on public."quizzes" as restrictive for delete to authenticated
+  using ((select app.my_role()) not in ('teacher') or "by_user" = (select auth.uid())::text);
+
+-- quiz_keys
+alter table public."quiz_keys" enable row level security;
+drop policy if exists "read" on public."quiz_keys";
+create policy "read" on public."quiz_keys" for select to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher')
+    or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
+drop policy if exists "add" on public."quiz_keys";
+create policy "add" on public."quiz_keys" for insert to authenticated
+  with check ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
+drop policy if exists "change" on public."quiz_keys";
+create policy "change" on public."quiz_keys" for update to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher'))
+  with check ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
+drop policy if exists "remove" on public."quiz_keys";
+create policy "remove" on public."quiz_keys" for delete to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
+drop policy if exists "own_change" on public."quiz_keys";
+create policy "own_change" on public."quiz_keys" as restrictive for update to authenticated
+  using ((select app.my_role()) not in ('teacher') or "by_user" = (select auth.uid())::text)
+  with check ((select app.my_role()) not in ('teacher') or "by_user" = (select auth.uid())::text);
+drop policy if exists "own_remove" on public."quiz_keys";
+create policy "own_remove" on public."quiz_keys" as restrictive for delete to authenticated
+  using ((select app.my_role()) not in ('teacher') or "by_user" = (select auth.uid())::text);
+
+-- quiz_answers
+alter table public."quiz_answers" enable row level security;
+drop policy if exists "read" on public."quiz_answers";
+create policy "read" on public."quiz_answers" for select to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher', 'staff')
+    or ((select app.my_role()) in ('parent', 'student') and ("student_id" in (select app.my_students())))
+    or ("by_user" = (select auth.uid())::text and (select app.my_role()) is not null));
+drop policy if exists "add" on public."quiz_answers";
+create policy "add" on public."quiz_answers" for insert to authenticated
+  with check ((select app.my_role()) in ('super_admin', 'admin')
+    or ((select app.my_role()) in ('parent', 'student') and ("by_user" = (select auth.uid())::text and ("student_id" is null or "student_id" in (select app.my_students())))));
+drop policy if exists "change" on public."quiz_answers";
+create policy "change" on public."quiz_answers" for update to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin', 'teacher'))
+  with check ((select app.my_role()) in ('super_admin', 'admin', 'teacher'));
+drop policy if exists "remove" on public."quiz_answers";
+create policy "remove" on public."quiz_answers" for delete to authenticated
+  using ((select app.my_role()) in ('super_admin', 'admin'));
+drop policy if exists "teach_add" on public."quiz_answers";
+create policy "teach_add" on public."quiz_answers" as restrictive for insert to authenticated
+  with check ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", null)));
+drop policy if exists "teach_change" on public."quiz_answers";
+create policy "teach_change" on public."quiz_answers" as restrictive for update to authenticated
+  using ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", null)))
+  with check ((select app.my_role()) <> 'teacher' or (app.teaches("student_id", null)));
 
 -- student_attendance
 alter table public."student_attendance" enable row level security;
@@ -3171,6 +3360,34 @@ begin
   end if;
   return new;
 end $$;
+create or replace function app.guard_online() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or coalesce(app.my_role(), '') in ('super_admin', 'admin', 'staff', 'teacher') then return new; end if;
+  if not exists (select 1 from public.online_classes o join public.students k on k.id = new.student_id
+      where o.id = new.online_class_id and o.active and o.section_id = k.section_id
+        and (tg_table_name <> 'class_joins' or o.date = (now() at time zone 'Asia/Kolkata')::date)) then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  new.date := (now() at time zone 'Asia/Kolkata')::date;
+  if tg_table_name = 'doubts' then
+    new.answer := null;
+    new.answered_by := null;
+  end if;
+  return new;
+end $$;
+create or replace function app.guard_quiz() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or coalesce(app.my_role(), '') in ('super_admin', 'admin', 'staff', 'teacher') then return new; end if;
+  if not exists (select 1 from public.quizzes z join public.students k on k.id = new.student_id
+      where z.id = new.quiz_id and z.active and z.section_id = k.section_id and not coalesce(z.released, false)
+        and (now() at time zone 'Asia/Kolkata')::date <= z.last_date) then
+    raise exception 'The last date to answer has passed.' using errcode = '23514';
+  end if;
+  new.date := (now() at time zone 'Asia/Kolkata')::date;
+  new.score := null;
+  new.total := null;
+  return new;
+end $$;
 create or replace function app.guard_bus() returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   if auth.uid() is null or coalesce(app.my_role(), '') <> 'other' then return new; end if;
@@ -3610,6 +3827,32 @@ drop trigger if exists erp_stamp on public."online_classes";
 create trigger erp_stamp before insert or update on public."online_classes" for each row execute function app.stamp();
 drop trigger if exists erp_log on public."online_classes";
 create trigger erp_log after insert or update or delete on public."online_classes" for each row execute function app.write_log();
+drop trigger if exists erp_stamp on public."class_joins";
+create trigger erp_stamp before insert or update on public."class_joins" for each row execute function app.stamp();
+drop trigger if exists erp_guard on public."class_joins";
+create trigger erp_guard before insert on public."class_joins" for each row execute function app.guard_online();
+drop trigger if exists erp_log on public."class_joins";
+create trigger erp_log after insert or update or delete on public."class_joins" for each row execute function app.write_log();
+drop trigger if exists erp_stamp on public."doubts";
+create trigger erp_stamp before insert or update on public."doubts" for each row execute function app.stamp();
+drop trigger if exists erp_guard on public."doubts";
+create trigger erp_guard before insert on public."doubts" for each row execute function app.guard_online();
+drop trigger if exists erp_log on public."doubts";
+create trigger erp_log after insert or update or delete on public."doubts" for each row execute function app.write_log();
+drop trigger if exists erp_stamp on public."quizzes";
+create trigger erp_stamp before insert or update on public."quizzes" for each row execute function app.stamp();
+drop trigger if exists erp_log on public."quizzes";
+create trigger erp_log after insert or update or delete on public."quizzes" for each row execute function app.write_log();
+drop trigger if exists erp_stamp on public."quiz_keys";
+create trigger erp_stamp before insert or update on public."quiz_keys" for each row execute function app.stamp();
+drop trigger if exists erp_log on public."quiz_keys";
+create trigger erp_log after insert or update or delete on public."quiz_keys" for each row execute function app.write_log();
+drop trigger if exists erp_stamp on public."quiz_answers";
+create trigger erp_stamp before insert or update on public."quiz_answers" for each row execute function app.stamp();
+drop trigger if exists erp_guard on public."quiz_answers";
+create trigger erp_guard before insert on public."quiz_answers" for each row execute function app.guard_quiz();
+drop trigger if exists erp_log on public."quiz_answers";
+create trigger erp_log after insert or update or delete on public."quiz_answers" for each row execute function app.write_log();
 drop trigger if exists erp_stamp on public."student_attendance";
 create trigger erp_stamp before insert or update on public."student_attendance" for each row execute function app.stamp();
 drop trigger if exists erp_log on public."student_attendance";
@@ -3813,7 +4056,7 @@ do $many$
 declare
   t text; f record; first_school text; has boolean;
   mine text := '(select app.is_owner()) or school_id = (select app.my_school())';
-  tenant text[] := array['sessions', 'classes', 'departments', 'designations', 'subjects', 'class_subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types', 'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'pickups', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'files', 'timetable', 'homework', 'online_classes', 'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'student_fees', 'payments', 'refunds', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices', 'complaints', 'wishes', 'diary', 'diary_reads', 'early_pickups', 'slips', 'slip_answers', 'stars', 'arrangements', 'bus_ticks', 'chapters', 'chapter_done', 'consents', 'hpc', 'hpc_home', 'enquiries', 'visitors', 'certificates', 'issues', 'book_losses', 'allocations', 'gate_passes', 'hostel_attendance', 'mess_menu', 'stock_moves'];
+  tenant text[] := array['sessions', 'classes', 'departments', 'designations', 'subjects', 'class_subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types', 'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'pickups', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'files', 'timetable', 'homework', 'online_classes', 'class_joins', 'doubts', 'quizzes', 'quiz_keys', 'quiz_answers', 'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'student_fees', 'payments', 'refunds', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices', 'complaints', 'wishes', 'diary', 'diary_reads', 'early_pickups', 'slips', 'slip_answers', 'stars', 'arrangements', 'bus_ticks', 'chapters', 'chapter_done', 'consents', 'hpc', 'hpc_home', 'enquiries', 'visitors', 'certificates', 'issues', 'book_losses', 'allocations', 'gate_passes', 'hostel_attendance', 'mess_menu', 'stock_moves'];
 begin
   foreach t in array tenant loop
     execute format('alter table public.%I add column if not exists school_id text references public.school(id) on delete restrict', t);
@@ -3877,7 +4120,7 @@ begin
     alter table public.sessions add constraint sessions_current_is_open check (active or not coalesce(is_current, false));
   end if;
 
-  for f in select * from (values ('designations','department_id','departments','restrict'),('class_subjects','class_id','classes','cascade'),('class_subjects','subject_id','subjects','cascade'),('staff','designation_id','designations','restrict'),('duties','staff_id','staff','restrict'),('sections','class_id','classes','restrict'),('sections','teacher_id','staff','restrict'),('vehicles','staff_id','staff','restrict'),('vehicles','helper_id','staff','restrict'),('routes','vehicle_id','vehicles','restrict'),('students','section_id','sections','restrict'),('students','guardian_id','guardians','restrict'),('students','father_id','guardians','restrict'),('students','mother_id','guardians','restrict'),('students','local_guardian_id','guardians','restrict'),('students','route_id','routes','restrict'),('students','staff_parent_id','staff','restrict'),('students','fee_as_session','sessions','cascade'),('pickups','student_id','students','restrict'),('pickups','session_id','sessions','restrict'),('enrolments','student_id','students','restrict'),('enrolments','session_id','sessions','restrict'),('enrolments','section_id','sections','restrict'),('books','class_id','classes','restrict'),('books','subject_id','subjects','restrict'),('fee_structure','class_id','classes','restrict'),('fee_structure','fee_head_id','fee_heads','restrict'),('fee_structure','session_id','sessions','restrict'),('documents','student_id','students','restrict'),('documents','guardian_id','guardians','restrict'),('documents','staff_id','staff','restrict'),('files','student_id','students','restrict'),('timetable','section_id','sections','restrict'),('timetable','period_id','periods','restrict'),('timetable','subject_id','subjects','restrict'),('timetable','teacher_id','staff','restrict'),('homework','section_id','sections','restrict'),('homework','subject_id','subjects','restrict'),('homework','teacher_id','staff','restrict'),('online_classes','section_id','sections','restrict'),('online_classes','subject_id','subjects','restrict'),('online_classes','teacher_id','staff','restrict'),('student_attendance','student_id','students','restrict'),('staff_attendance','staff_id','staff','restrict'),('exam_schedule','exam_type_id','exam_types','restrict'),('exam_schedule','class_id','classes','restrict'),('exam_schedule','subject_id','subjects','restrict'),('exam_schedule','session_id','sessions','restrict'),('marks','student_id','students','restrict'),('marks','exam_type_id','exam_types','restrict'),('marks','subject_id','subjects','restrict'),('marks','session_id','sessions','restrict'),('marks','section_id','sections','restrict'),('remarks','student_id','students','restrict'),('remarks','session_id','sessions','restrict'),('concessions','student_id','students','restrict'),('concessions','session_id','sessions','restrict'),('student_fees','student_id','students','restrict'),('student_fees','fee_head_id','fee_heads','restrict'),('payments','student_id','students','restrict'),('payments','fee_head_id','fee_heads','restrict'),('refunds','student_id','students','restrict'),('claims','student_id','students','restrict'),('claims','payment_id','payments','restrict'),('expenses','expense_head_id','expense_heads','restrict'),('salaries','staff_id','staff','restrict'),('leaves','staff_id','staff','restrict'),('leaves','student_id','students','restrict'),('leaves','leave_type_id','leave_types','restrict'),('requests','student_id','students','cascade'),('requests','guardian_id','guardians','cascade'),('requests','staff_id','staff','cascade'),('notices','class_id','classes','restrict'),('complaints','assigned_to','staff','restrict'),('complaints','student_id','students','restrict'),('wishes','student_id','students','restrict'),('wishes','staff_id','staff','restrict'),('diary','section_id','sections','restrict'),('diary','student_id','students','restrict'),('diary_reads','diary_id','diary','cascade'),('diary_reads','student_id','students','restrict'),('early_pickups','student_id','students','restrict'),('slips','class_id','classes','restrict'),('slip_answers','slip_id','slips','cascade'),('slip_answers','student_id','students','restrict'),('stars','student_id','students','restrict'),('arrangements','section_id','sections','restrict'),('arrangements','period_id','periods','restrict'),('arrangements','absent_id','staff','restrict'),('arrangements','teacher_id','staff','restrict'),('bus_ticks','student_id','students','restrict'),('chapters','class_id','classes','restrict'),('chapters','subject_id','subjects','restrict'),('chapter_done','chapter_id','chapters','cascade'),('chapter_done','section_id','sections','restrict'),('consents','student_id','students','restrict'),('hpc','student_id','students','restrict'),('hpc','session_id','sessions','restrict'),('hpc_home','student_id','students','restrict'),('hpc_home','session_id','sessions','restrict'),('enquiries','class_id','classes','restrict'),('certificates','student_id','students','restrict'),('certificates','staff_id','staff','restrict'),('issues','book_id','books','restrict'),('issues','student_id','students','restrict'),('issues','staff_id','staff','restrict'),('book_losses','book_id','books','restrict'),('book_losses','student_id','students','restrict'),('book_losses','staff_id','staff','restrict'),('book_losses','issue_id','issues','restrict'),('allocations','student_id','students','restrict'),('allocations','room_id','rooms','restrict'),('gate_passes','student_id','students','restrict'),('hostel_attendance','student_id','students','restrict'),('stock_moves','item_id','items','restrict'),('profiles','staff_id','staff','restrict'),('profiles','student_id','students','restrict'),('profiles','guardian_id','guardians','restrict')) v(t, c, r, d) loop
+  for f in select * from (values ('designations','department_id','departments','restrict'),('class_subjects','class_id','classes','cascade'),('class_subjects','subject_id','subjects','cascade'),('staff','designation_id','designations','restrict'),('duties','staff_id','staff','restrict'),('sections','class_id','classes','restrict'),('sections','teacher_id','staff','restrict'),('vehicles','staff_id','staff','restrict'),('vehicles','helper_id','staff','restrict'),('routes','vehicle_id','vehicles','restrict'),('students','section_id','sections','restrict'),('students','guardian_id','guardians','restrict'),('students','father_id','guardians','restrict'),('students','mother_id','guardians','restrict'),('students','local_guardian_id','guardians','restrict'),('students','route_id','routes','restrict'),('students','staff_parent_id','staff','restrict'),('students','fee_as_session','sessions','cascade'),('pickups','student_id','students','restrict'),('pickups','session_id','sessions','restrict'),('enrolments','student_id','students','restrict'),('enrolments','session_id','sessions','restrict'),('enrolments','section_id','sections','restrict'),('books','class_id','classes','restrict'),('books','subject_id','subjects','restrict'),('fee_structure','class_id','classes','restrict'),('fee_structure','fee_head_id','fee_heads','restrict'),('fee_structure','session_id','sessions','restrict'),('documents','student_id','students','restrict'),('documents','guardian_id','guardians','restrict'),('documents','staff_id','staff','restrict'),('files','student_id','students','restrict'),('timetable','section_id','sections','restrict'),('timetable','period_id','periods','restrict'),('timetable','subject_id','subjects','restrict'),('timetable','teacher_id','staff','restrict'),('homework','section_id','sections','restrict'),('homework','subject_id','subjects','restrict'),('homework','teacher_id','staff','restrict'),('online_classes','section_id','sections','restrict'),('online_classes','subject_id','subjects','restrict'),('online_classes','teacher_id','staff','restrict'),('class_joins','online_class_id','online_classes','cascade'),('class_joins','student_id','students','restrict'),('doubts','online_class_id','online_classes','cascade'),('doubts','student_id','students','restrict'),('quizzes','section_id','sections','restrict'),('quizzes','subject_id','subjects','restrict'),('quizzes','exam_type_id','exam_types','restrict'),('quiz_keys','quiz_id','quizzes','cascade'),('quiz_answers','quiz_id','quizzes','cascade'),('quiz_answers','student_id','students','restrict'),('student_attendance','student_id','students','restrict'),('staff_attendance','staff_id','staff','restrict'),('exam_schedule','exam_type_id','exam_types','restrict'),('exam_schedule','class_id','classes','restrict'),('exam_schedule','subject_id','subjects','restrict'),('exam_schedule','session_id','sessions','restrict'),('marks','student_id','students','restrict'),('marks','exam_type_id','exam_types','restrict'),('marks','subject_id','subjects','restrict'),('marks','session_id','sessions','restrict'),('marks','section_id','sections','restrict'),('remarks','student_id','students','restrict'),('remarks','session_id','sessions','restrict'),('concessions','student_id','students','restrict'),('concessions','session_id','sessions','restrict'),('student_fees','student_id','students','restrict'),('student_fees','fee_head_id','fee_heads','restrict'),('payments','student_id','students','restrict'),('payments','fee_head_id','fee_heads','restrict'),('refunds','student_id','students','restrict'),('claims','student_id','students','restrict'),('claims','payment_id','payments','restrict'),('expenses','expense_head_id','expense_heads','restrict'),('salaries','staff_id','staff','restrict'),('leaves','staff_id','staff','restrict'),('leaves','student_id','students','restrict'),('leaves','leave_type_id','leave_types','restrict'),('requests','student_id','students','cascade'),('requests','guardian_id','guardians','cascade'),('requests','staff_id','staff','cascade'),('notices','class_id','classes','restrict'),('complaints','assigned_to','staff','restrict'),('complaints','student_id','students','restrict'),('wishes','student_id','students','restrict'),('wishes','staff_id','staff','restrict'),('diary','section_id','sections','restrict'),('diary','student_id','students','restrict'),('diary_reads','diary_id','diary','cascade'),('diary_reads','student_id','students','restrict'),('early_pickups','student_id','students','restrict'),('slips','class_id','classes','restrict'),('slip_answers','slip_id','slips','cascade'),('slip_answers','student_id','students','restrict'),('stars','student_id','students','restrict'),('arrangements','section_id','sections','restrict'),('arrangements','period_id','periods','restrict'),('arrangements','absent_id','staff','restrict'),('arrangements','teacher_id','staff','restrict'),('bus_ticks','student_id','students','restrict'),('chapters','class_id','classes','restrict'),('chapters','subject_id','subjects','restrict'),('chapter_done','chapter_id','chapters','cascade'),('chapter_done','section_id','sections','restrict'),('consents','student_id','students','restrict'),('hpc','student_id','students','restrict'),('hpc','session_id','sessions','restrict'),('hpc_home','student_id','students','restrict'),('hpc_home','session_id','sessions','restrict'),('enquiries','class_id','classes','restrict'),('certificates','student_id','students','restrict'),('certificates','staff_id','staff','restrict'),('issues','book_id','books','restrict'),('issues','student_id','students','restrict'),('issues','staff_id','staff','restrict'),('book_losses','book_id','books','restrict'),('book_losses','student_id','students','restrict'),('book_losses','staff_id','staff','restrict'),('book_losses','issue_id','issues','restrict'),('allocations','student_id','students','restrict'),('allocations','room_id','rooms','restrict'),('gate_passes','student_id','students','restrict'),('hostel_attendance','student_id','students','restrict'),('stock_moves','item_id','items','restrict'),('profiles','staff_id','staff','restrict'),('profiles','student_id','students','restrict'),('profiles','guardian_id','guardians','restrict')) v(t, c, r, d) loop
     execute format('alter table public.%I drop constraint if exists %I', f.t, f.t || '_' || f.c || '_fkey');
     if not exists (select 1 from pg_constraint where conrelid = format('public.%I', f.t)::regclass and conname = f.t || '_' || f.c || '_school_fkey') then
       execute format('alter table public.%I add constraint %I foreign key (school_id, %I) references public.%I (school_id, id) on delete %s', f.t, f.t || '_' || f.c || '_school_fkey', f.c, f.r, f.d);
@@ -3952,7 +4195,7 @@ create trigger erp_fill before insert or update on public."concessions" for each
 do $$
 declare t text; k text[];
 begin
-  foreach t in array array['school', 'sessions', 'classes', 'departments', 'designations', 'subjects', 'class_subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types', 'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'pickups', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'files', 'timetable', 'homework', 'online_classes', 'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'student_fees', 'payments', 'refunds', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices', 'complaints', 'wishes', 'diary', 'diary_reads', 'early_pickups', 'slips', 'slip_answers', 'stars', 'arrangements', 'bus_ticks', 'chapters', 'chapter_done', 'consents', 'hpc', 'hpc_home', 'enquiries', 'visitors', 'certificates', 'issues', 'book_losses', 'allocations', 'gate_passes', 'hostel_attendance', 'mess_menu', 'stock_moves', 'profiles'] loop
+  foreach t in array array['school', 'sessions', 'classes', 'departments', 'designations', 'subjects', 'class_subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types', 'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'pickups', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'files', 'timetable', 'homework', 'online_classes', 'class_joins', 'doubts', 'quizzes', 'quiz_keys', 'quiz_answers', 'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'student_fees', 'payments', 'refunds', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices', 'complaints', 'wishes', 'diary', 'diary_reads', 'early_pickups', 'slips', 'slip_answers', 'stars', 'arrangements', 'bus_ticks', 'chapters', 'chapter_done', 'consents', 'hpc', 'hpc_home', 'enquiries', 'visitors', 'certificates', 'issues', 'book_losses', 'allocations', 'gate_passes', 'hostel_attendance', 'mess_menu', 'stock_moves', 'profiles'] loop
     foreach k slice 1 in array array[['add', 'insert', 'new'], ['change', 'update', 'new'], ['remove', 'delete', 'old']] loop
       execute format('drop trigger if exists erp_touch_%s on public.%I', k[1], t);
       execute format('create trigger erp_touch_%s after %s on public.%I referencing %s table as fresh for each statement execute function app.touch()', k[1], k[2], t, k[3]);
@@ -4382,9 +4625,9 @@ grant execute on function public.set_numbers(jsonb) to authenticated;
 
 -- access for the API: signed-in people go through the row rules above; visitors get nothing but school_public()
 grant usage on schema public to anon, authenticated, service_role;
-revoke all on public."school", public."sessions", public."classes", public."departments", public."designations", public."subjects", public."class_subjects", public."periods", public."exam_types", public."grades", public."fee_heads", public."expense_heads", public."leave_types", public."staff", public."duties", public."sections", public."guardians", public."vehicles", public."routes", public."students", public."pickups", public."enrolments", public."rooms", public."books", public."items", public."fee_structure", public."documents", public."files", public."timetable", public."homework", public."online_classes", public."student_attendance", public."staff_attendance", public."exam_schedule", public."marks", public."remarks", public."concessions", public."student_fees", public."payments", public."refunds", public."claims", public."expenses", public."salaries", public."leaves", public."requests", public."events", public."notices", public."complaints", public."wishes", public."diary", public."diary_reads", public."early_pickups", public."slips", public."slip_answers", public."stars", public."arrangements", public."bus_ticks", public."chapters", public."chapter_done", public."consents", public."hpc", public."hpc_home", public."enquiries", public."visitors", public."certificates", public."issues", public."book_losses", public."allocations", public."gate_passes", public."hostel_attendance", public."mess_menu", public."stock_moves", public."profiles", public."audit_log", public."wa_inbox", public."wa_sessions", public."table_versions", public."staff_names", public."house_scores", public."student_basic", public."guardian_basic" from anon, authenticated;
-grant select, insert, update, delete on public."school", public."sessions", public."classes", public."departments", public."designations", public."subjects", public."class_subjects", public."periods", public."exam_types", public."grades", public."fee_heads", public."expense_heads", public."leave_types", public."staff", public."duties", public."sections", public."guardians", public."vehicles", public."routes", public."students", public."pickups", public."enrolments", public."rooms", public."books", public."items", public."fee_structure", public."documents", public."files", public."timetable", public."homework", public."online_classes", public."student_attendance", public."staff_attendance", public."exam_schedule", public."marks", public."remarks", public."concessions", public."student_fees", public."payments", public."refunds", public."claims", public."expenses", public."salaries", public."leaves", public."requests", public."events", public."notices", public."complaints", public."wishes", public."diary", public."diary_reads", public."early_pickups", public."slips", public."slip_answers", public."stars", public."arrangements", public."bus_ticks", public."chapters", public."chapter_done", public."consents", public."hpc", public."hpc_home", public."enquiries", public."visitors", public."certificates", public."issues", public."book_losses", public."allocations", public."gate_passes", public."hostel_attendance", public."mess_menu", public."stock_moves", public."profiles", public."audit_log", public."wa_inbox", public."wa_sessions", public."table_versions", public."staff_names", public."house_scores", public."student_basic", public."guardian_basic" to service_role;
-grant select, insert, update, delete on public."school", public."sessions", public."classes", public."departments", public."designations", public."subjects", public."class_subjects", public."periods", public."exam_types", public."grades", public."fee_heads", public."expense_heads", public."leave_types", public."staff", public."duties", public."sections", public."guardians", public."vehicles", public."routes", public."students", public."pickups", public."enrolments", public."rooms", public."books", public."items", public."fee_structure", public."documents", public."files", public."timetable", public."homework", public."online_classes", public."student_attendance", public."staff_attendance", public."exam_schedule", public."marks", public."remarks", public."concessions", public."student_fees", public."payments", public."refunds", public."claims", public."expenses", public."salaries", public."leaves", public."requests", public."events", public."notices", public."complaints", public."wishes", public."diary", public."diary_reads", public."early_pickups", public."slips", public."slip_answers", public."stars", public."arrangements", public."bus_ticks", public."chapters", public."chapter_done", public."consents", public."hpc", public."hpc_home", public."enquiries", public."visitors", public."certificates", public."issues", public."book_losses", public."allocations", public."gate_passes", public."hostel_attendance", public."mess_menu", public."stock_moves" to authenticated;
+revoke all on public."school", public."sessions", public."classes", public."departments", public."designations", public."subjects", public."class_subjects", public."periods", public."exam_types", public."grades", public."fee_heads", public."expense_heads", public."leave_types", public."staff", public."duties", public."sections", public."guardians", public."vehicles", public."routes", public."students", public."pickups", public."enrolments", public."rooms", public."books", public."items", public."fee_structure", public."documents", public."files", public."timetable", public."homework", public."online_classes", public."class_joins", public."doubts", public."quizzes", public."quiz_keys", public."quiz_answers", public."student_attendance", public."staff_attendance", public."exam_schedule", public."marks", public."remarks", public."concessions", public."student_fees", public."payments", public."refunds", public."claims", public."expenses", public."salaries", public."leaves", public."requests", public."events", public."notices", public."complaints", public."wishes", public."diary", public."diary_reads", public."early_pickups", public."slips", public."slip_answers", public."stars", public."arrangements", public."bus_ticks", public."chapters", public."chapter_done", public."consents", public."hpc", public."hpc_home", public."enquiries", public."visitors", public."certificates", public."issues", public."book_losses", public."allocations", public."gate_passes", public."hostel_attendance", public."mess_menu", public."stock_moves", public."profiles", public."audit_log", public."wa_inbox", public."wa_sessions", public."table_versions", public."staff_names", public."house_scores", public."student_basic", public."guardian_basic" from anon, authenticated;
+grant select, insert, update, delete on public."school", public."sessions", public."classes", public."departments", public."designations", public."subjects", public."class_subjects", public."periods", public."exam_types", public."grades", public."fee_heads", public."expense_heads", public."leave_types", public."staff", public."duties", public."sections", public."guardians", public."vehicles", public."routes", public."students", public."pickups", public."enrolments", public."rooms", public."books", public."items", public."fee_structure", public."documents", public."files", public."timetable", public."homework", public."online_classes", public."class_joins", public."doubts", public."quizzes", public."quiz_keys", public."quiz_answers", public."student_attendance", public."staff_attendance", public."exam_schedule", public."marks", public."remarks", public."concessions", public."student_fees", public."payments", public."refunds", public."claims", public."expenses", public."salaries", public."leaves", public."requests", public."events", public."notices", public."complaints", public."wishes", public."diary", public."diary_reads", public."early_pickups", public."slips", public."slip_answers", public."stars", public."arrangements", public."bus_ticks", public."chapters", public."chapter_done", public."consents", public."hpc", public."hpc_home", public."enquiries", public."visitors", public."certificates", public."issues", public."book_losses", public."allocations", public."gate_passes", public."hostel_attendance", public."mess_menu", public."stock_moves", public."profiles", public."audit_log", public."wa_inbox", public."wa_sessions", public."table_versions", public."staff_names", public."house_scores", public."student_basic", public."guardian_basic" to service_role;
+grant select, insert, update, delete on public."school", public."sessions", public."classes", public."departments", public."designations", public."subjects", public."class_subjects", public."periods", public."exam_types", public."grades", public."fee_heads", public."expense_heads", public."leave_types", public."staff", public."duties", public."sections", public."guardians", public."vehicles", public."routes", public."students", public."pickups", public."enrolments", public."rooms", public."books", public."items", public."fee_structure", public."documents", public."files", public."timetable", public."homework", public."online_classes", public."class_joins", public."doubts", public."quizzes", public."quiz_keys", public."quiz_answers", public."student_attendance", public."staff_attendance", public."exam_schedule", public."marks", public."remarks", public."concessions", public."student_fees", public."payments", public."refunds", public."claims", public."expenses", public."salaries", public."leaves", public."requests", public."events", public."notices", public."complaints", public."wishes", public."diary", public."diary_reads", public."early_pickups", public."slips", public."slip_answers", public."stars", public."arrangements", public."bus_ticks", public."chapters", public."chapter_done", public."consents", public."hpc", public."hpc_home", public."enquiries", public."visitors", public."certificates", public."issues", public."book_losses", public."allocations", public."gate_passes", public."hostel_attendance", public."mess_menu", public."stock_moves" to authenticated;
 grant select, update on public."profiles" to authenticated;
 grant select on public."audit_log", public."table_versions", public."staff_names", public."house_scores", public."student_basic", public."guardian_basic" to authenticated;
 
@@ -4519,7 +4762,7 @@ begin
   create policy "erp_files_read" on storage.objects for select to authenticated using (bucket_id = 'erp-files' and (
     owner_id = (select auth.uid())::text
     or exists (select 1 from public.files f where f.path = objects.name)
-    or ((select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher') and (storage.foldername(name))[2] not in ('leave', 'complaint')
+    or ((select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher') and (storage.foldername(name))[2] not in ('leave', 'complaint', 'expense')
       and ((select app.is_owner()) or (storage.foldername(name))[1] = (select app.my_school())))));
   drop policy if exists "erp_files_add" on storage.objects;
   create policy "erp_files_add" on storage.objects for insert to authenticated with check (bucket_id = 'erp-files'
@@ -4532,9 +4775,12 @@ begin
       when 'notice' then (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher')
       when 'answer' then (select app.my_role()) in ('super_admin', 'admin', 'teacher')
       when 'gallery' then (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher')
+      when 'expense' then (select app.my_role()) in ('super_admin', 'admin', 'staff')
+      when 'lesson' then (select app.my_role()) in ('super_admin', 'admin', 'teacher')
       else false end);
   drop policy if exists "erp_files_remove" on storage.objects;
   create policy "erp_files_remove" on storage.objects for delete to authenticated using (bucket_id = 'erp-files'
     and ((select app.is_owner()) or (storage.foldername(name))[1] = (select app.my_school()))
-    and (owner_id = (select auth.uid())::text or (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher')));
+    and (owner_id = (select auth.uid())::text or (select app.my_role()) in ('super_admin', 'admin')
+      or ((select app.my_role()) in ('staff', 'teacher') and (storage.foldername(name))[2] <> 'expense')));
 end $storage$;

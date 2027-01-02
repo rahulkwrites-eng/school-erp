@@ -112,6 +112,7 @@
     act('timetable', 'study', '🗓️', 'timetable', () => can('timetable', 'r')),
     ent('homework'),
     ent('online_classes'),
+    act('quiz', 'study', '🧠', 'onlineTests', () => can('quizzes', 'r')),
     act('diary', 'study', '📔', 'diary', () => can('diary', 'r')),
     act('syllabus', 'study', '📑', 'syllabus', () => can('chapters', 'r')),
     act('stars', 'study', '⭐', 'stars', () => can('stars', 'r')),
@@ -386,7 +387,7 @@
       const quick = {
         super_admin: ['attendance', 'fees', 'students', 'daybook', 'reminders', 'reports'],
         admin: ['attendance', 'fees', 'students', 'daybook', 'reminders', 'reports'],
-        teacher: ['attendance', 'marks', 'homework', 'online_classes', 'diary', 'stars', 'syllabus', 'timetable', 'students', 'leaves', 'reports'],
+        teacher: ['attendance', 'marks', 'homework', 'online_classes', 'quiz', 'diary', 'stars', 'syllabus', 'timetable', 'students', 'leaves', 'reports'],
         staff: ['fees', 'students', 'enquiries', 'visitors', 'certificates', 'daybook', 'reports'],
         other: ['mybus', 'staffatt', 'payroll', 'leaves', 'complaints', 'calendar']
       }[r] || [];
@@ -769,7 +770,11 @@
       entity === 'students' && g.Numbers.mayOpen() ? btn('🔢', t('numbersBtn'), () => { beep('click'); g.Numbers.open(paint, state.section); }, 'soft big', { id: 'numbersBtn' }) : null,
       entity === 'periods' && can(entity, 'c') && can(entity, 'u') ? btn('⏱️', t('bellBtn'), () => { beep('click'); g.Modules.bellSetup(paint); }, 'soft big', { id: 'bellBtn' }) : null,
       entity === 'classes' && can('sections', 'c') && !DB.pastYear() ? btn('🔤', t('secAddTitle'), () => { beep('click'); g.Modules.addSections(null, paint); }, 'soft big', { id: 'addSectionsBtn' }) : null);
-    const extra = h('div', { class: 'actions start small' }, offBtn,
+    /* what is running low, as a message for whoever buys it */
+    const orderBtn = entity === 'items' && can(entity, 'u') && lowItems().length ? h('a', { class: 'btn soft', id: 'orderList', target: '_blank', rel: 'noopener noreferrer',
+      href: g.Modules.waLink('', [DB.school().name, t('orderList') + ' · ' + g.I18N.date(U.today())].concat(lowItems().map(i => '• ' + tv(i.name) + ': ' + Number(i.qty) + ' ' + (i.unit || '') + ' (' + t('minStock') + ' ' + Number(i.min_qty || 0) + ')')).join('\n')) },
+      h('span', { class: 'ic', 'aria-hidden': 'true' }, '💬'), h('span', null, t('orderList'))) : null;
+    const extra = h('div', { class: 'actions start small' }, offBtn, orderBtn,
       btn('🖨️', t('printList'), () => printList(entity, data()), 'soft'),
       isBoss() ? btn('📤', t('exportCsv'), () => g.Print.csv(entity, data()), 'soft') : null);
     paint();
@@ -1027,11 +1032,16 @@
       /* files that go with it: a doctor's note with a leave, a picture with a complaint, pages with a notice */
       const live = !DB.pastYear();
       if (entity === 'homework') panels.push(...g.Modules.homeworkFiles(now));
-      if (entity === 'online_classes' && now.link) panels.push(g.Today.join(now, 'primary big'));
+      if (entity === 'online_classes') {
+        if (now.link) panels.push(g.Today.join(now, 'primary big'));
+        panels.push(...g.Online.panels(now));
+      }
       if (entity === 'diary' && !['parent', 'student'].includes(role())) panels.push(g.Life.readers(now));
       if (entity === 'notices') panels.push(g.Files.panel({ area: 'notice', refId: now.id, title: t('files'), add: live && mayEdit && can('files', 'c'), remove: () => live && mayEdit }));
       if (entity === 'leaves') panels.push(g.Files.panel({ area: 'leave', refId: now.id, studentId: now.student_id || null, title: t('leaveProof'), add: live && (own || isBoss()) && can('files', 'c'), remove: f => live && (isBoss() || f.by_user === Auth.user.id) }));
       if (entity === 'complaints') panels.push(g.Files.panel({ area: 'complaint', refId: now.id, title: t('files'), add: live && (own || answers(now)) && can('files', 'c'), remove: f => live && (isBoss() || f.by_user === Auth.user.id) }));
+      /* the bill or receipt of an expense: a photo or a PDF, for the office and the admins */
+      if (entity === 'expenses') panels.push(g.Files.panel({ area: 'expense', refId: now.id, title: t('billFile'), add: live && (isBoss() || role() === 'staff') && can('files', 'c'), remove: f => live && (isBoss() || f.by_user === Auth.user.id) }));
       if (entity === 'leaves' && now.person === 'staff' && (isBoss() || now.staff_id === Auth.user.staff_id)) panels.push(balancePanel(now.staff_id));
       if (entity === 'staff' && (isBoss() || now.id === Auth.user.staff_id)) panels.push(g.Modules.workPanel(now, () => { paintBody(); if (after) after(); }), balancePanel(now.id));
       /* their scanned papers: ID proof, degree, experience letter */

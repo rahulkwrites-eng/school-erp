@@ -17,7 +17,7 @@ const table = e => (e === 'users' ? 'profiles' : e);
 
 /* parents before children */
 const ORDER = ['school', 'sessions', 'classes', 'departments', 'designations', 'subjects', 'class_subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types',
-  'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'pickups', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'files', 'timetable', 'homework', 'online_classes',
+  'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'pickups', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'files', 'timetable', 'homework', 'online_classes', 'class_joins', 'doubts', 'quizzes', 'quiz_keys', 'quiz_answers',
   'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'student_fees', 'payments', 'refunds', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices',
   'complaints', 'wishes', 'diary', 'diary_reads', 'early_pickups', 'slips', 'slip_answers', 'stars', 'arrangements', 'bus_ticks', 'chapters', 'chapter_done', 'consents', 'hpc', 'hpc_home', 'enquiries', 'visitors', 'certificates', 'issues', 'book_losses', 'allocations', 'gate_passes', 'hostel_attendance', 'mess_menu', 'stock_moves'];
 const absent = S.ORDER.filter(t => t !== 'users' && !ORDER.includes(t));
@@ -56,7 +56,7 @@ const NEW_COLUMNS = [['school', 'code'], ['marks', 'session_id'], ['marks', 'sec
   ...['da', 'hra', 'other_pay', 'pf_on', 'uan', 'esi_on', 'esic_no'].map(n => ['staff', n]),
   ...['status', 'items', 'txn_id', 'bank', 'ref_date', 'reject_reason', 'decided_by'].map(n => ['payments', n]),
   ...['da', 'hra', 'pf', 'esi', 'ptax', 'tds', 'advance', 'lop', 'er_pf', 'er_esi', 'er_other', 'txn_id', 'cancelled', 'cancel_reason'].map(n => ['salaries', n]),
-  ['complaints', 'assigned_to'], ['students', 'approval'], ['expenses', 'txn_id'],
+  ['complaints', 'assigned_to'], ['students', 'approval'], ['expenses', 'txn_id'], ['online_classes', 'recording'],
   ...['emergency_name', 'emergency_mobile', 'emergency_relation', 'father_name', 'blood', 'appoint_type', 'category', 'disability', 'pro_qualification', 'tet', 'teach_subjects', 'experience', 'training', 'perm_address',
     'bank_name', 'bank_account', 'ifsc', 'police_verify', 'police_date', 'medical', 'licence_no', 'licence_expiry', 'leave_date', 'leave_reason'].map(n => ['staff', n]),
   ['requests', 'staff_id'],
@@ -438,6 +438,30 @@ end $$;`,
   end if;
   return new;`),
   /* a driver or conductor ticks only for today, and a tick stays with its child */
+  /* a family joins, or asks under, a lesson of the child's own section only; the answer is the teacher's */
+  guard_online: trigger('guard_online', `  if auth.uid() is null or coalesce(app.my_role(), '') in ('super_admin', 'admin', 'staff', 'teacher') then return new; end if;
+  if not exists (select 1 from public.online_classes o join public.students k on k.id = new.student_id
+      where o.id = new.online_class_id and o.active and o.section_id = k.section_id
+        and (tg_table_name <> 'class_joins' or o.date = (now() at time zone 'Asia/Kolkata')::date)) then
+    raise exception 'Not allowed.' using errcode = '42501';
+  end if;
+  new.date := (now() at time zone 'Asia/Kolkata')::date;
+  if tg_table_name = 'doubts' then
+    new.answer := null;
+    new.answered_by := null;
+  end if;
+  return new;`),
+  /* a test is answered once, by its own section, up to the last date; the marks are the teacher's to give */
+  guard_quiz: trigger('guard_quiz', `  if auth.uid() is null or coalesce(app.my_role(), '') in ('super_admin', 'admin', 'staff', 'teacher') then return new; end if;
+  if not exists (select 1 from public.quizzes z join public.students k on k.id = new.student_id
+      where z.id = new.quiz_id and z.active and z.section_id = k.section_id and not coalesce(z.released, false)
+        and (now() at time zone 'Asia/Kolkata')::date <= z.last_date) then
+    raise exception 'The last date to answer has passed.' using errcode = '23514';
+  end if;
+  new.date := (now() at time zone 'Asia/Kolkata')::date;
+  new.score := null;
+  new.total := null;
+  return new;`),
   guard_bus: trigger('guard_bus', `  if auth.uid() is null or coalesce(app.my_role(), '') <> 'other' then return new; end if;
   if new.date is distinct from (now() at time zone 'Asia/Kolkata')::date then
     raise exception 'Only today can be ticked.' using errcode = '23514';
@@ -688,10 +712,10 @@ function fileRules() {
     policySql('files', 'read', 'select', [`("by_user" = ${me} and ${role} is not null)`, boss, `("area" = 'ebook' and ${role} is not null)`,
       `("area" in ('homework', 'answer') and (${staff} or ${ownKid}))`,
       `("area" = 'homework' and "student_id" is null and exists (select 1 from public.homework x where x.id = "ref_id"))`,
-      seen('notice', 'notices'), seen('leave', 'leaves'), seen('complaint', 'complaints'), seen('gallery', 'events')].join('\n    or ')),
-    policySql('files', 'add', 'insert', null, `${inPlace}\n    and (("area" = 'ebook' and ${staff})\n    or ("area" = 'homework' and (${staff} or (${ownKid} and exists (select 1 from public.homework x where x.id = "ref_id"))))\n    or ("area" = 'answer' and ${role} in ('super_admin', 'admin', 'teacher'))\n    or ("area" = 'notice' and ${staff} and exists (select 1 from public.notices x where x.id = "ref_id"))\n    or (${seen('leave', 'leaves')})\n    or (${seen('complaint', 'complaints')})\n    or ("area" = 'gallery' and ${staff} and exists (select 1 from public.events x where x.id = "ref_id")))`),
+      seen('notice', 'notices'), seen('leave', 'leaves'), seen('complaint', 'complaints'), seen('gallery', 'events'), seen('expense', 'expenses'), seen('lesson', 'online_classes')].join('\n    or ')),
+    policySql('files', 'add', 'insert', null, `${inPlace}\n    and (("area" = 'ebook' and ${staff})\n    or ("area" = 'homework' and (${staff} or (${ownKid} and exists (select 1 from public.homework x where x.id = "ref_id"))))\n    or ("area" = 'answer' and ${role} in ('super_admin', 'admin', 'teacher'))\n    or ("area" = 'notice' and ${staff} and exists (select 1 from public.notices x where x.id = "ref_id"))\n    or (${seen('leave', 'leaves')})\n    or (${seen('complaint', 'complaints')})\n    or ("area" = 'gallery' and ${staff} and exists (select 1 from public.events x where x.id = "ref_id"))\n    or ("area" = 'expense' and ${role} in ('super_admin', 'admin', 'staff') and exists (select 1 from public.expenses x where x.id = "ref_id"))\n    or ("area" = 'lesson' and ${role} in ('super_admin', 'admin', 'teacher') and exists (select 1 from public.online_classes x where x.id = "ref_id")))`),
     policySql('files', 'change', 'update', staff, `${staff} and ${inPlace}`),
-    policySql('files', 'remove', 'delete', `("area" in ('ebook', 'notice') and ${staff})\n    or ("area" = 'gallery' and ${staff} and "by_user" = ${me})\n    or ${role} in ('super_admin', 'admin', 'teacher')\n    or ("area" in ('leave', 'complaint') and "by_user" = ${me})`)
+    policySql('files', 'remove', 'delete', `("area" in ('ebook', 'notice') and ${staff})\n    or ("area" = 'gallery' and ${staff} and "by_user" = ${me})\n    or ${boss}\n    or (${role} = 'teacher' and "area" <> 'expense')\n    or ("area" in ('leave', 'complaint', 'expense') and "by_user" = ${me})`)
   ].join('\n');
 }
 
@@ -712,7 +736,7 @@ begin
   create policy "erp_files_read" on storage.objects for select to authenticated using (bucket_id = 'erp-files' and (
     owner_id = (select auth.uid())::text
     or exists (select 1 from public.files f where f.path = objects.name)
-    or ((select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher') and (storage.foldername(name))[2] not in ('leave', 'complaint')
+    or ((select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher') and (storage.foldername(name))[2] not in ('leave', 'complaint', 'expense')
       and ((select app.is_owner()) or (storage.foldername(name))[1] = (select app.my_school())))));
   drop policy if exists "erp_files_add" on storage.objects;
   create policy "erp_files_add" on storage.objects for insert to authenticated with check (bucket_id = 'erp-files'
@@ -725,11 +749,14 @@ begin
       when 'notice' then (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher')
       when 'answer' then (select app.my_role()) in ('super_admin', 'admin', 'teacher')
       when 'gallery' then (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher')
+      when 'expense' then (select app.my_role()) in ('super_admin', 'admin', 'staff')
+      when 'lesson' then (select app.my_role()) in ('super_admin', 'admin', 'teacher')
       else false end);
   drop policy if exists "erp_files_remove" on storage.objects;
   create policy "erp_files_remove" on storage.objects for delete to authenticated using (bucket_id = 'erp-files'
     and ((select app.is_owner()) or (storage.foldername(name))[1] = (select app.my_school()))
-    and (owner_id = (select auth.uid())::text or (select app.my_role()) in ('super_admin', 'admin', 'staff', 'teacher')));
+    and (owner_id = (select auth.uid())::text or (select app.my_role()) in ('super_admin', 'admin')
+      or ((select app.my_role()) in ('staff', 'teacher') and (storage.foldername(name))[2] <> 'expense')));
 end $storage$;`;
 
 function certificateRules() {
@@ -1547,6 +1574,8 @@ ${fn.guard_leave}
 -- going home early, and permission slips
 ${fn.guard_early}
 ${fn.guard_slip}
+${fn.guard_online}
+${fn.guard_quiz}
 ${fn.guard_bus}
 
 -- what a family asks to have changed
@@ -1604,6 +1633,8 @@ for (const t of ORDER.concat(['profiles'])) {
   if (t === 'leaves') trig('erp_guard', 'before insert or update', 'guard_leave');
   if (t === 'early_pickups') trig('erp_guard', 'before insert or update', 'guard_early');
   if (t === 'slip_answers') trig('erp_guard', 'before insert or update', 'guard_slip');
+  if (t === 'class_joins' || t === 'doubts') trig('erp_guard', 'before insert', 'guard_online');
+  if (t === 'quiz_answers') trig('erp_guard', 'before insert', 'guard_quiz');
   if (t === 'bus_ticks') trig('erp_guard', 'before insert or update', 'guard_bus');
   if (t === 'requests') trig('erp_guard', 'before insert', 'guard_request');
   if (t === 'claims') trig('erp_guard', 'before insert or update', 'guard_claim');

@@ -516,14 +516,19 @@
   function tableView(out) {
     const STEP = 60;
     const wrap = h('div', { class: 'tablewrap' + (out.small ? ' small' : ''), tabindex: '0' });
-    let shown = STEP;
+    /* phone numbers stay covered on the screen until asked for; the printed and saved copies carry them whole */
+    const hidden = out.head.map((x, i) => (x === t('mobile') ? i : -1)).filter(i => i >= 0);
+    let shown = STEP, open = false;
     const more = btn('⬇️', t('showMore'), () => { shown += STEP * 2; paint(); }, 'soft wide');
+    const eye = hidden.length ? btn(null, '', () => { open = !open; paint(); }, 'soft', { id: 'repEye' }) : null;
     const paint = () => {
-      clear(wrap).append(g.Print.table(out.head, out.rows.slice(0, shown)));
+      const rows = out.rows.slice(0, shown);
+      clear(wrap).append(g.Print.table(out.head, open || !hidden.length ? rows : rows.map(r => r.map((c, i) => (hidden.includes(i) && c ? g.UI.maskMobile(c) : c)))));
       more.hidden = shown >= out.rows.length;
+      if (eye) { clear(eye).append(h('span', { class: 'ic', 'aria-hidden': 'true' }, open ? '🐵' : '🙈'), h('span', null, t(open ? 'hideNumbers' : 'showNumbers'))); eye.setAttribute('aria-pressed', String(open)); }
     };
     paint();
-    return h('div', { class: 'stack' }, wrap, more);
+    return h('div', { class: 'stack' }, eye ? h('div', { class: 'actions start' }, eye) : null, wrap, more);
   }
 
   function reportPage(root, rep) {

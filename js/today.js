@@ -47,7 +47,7 @@
       () => Sc().detail('homework', w, () => g.App.route()), ' hw' + (done ? ' done' : ''));
   }
   /* the button that opens an online class; the link is always https, as the field allows nothing else */
-  const join = (w, cls) => btn('🎥', t('joinClass'), () => { beep('click'); if (/^https:\/\//.test(w.link || '')) g.open(w.link, '_blank', 'noopener'); }, cls || 'primary', { 'data-join': w.id });
+  const join = (w, cls) => btn('🎥', t('joinClass'), () => { beep('click'); if (/^https:\/\//.test(w.link || '')) g.open(w.link, '_blank', 'noopener'); g.Online.joined(w); }, cls || 'primary', { 'data-join': w.id });
   const onlineOf = s => DB.live('online_classes').filter(x => x.section_id === s.section_id && x.date === U.today()).sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)));
   function childDay(s, many, saidOnce) {
     const off = offFor(s);
@@ -133,7 +133,7 @@
 
   /* ---------- five big cards ---------- */
   const GROUPS = [
-    ['study', '📚', 'famStudy', ['homework', 'online_classes', 'diary', 'stars', 'syllabus', 'marks', 'reportcard', 'progress', 'timetable', 'exam_schedule']],
+    ['study', '📚', 'famStudy', ['homework', 'online_classes', 'quiz', 'diary', 'stars', 'syllabus', 'marks', 'reportcard', 'progress', 'timetable', 'exam_schedule']],
     ['fees', '💰', 'fees', ['fees', 'payments', 'concessions']],
     ['days', '🙋', 'famDays', ['attendance', 'leaves', 'early_pickups']],
     ['school', '🏫', 'famSchool', ['notices', 'slips', 'calendar', 'gallery', 'complaints', 'certificates', 'myrequests', 'documents', 'privacy']],

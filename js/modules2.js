@@ -927,14 +927,36 @@
       for (const s of kids) out.push(g.Files.panel({ area: 'homework', refId: hw.id, studentId: s.id, title: kids.length > 1 ? String(s.name).split(' ')[0] + ' · ' + t('myWork') : t('myWork'),
         keep: f => f.student_id === s.id, empty: t('notHandedIn'), label: t('handInWork'), add: live && can('files', 'c') }));
     } else if (!fam && can('homework', 'r')) {
-      const children = DB.live('students').filter(s => s.section_id === hw.section_id).length;
-      const done = new Set(g.Files.of('homework', hw.id).filter(f => f.student_id).map(f => f.student_id)).size;
+      const children = M.studentsIn(hw.section_id);
+      const sent = new Map();
+      for (const f of g.Files.of('homework', hw.id)) if (f.student_id) { if (!sent.has(f.student_id)) sent.set(f.student_id, []); sent.get(f.student_id).push(f); }
       const name = f => (DB.get('students', f.student_id) || {}).name || '';
-      out.push(h('div', null, h('p', { class: 'note' }, '📥 ' + t('handedInN', { n: done, total: children })),
+      const missing = children.filter(s => !sent.has(s.id));
+      /* late: the first thing this child sent came after the last day */
+      const late = list => !!hw.due && list.every(f => f.created_at && U.ymd(new Date(f.created_at)) > hw.due);
+      out.push(h('div', { class: 'stack', id: 'hwHanded' }, h('p', { class: 'note' }, '📥 ' + t('handedInN', { n: children.length - missing.length, total: children.length })),
+        missing.length && children.length ? h('div', { id: 'hwMissing' }, h('h4', null, '⏳ ' + t('notHandedList') + ' (' + missing.length + ')'),
+          h('div', { class: 'chips' }, missing.map(s => h('span', { class: 'chip warn' }, s.name)))) : null,
+        sent.size ? h('div', { class: 'rows' }, children.filter(s => sent.has(s.id)).map(s => h('div', { class: 'row static', 'data-sent': s.id },
+          h('span', { class: 'grow' }, h('strong', null, s.name)), late(sent.get(s.id)) ? h('span', { class: 'chip warn' }, '⏰ ' + t('late')) : h('span', { class: 'chip ok' }, '✅'),
+          live && can('diary', 'c') ? btn('🔁', t('redoAsk'), () => askRedo(hw, s), 'soft small', { 'data-redo': s.id }) : null))) : null,
         g.Files.panel({ area: 'homework', refId: hw.id, title: t('handedIn'), keep: f => !!f.student_id, sub: name, remove: () => live && ['super_admin', 'admin', 'teacher'].includes(role()) })));
     }
     return out;
   };
+  /* "do this again": a note to that child's family, in the school diary */
+  function askRedo(hw, s) {
+    const what = h('textarea', { rows: 3, maxlength: 200, id: 'redoWhat' });
+    modal({ icon: '🔁', title: t('redoAsk') + ' · ' + s.name, body: h('label', { class: 'field' }, h('span', null, t('redoWhat')), what), actions: [
+      { icon: '↩️', label: t('cancel') },
+      { icon: '📨', label: t('send'), kind: 'primary', id: 'redoSend', run: async () => {
+        const text = what.value.trim();
+        if (!text) { what.focus(); return false; }
+        await DB.insert('diary', { section_id: hw.section_id, student_id: s.id, note: t('redoNote', { title: tv(hw.title), text }).slice(0, 500), date: U.today(), from_name: Auth.user.name });
+        toast(t('redoSent'), '📨');
+        return true;
+      } }] });
+  }
 
   /* a strip like the notice board: the names go by, a tap shows them all, one button wishes today's */
   const mobileOf = x => (x.entity === 'staff' ? x.person.mobile : (DB.get('guardians', x.person.guardian_id) || {}).mobile || x.person.mobile) || '';

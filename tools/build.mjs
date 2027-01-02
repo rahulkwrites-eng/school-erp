@@ -15,7 +15,7 @@ import { fileURLToPath } from 'url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const jsDir = path.join(root, 'js'), i18nDir = path.join(root, 'i18n');
 const LANGS = 13;
-const ORDER = ['config', 'schema', 'i18n-data', 'i18n', 'calc', 'store', 'remote', 'ui', 'photo', 'files', 'reader', 'qr', 'doodles', 'auth', 'screens', 'modules', 'modules2', 'hostel', 'today', 'life', 'hpc', 'apply', 'money', 'salary', 'cards', 'access', 'family', 'numbers', 'requests', 'setup', 'seed', 'demo', 'print', 'reports', 'bulk', 'bot', 'app', 'start'];
+const ORDER = ['config', 'schema', 'i18n-data', 'i18n', 'calc', 'store', 'remote', 'ui', 'photo', 'files', 'reader', 'qr', 'doodles', 'auth', 'screens', 'modules', 'modules2', 'hostel', 'today', 'online', 'life', 'hpc', 'apply', 'money', 'salary', 'cards', 'access', 'family', 'numbers', 'requests', 'setup', 'seed', 'demo', 'print', 'reports', 'bulk', 'bot', 'app', 'start'];
 const problems = [];
 const read = f => fs.readFileSync(f, 'utf8');
 

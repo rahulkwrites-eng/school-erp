@@ -1009,11 +1009,51 @@
         if (!ABSENT.test(text)) { x.input.value = text; x.input.dispatchEvent(new Event('input')); }
       } });
     };
+    /* papers or viva films for the whole class at once: each file is named with the child's roll or admission number */
+    const manyPapers = () => {
+      if (!exam || !subject || !inputs.length) return toast(t('empty'), 'ℹ️');
+      beep('click');
+      const ref = sheetRef(year, exam, subject);
+      const key = s => String(s || '').toLowerCase().replace(/[\s._\-/]+/g, '');
+      const kids = inputs.map(x => x.s);
+      const byAdm = new Map(kids.filter(s => s.adm_no).map(s => [key(s.adm_no), s])), byRoll = new Map(kids.filter(s => Number(s.roll_no)).map(s => [Number(s.roll_no), s]));
+      const match = name => {
+        const stem = name.replace(/\.[^.]+$/, ''), head = stem.split(/[\s_(.,]+|-(?=[A-Za-z]{2})/)[0];
+        return byAdm.get(key(stem)) || byAdm.get(key(head)) || (/^\d{1,3}$/.test(head) ? byRoll.get(Number(head)) : null) || null;
+      };
+      let chosen = [];
+      const list = h('div', { class: 'rows', id: 'manyList' });
+      const paint = () => clear(list).append(...chosen.map(c => h('div', { class: 'row static' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, c.bad || !c.s ? '⚠️' : '✅'),
+        h('span', { class: 'grow' }, h('strong', { dir: 'auto' }, c.f.name), h('small', null, c.bad || (c.s ? c.s.name + ' · ' + t('rollNo') + ' ' + (c.s.roll_no || '—') : t('notMatched')))))));
+      const input = h('input', { type: 'file', multiple: true, accept: 'image/*,application/pdf,video/*,audio/*,.doc,.docx', id: 'manyFiles', onchange: e => {
+        chosen = [...e.target.files].map(f => ({ f, s: match(f.name), bad: g.Files.problem(f, 'work') }));
+        paint();
+      } });
+      modal({ icon: '🗂️', title: t('manyPapers'), body: h('div', { class: 'stack' }, h('p', { class: 'note' }, t('manyPapersHelp')), input, list), actions: [
+        { icon: '↩️', label: t('cancel') },
+        { icon: '📎', label: t('add'), kind: 'primary', id: 'manySave', run: async () => {
+          const ready = chosen.filter(c => c.s && !c.bad);
+          if (!ready.length) return false;
+          const ride = g.Doodles.bus(t('uploading'));
+          let done = 0;
+          try { for (const c of ready) { await g.Files.save(c.f, { area: 'answer', ref_id: ref, student_id: c.s.id }); done++; } }
+          catch (e) { oops(t('oops'), e.message); }
+          finally { ride.close(); }
+          for (const s of new Set(ready.map(c => c.s))) {
+            const b = listBox.querySelector('[data-sheet="' + s.id + '"]'), n = g.Files.of('answer', ref).filter(f => f.student_id === s.id).length;
+            if (b && n) { b.textContent = '📎 ' + n; b.classList.add('has'); }
+          }
+          if (done) toast(t('papersAdded', { n: done }), '📎');
+          return true;
+        } }] });
+    };
     fillSubjects();
     load();
     shell(root, { title: t('marks'), icon: '💯', hint: t('hintMarks'), body: h('div', { class: 'stack' }, tools,
       role() === 'teacher' ? h('p', { class: 'note' }, '🔒 ' + t('ownMarksOnly')) : null,
-      h('div', { class: 'actions start' }, btn('📥', t('marksUpload'), upload, 'soft', { id: 'marksBtn' })), listBox, btn('💾', t('saveMarks'), save, 'primary big sticky', { id: 'saveMarks' })) });
+      h('div', { class: 'actions start' }, btn('📥', t('marksUpload'), upload, 'soft', { id: 'marksBtn' }),
+        can('files', 'c') && !DB.pastYear() && ['super_admin', 'admin', 'teacher'].includes(role()) ? btn('🗂️', t('manyPapers'), manyPapers, 'soft', { id: 'manyBtn' }) : null),
+      listBox, btn('💾', t('saveMarks'), save, 'primary big sticky', { id: 'saveMarks' })) });
   }
 
   /* ---------- report cards ---------- */

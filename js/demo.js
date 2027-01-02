@@ -413,6 +413,21 @@
       add('online_classes', { id: P + 'oc' + k, section_id: s.row.id, subject_id: subjectId(list[k % list.length]), teacher_id: s.row.teacher_id, date: today, start_time: '16:00', link: 'https://meet.example.com/class-' + (k + 1), note: 'Revision for the unit test' });
     });
 
+    /* an older lesson with its recording and questions under it, and a short test with a few answers in */
+    sections.slice(0, 4).forEach((s, k) => {
+      const list = spec.subjects(s.ci, s.sec), kids = studying.filter(p => p.row.section_id === s.row.id).map(p => p.row.id);
+      if (kids.length < 5) return;
+      const old = P + 'ocp' + k, day = addDays(today, -2);
+      add('online_classes', { id: old, section_id: s.row.id, subject_id: subjectId(list[(k + 1) % list.length]), teacher_id: s.row.teacher_id, date: day, start_time: '16:00', link: 'https://meet.example.com/class-' + (k + 1), recording: 'https://video.example.com/lesson-' + (k + 1), note: 'Doubt clearing' });
+      kids.slice(0, 4).forEach((id, i) => add('class_joins', { id: P + 'cj' + k + '_' + i, online_class_id: old, student_id: id, date: day }));
+      add('doubts', { id: P + 'db' + k + 'a', online_class_id: old, student_id: kids[0], question: 'Can you explain the second example again?', answer: 'Yes. I have put it step by step in the lesson notes.', answered_by: s.teacher ? s.teacher.row.name : '', date: day });
+      add('doubts', { id: P + 'db' + k + 'b', online_class_id: old, student_id: kids[1], question: 'Which page is the homework on?', date: addDays(day, 1) });
+      const quiz = P + 'qz' + k;
+      add('quizzes', { id: quiz, section_id: s.row.id, subject_id: subjectId(list[k % list.length]), title: 'Quick check', questions: { list: [{ q: 'Which number comes just after 99?', a: ['100', '101', '98'] }, { q: 'How many days are there in a week?', a: ['5', '7', '6'] }] }, last_date: addDays(today, 3), released: false });
+      add('quiz_keys', { id: P + 'qk' + k, quiz_id: quiz, answer_key: '0,1' });
+      kids.slice(2, 5).forEach((id, i) => add('quiz_answers', { id: P + 'qa' + k + '_' + i, quiz_id: quiz, student_id: id, answers: i === 2 ? '0,0' : '0,1', date: addDays(today, -1) }));
+    });
+
     BOOKS.slice(0, spec.books).forEach(([title, author], i) => add('books', { id: P + 'bk' + i, title, author, copies: 3 + (i * 5) % 8, shelf: 'S' + (1 + i % 4) }));
     for (let i = 0; i < Math.round(studying.length / 8); i++) {
       const p = studying[(i * 13 + 2) % studying.length], out = addDays(today, -40 + (i % 20) * 2), due = addDays(out, 14);
@@ -466,6 +481,8 @@
     const logins = [['admin', 'admin', staffLogin('Principal'), 'staff_id'], ['teacher', 'teacher', classTeacher.row, 'staff_id'], ['staff', 'staff', staffLogin(byDesignation('Accountant') ? 'Accountant' : 'Clerk'), 'staff_id'],
       ['driver', 'other', staffLogin('Driver'), 'staff_id'], ['demo', 'student', star.row, 'student_id'], ['parent', 'parent', parent, 'guardian_id']];
     const users = logins.map(([username, role, who, link]) => ({ id: P + 'u' + username, username: username + n, role, name: who.name, mobile: who.mobile || mobile(), school_id: spec.id, [link]: who.id, status: 'active', active: true, created_at: stamp }));
+    /* the demo teacher made the tests of her own class, so she can give out their marks */
+    for (const z of T.quizzes || []) if (sections.some(x => x.row.id === z.section_id && x.teacher === classTeacher)) z.by_user = P + 'uteacher';
 
     return { school, users, tables: T };
   }
