@@ -67,6 +67,7 @@
 
   function speak(text) {
     try {
+      if (g.AndroidApp) return g.AndroidApp.speak(String(text), g.I18N.lang + '-IN');
       const syn = g.speechSynthesis;
       if (!syn) return toast(t('noVoice'), '🔇');
       syn.cancel();
@@ -93,9 +94,54 @@
     setTimeout(() => box.remove(), 3400);
   }
 
+  /* the ring round a box shows for the keyboard only */
+  if (g.addEventListener) {
+    g.addEventListener('keydown', e => { if (e.key === 'Tab' || /^Arrow/.test(e.key)) document.documentElement.classList.add('kbd'); }, true);
+    g.addEventListener('pointerdown', () => document.documentElement.classList.remove('kbd'), true);
+  }
+
   /* ---------- pop-ups ---------- */
   const stack = [];
   let seq = 0;
+
+  /* the phone's back button closes a pop-up first: while one is open, a stand-in step sits in the history.
+     It is left there when the pop-up is closed by hand (going back by code can cross a page being opened),
+     and stepped over when the person presses back. */
+  const past = g.history && g.history.pushState ? g.history : null;
+  const standIn = () => !!(past && past.state && past.state.sheet);
+  let backing = false, waiting = [], onIt = false, itsPage = '';
+  function hold() {
+    if (!past || backing) return;
+    if (!standIn()) try { past.pushState({ sheet: 1 }, ''); } catch (e) { return; }
+    onIt = true;
+    itsPage = g.location.hash;
+  }
+  function stepBack() { backing = true; past.back(); }
+  /* a page asked for while a step back is on its way waits for it */
+  const afterBack = fn => (backing ? waiting.push(fn) : fn());
+  if (past) {
+    try { past.scrollRestoration = 'manual'; } catch (e) { /* old phone */ }
+    g.addEventListener('popstate', () => {
+      const was = onIt;
+      onIt = standIn();
+      if (backing) {
+        backing = false;
+        if (stack.length) hold();
+        const run = waiting; waiting = [];
+        run.forEach(fn => fn());
+        return;
+      }
+      const top = stack[stack.length - 1];
+      if (!top) {
+        /* nothing is open: a stand-in nobody needs is walked over, so one press is one page */
+        if (onIt || (was && g.location.hash === itsPage)) stepBack();
+        return;
+      }
+      if (onIt) return;
+      if (stack.length > 1 || top.stays || top.guarded) hold();
+      if (!top.stays) top.dismiss();
+    });
+  }
   function modal(o) {
     const id = 'dlg' + (++seq);
     const before = document.activeElement;
@@ -132,8 +178,9 @@
       }
     });
     document.body.append(shade);
-    const api = { close, box };
+    const api = { close, box, dismiss, stays: !!o.noX, guarded: !!o.guard };
     stack.push(api);
+    hold();
     setTimeout(() => { const first = box.querySelector('[data-autofocus]') || (o.focusAction ? box.querySelector('.actions .btn') : null) || box; first.focus(); }, 30);
     return api;
   }
@@ -162,10 +209,19 @@
   function toast(message, iconChar) {
     if (!toastBox || !document.contains(toastBox)) { toastBox = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' }); document.body.append(toastBox); }
     const el = h('div', { class: 'toast' }, icon(iconChar || '✅'), h('span', null, message));
-    toastBox.append(el);
+    clear(toastBox).append(el); /* one message at a time, so that they never pile up over the page */
     setTimeout(() => el.remove(), 2800);
   }
   const saved = msg => { beep('ok'); toast(msg || t('saved'), '🎉'); };
+
+  /* the class just chosen, large for a moment, so that the change of list is seen */
+  let flasher = null;
+  function flash(label) {
+    if (flasher) flasher.remove();
+    const mine = flasher = h('div', { class: 'flash', 'aria-hidden': 'true' }, h('span', null, label));
+    document.body.append(mine);
+    setTimeout(() => mine.remove(), 900);
+  }
 
   /* ---------- monkey guide ---------- */
   function guide(text, face) {
@@ -195,15 +251,22 @@
     if (f.type === 'money') return g.I18N.money(v);
     if (f.type === 'bool') return v ? t('yes') : t('no');
     if (f.type === 'select') return optionLabel(f, v);
+    if (f.type === 'multi') return String(v).split(',').filter(Boolean).map(x => (f.ref ? title(f.ref, DB.get(f.ref, x), (depth || 0) + 1) : optionLabel(f, x))).join(', ');
     return tv(v);
   }
   function optionLabel(f, v) {
-    if (f.n === 'day') return g.I18N.weekday(Number(v));
+    if (f.n === 'day') return v === 'all' ? t('everyDay') : g.I18N.weekday(Number(v));
+    if (f.opts === S.OPT.nthSat) return t('satN', { n: v });
     if (f.opts === S.OPT.blood || f.opts === S.OPT.category) return v;
     if (f.opts === S.OPT.board && v !== 'State' && v !== 'other') return v; /* a board's own name */
     return t('o_' + v);
   }
-  const fieldLabel = f => t(f.l || f.n.replace(/_id$/, ''));
+  /* the board's own name goes in front of the numbers that the board gives */
+  const boardName = () => { const s = (g.DB && g.DB.school && g.DB.school()) || {}; return s.board === 'State' || s.board === 'other' ? String(s.board_name || '').trim() : s.board || ''; };
+  const fieldLabel = f => {
+    if (f.l === 'boardRegNo' || f.l === 'boardRollNo') { const board = boardName(); if (board) return t(f.l + 'Of', { board }); }
+    return t(f.l || f.n.replace(/_id$/, ''));
+  };
 
   /* Hide private values until the eye is tapped. */
   function mask(value) {
@@ -211,14 +274,24 @@
     return s.length <= 2 ? '••' : '••••' + s.slice(-2);
   }
 
+  /* a mobile number on screen shows only its last four figures until the eye is tapped */
+  const maskMobile = v => { const n = String(v || '').replace(/\D/g, ''); return n.length === 10 ? '••••••' + n.slice(-4) : v ? mask(v) : ''; };
+
   /* a phone number that can be rung, or written to on WhatsApp, with one tap (sample numbers are made up) */
   function phone(mobile, text) {
     const n = String(mobile || '').replace(/\D/g, '');
     if (n.length !== 10) return h('span', null, mobile);
     const to = g.DB && g.DB.demo ? '' : '91' + n;
-    return h('span', { class: 'phone' }, h('span', { dir: 'ltr' }, n), h('span', { class: 'minis' },
-      h('a', { class: 'mini', href: 'tel:+91' + n, 'aria-label': t('call') + ' ' + n, title: t('call') }, '📞'),
-      h('a', { class: 'mini', href: 'https://wa.me/' + to + (text ? '?text=' + encodeURIComponent(text) : ''), target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'WhatsApp ' + n, title: 'WhatsApp' }, '💬')));
+    const shown = h('span', { dir: 'ltr', class: 'num-mask' }, maskMobile(n));
+    const eye = h('button', { type: 'button', class: 'mini eye', 'aria-label': t('showPrivate'), title: t('showPrivate'), onclick: e => {
+      e.stopPropagation(); e.preventDefault();
+      const open = shown.textContent !== n;
+      shown.textContent = open ? n : maskMobile(n);
+      e.currentTarget.textContent = open ? '🐵' : '🙈';
+    } }, '🙈');
+    return h('span', { class: 'phone' }, shown, h('span', { class: 'minis' }, eye,
+      h('a', { class: 'mini', href: 'tel:+91' + n, 'aria-label': t('call'), title: t('call') }, '📞'),
+      h('a', { class: 'mini', href: 'https://wa.me/' + to + (text ? '?text=' + encodeURIComponent(text) : ''), target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'WhatsApp', title: 'WhatsApp' }, '💬')));
   }
 
   /* ---------- pictures ---------- */
@@ -303,7 +376,10 @@
     return { el, input, err, draw, check: () => input.value.toUpperCase() === code };
   }
   function speakEn(text) {
-    try { const u = new SpeechSynthesisUtterance(text); u.lang = 'en-IN'; u.rate = 0.6; g.speechSynthesis.cancel(); g.speechSynthesis.speak(u); } catch (e) { toast(t('noVoice'), '🔇'); }
+    try {
+      if (g.AndroidApp) return g.AndroidApp.speak(String(text), 'en-IN');
+      const u = new SpeechSynthesisUtterance(text); u.lang = 'en-IN'; u.rate = 0.6; g.speechSynthesis.cancel(); g.speechSynthesis.speak(u);
+    } catch (e) { toast(t('noVoice'), '🔇'); }
   }
 
   /* ---------- forms ---------- */
@@ -315,7 +391,7 @@
     if (type === 'money' || type === 'num') return value.replace(/[^\d.-]/g, '').replace(/(?!^)-/g, '').replace(/(\..*)\./g, '$1');
     if (type === 'name') return value.replace(/[^\p{L}\p{M} .'-]/gu, '').replace(/^\s+/, '');
     if (type === 'username') return value.replace(/[^A-Za-z0-9_.]/g, '');
-    if (type === 'email' || type === 'login') return value.replace(/\s/g, '');
+    if (type === 'email' || type === 'login' || type === 'url') return value.replace(/\s/g, '');
     if (type === 'code') return value.replace(/[^A-Za-z0-9 ./_+-]/g, '').replace(/^\s+/, '');
     if (type === 'pan') return value.toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (type === 'phone') return value.replace(/[^0-9+ -]/g, '').replace(/(?!^)\+/g, '').replace(/^[ -]+/, '');
@@ -343,6 +419,7 @@
       if (type === 'username') return t('errUsername');
       if (type === 'login') return t('errLogin');
       if (type === 'pan') return t('errPan');
+      if (type === 'url') return t('errUrl');
       if (DIGIT_ONLY.includes(type)) return t('errDigits', { n: S.MAXLEN[type] });
       return t('errInvalid');
     }
@@ -378,7 +455,7 @@
         if (!f.end) el.append(box);
         continue;
       }
-      if (f.hidden || (o.hide || []).includes(f.n)) continue;
+      if (f.hidden || f.view || (o.hide || []).includes(f.n) || (f.edit && o.isNew)) continue;
       const id = uidp + f.n;
       let start = record[f.n];
       if (start === undefined || start === null) start = o.isNew ? (f.d === 'today' ? g.U.today() : f.d === 'now' ? g.U.nowTime() : f.d ?? '') : '';
@@ -393,10 +470,27 @@
         const rank = new Map(list.map(r => [r.id, f.order ? f.order(r) : 0]));
         const options = list.map(r => [r.id, ((o.refText && o.refText(f, r)) || title(f.ref, r)) + (r.active === false ? ' 🚫' : '')]).sort((a, b) => rank.get(a[0]) - rank.get(b[0]) || a[1].localeCompare(b[1], undefined, { numeric: true }));
         it.options = options;
-        it.input = h('select', { id }, h('option', { value: '' }, ''), options.map(([v, l]) => h('option', { value: v }, l)));
+        it.input = h('select', { id }, h('option', { value: '' }, t('choose')), options.map(([v, l]) => h('option', { value: v }, l)));
         it.input.value = start;
+        /* not in the list: add it from here and it is picked */
+        const adder = o.adders && o.adders[f.n];
+        if (adder) {
+          it.adder = () => h('option', { value: '__new' }, '➕ ' + t('addNewShort'));
+          it.input.append(it.adder());
+          let last = it.input.value;
+          it.input.addEventListener('input', e => {
+            if (e.target.value !== '__new') { last = e.target.value; return; }
+            e.stopPropagation();
+            e.target.value = last;
+            beep('click');
+            adder();
+          });
+        }
       } else if (f.type === 'select') {
-        it.input = h('select', { id }, f.d && f.r ? null : h('option', { value: '' }, ''), f.opts.filter(v => !o.optionFilter || o.optionFilter(f, v)).map(v => h('option', { value: v }, optionLabel(f, v))));
+        /* kept, so that the choices can be cut down to those that fit what else is picked */
+        it.options = f.opts.filter(v => !o.optionFilter || o.optionFilter(f, v)).map(v => [v, optionLabel(f, v)]);
+        it.blank = !(f.d && f.r);
+        it.input = h('select', { id }, it.blank ? h('option', { value: '' }, t('choose')) : null, it.options.map(([v, l]) => h('option', { value: v }, l)));
         it.input.value = start;
       } else if (f.type === 'password') {
         const p = passwordBox(id, label, { isNew: f.strong || f.same, suggest: f.suggest });
@@ -409,6 +503,26 @@
       } else if (f.type === 'image') {
         it.value = start;
         it.input = h('button', { id, type: 'button', class: 'photofield' });
+      } else if (f.type === 'multi') {
+        /* several of a few choices, tapped on and off; kept as "a,b,c" */
+        const picked = new Set(String(start || '').split(',').filter(Boolean));
+        const choices = f.ref ? ((o.refList && o.refList(f)) || DB.all(f.ref)).filter(r => r.active !== false || picked.has(r.id)).map(r => [r.id, title(f.ref, r), f.order ? f.order(r) : 0]).sort((a, b) => a[2] - b[2] || a[1].localeCompare(b[1], undefined, { numeric: true }))
+          : f.opts.map(v => [v, optionLabel(f, v)]);
+        it.input = h('input', { id, type: 'hidden', value: [...picked].join(',') });
+        const chips = h('div', { class: 'chips multi', role: 'group', 'aria-label': fieldLabel(f) });
+        const paintChips = () => chips.querySelectorAll('[data-v]').forEach(b => { const on = picked.has(b.dataset.v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+        const changed = () => { it.input.value = choices.map(c => c[0]).filter(v => picked.has(v)).join(','); it.touched = true; paintChips(); refresh(); };
+        chips.append(...choices.map(([v, l]) => h('button', { type: 'button', class: 'pickchip', 'data-v': v, onclick: () => { beep('click'); if (picked.has(v)) picked.delete(v); else picked.add(v); changed(); } }, l)));
+        const all = choices.length > 3 ? h('button', { type: 'button', class: 'pickchip all', onclick: () => { beep('pop'); const on = choices.some(([v]) => !picked.has(v)); choices.forEach(([v]) => (on ? picked.add(v) : picked.delete(v))); changed(); } }, '☑️ ' + t('selectAll')) : null;
+        if (all) chips.prepend(all);
+        paintChips();
+        it.wrap = h('div', { class: 'fld multi' }, h('span', { class: 'cap' }, label), chips, it.input, choices.length ? null : h('small', { class: 'hint' }, t('addFirst', { what: t(f.ref ? S.E[f.ref].label : 'name') })), err);
+      } else if (f.look) {
+        /* a name typed, with the matching staff offered as one types; anything else may stand */
+        const items = () => DB.live('staff').map(s => ({ id: s.id, name: s.name, sub: (DB.get('designations', s.designation_id) || {}).name || '' }));
+        const box2 = lookup({ label, aria: fieldLabel(f), items, free: true, max: f.max || 60, text: String(start || ''), inputId: id, onpick: () => { it.touched = true; refresh(); } });
+        it.input = box2.input; it.wrap = box2.el;
+        it.wrap.append(h('div', { class: 'chips quick' }, ['officeWord', 'principal'].map(k => h('button', { type: 'button', class: 'pickchip', onclick: () => { beep('click'); box2.set('', t(k)); it.touched = true; refresh(); } }, t(k)))), err);
       } else if (f.type === 'area') {
         it.input = h('textarea', { id, rows: 3, maxLength: S.MAXLEN.area, placeholder: ' ', value: start });
       } else {
@@ -435,7 +549,7 @@
         it.wrap = h('label', { class: 'fld switch', for: id }, it.input, h('span', { class: 'knob', 'aria-hidden': 'true' }), h('span', null, label), err);
       } else if (f.type === 'image') {
         /* faces are cut square; papers and the school's own photo keep their shape */
-        const square = !(f.n === 'image' || f.l === 'schoolPhoto');
+        const square = !(f.n === 'image' || f.n === 'cover' || f.l === 'schoolPhoto');
         const paint = () => {
           clear(it.input);
           it.input.classList.toggle('free', !square);
@@ -444,15 +558,19 @@
         };
         it.input.addEventListener('click', () => {
           beep('click');
-          g.Photo.menu({ title: fieldLabel(f), value: it.value, square, round: square, onChange: v => { it.value = v; it.touched = true; err.textContent = ''; paint(); refresh(); } });
+          g.Photo.menu({ title: fieldLabel(f), value: it.value, square, round: square, side: f.side, onChange: v => { it.value = v; it.touched = true; err.textContent = ''; paint(); refresh(); } });
         });
         paint();
+        it.paint = paint;
         it.wrap = h('div', { class: 'fld image' }, h('span', { class: 'cap' }, label), it.input, err);
       } else {
         const always = ['ref', 'select', 'date', 'time', 'month'].includes(f.type);
         it.wrap = h('div', { class: 'fld' + (always ? ' always' : '') }, h('div', { class: 'box' }, it.input, h('label', { for: id }, label)), err);
-        if (f.type === 'ref' && !DB.live(f.ref).length) it.wrap.append(h('small', { class: 'hint' }, t('addFirst', { what: t(S.E[f.ref].label) })));
+        if (f.type === 'ref' && !((o.refList && o.refList(f)) || DB.live(f.ref)).length) it.wrap.append(h('small', { class: 'hint' }, t('addFirst', { what: t(S.E[f.ref].label) })));
       }
+      /* quick picks under a date: today, a week on, a month on */
+      if (f.quick) it.wrap.append(h('div', { class: 'chips quick' }, f.quick.map(([key, days]) => h('button', { type: 'button', class: 'pickchip', 'data-quick': key, onclick: () => {
+        beep('click'); const d = new Date(g.U.today() + 'T00:00'); d.setDate(d.getDate() + days); it.input.value = g.U.ymd(d); it.touched = true; refresh(); } }, t(key)))));
       /* a line that says a value back in other words, like a birth date written out */
       if (o.say && o.say[f.n]) { it.say = h('small', { class: 'say', 'aria-live': 'polite' }); it.wrap.append(it.say); }
       items.push(it);
@@ -538,7 +656,8 @@
     /* write into a box whatever is there, and hold it shut (one address copied into the other) */
     api.set = (n, v) => {
       const it = items.find(x => x.f.n === n);
-      if (!it || it.f.type === 'image' || valueOf(it) === (it.f.type === 'bool' ? !!v : String(v))) return;
+      if (it && it.f.type === 'image') { it.value = v || ''; if (it.paint) it.paint(); refresh(); return; }
+      if (!it || valueOf(it) === (it.f.type === 'bool' ? !!v : String(v))) return;
       if (it.f.type === 'bool') it.input.checked = !!v; else it.input.value = v;
       refresh();
     };
@@ -546,13 +665,21 @@
       const it = items.find(x => x.f.n === n);
       if (it && !it.fixed !== !on) { it.fixed = !!on; refresh(); }
     };
+    /* a choice added while the form is open, and picked */
+    api.add = (n, v, label) => {
+      const it = items.find(x => x.f.n === n);
+      if (!it || !it.options) return;
+      if (!it.options.some(([x]) => x === v)) { it.options.push([v, label]); it.input.insertBefore(h('option', { value: v }, label), it.input.querySelector('option[value="__new"]')); }
+      it.input.value = v;
+      refresh();
+    };
     /* keep only the choices that pass, like the sections of the class picked */
     api.narrow = (n, keep) => {
       const it = items.find(x => x.f.n === n);
       if (!it || !it.options) return;
-      const had = it.input.value;
-      clear(it.input).append(h('option', { value: '' }, ''), ...it.options.filter(([v]) => keep(v)).map(([v, l]) => h('option', { value: v }, l)));
-      it.input.value = had && keep(had) ? had : '';
+      const had = it.input.value, fit = it.options.filter(([v]) => keep(v)), blank = it.blank !== false;
+      clear(it.input).append(...(blank ? [h('option', { value: '' }, t('choose'))] : []), ...fit.map(([v, l]) => h('option', { value: v }, l)), ...(it.adder ? [it.adder()] : []));
+      it.input.value = had && keep(had) ? had : blank || !fit.length ? '' : fit[0][0];
       refresh();
     };
     /* a box that has to be filled from now on, or no longer */
@@ -595,6 +722,50 @@
     return api;
   }
 
+  /* A box where a name is typed and picked from the matches as one types.
+     o: { label, items: () => [{ id, name, sub }], value, text, free (what is typed may stand), max, onpick(id, text) } */
+  function lookup(o) {
+    const all = () => o.items();
+    let id = o.value || '';
+    const found = id && all().find(x => x.id === id);
+    const input = h('input', { type: 'text', autocomplete: 'off', maxLength: o.max || 60, placeholder: ' ', value: found ? found.name : o.text || '', 'aria-label': o.aria || o.label, id: o.inputId || null });
+    const list = h('div', { class: 'lookup-list', role: 'listbox', hidden: true });
+    const wrap = h('div', { class: 'fld always lookup' }, h('div', { class: 'box' }, input, h('label', { for: o.inputId || null }, o.label)), list);
+    const words = s => String(s || '').toLowerCase().split(/\s+/).filter(Boolean);
+    const pick = x => { id = x ? x.id : ''; if (x) input.value = x.name; list.hidden = true; if (o.onpick) o.onpick(id, input.value.trim()); };
+    const paint = () => {
+      const q = words(input.value);
+      const hits = all().filter(x => { const text = (x.name + ' ' + (x.sub || '') + ' ' + (x.more || '')).toLowerCase(); return q.every(w => text.includes(w)); }).slice(0, 8);
+      clear(list).append(...hits.map(x => h('button', { type: 'button', role: 'option', class: 'row', 'data-pick': x.id, onpointerdown: e => e.preventDefault(), onclick: () => { beep('click'); pick(x); } },
+        h('span', { class: 'grow' }, h('strong', null, x.name), x.sub ? h('small', null, x.sub) : null))));
+      list.hidden = !hits.length || (hits.length === 1 && hits[0].name === input.value && id === hits[0].id);
+    };
+    input.addEventListener('input', () => {
+      const exact = all().filter(x => x.name.toLowerCase() === input.value.trim().toLowerCase());
+      id = exact.length === 1 ? exact[0].id : '';
+      paint();
+      if (o.onpick) o.onpick(id, input.value.trim());
+    });
+    input.addEventListener('focus', paint);
+    input.addEventListener('blur', () => setTimeout(() => { list.hidden = true; if (!id && !o.free) input.value = ''; }, 150));
+    return { el: wrap, input, get: () => ({ id, text: input.value.trim() }), set: (v, text) => { id = v || ''; const x = v && all().find(y => y.id === v); input.value = x ? x.name : text || ''; } };
+  }
+
+  /* Chips that stay ticked, for choosing several at once. items: [[value, text]]; picked: a Set that is kept up to date. */
+  function ticks(items, picked, o) {
+    o = o || {};
+    const box = h('div', { class: 'chips multi', role: 'group', 'aria-label': o.label || '', id: o.id || null });
+    const paint = () => box.querySelectorAll('[data-v]').forEach(b => { const on = picked.has(b.dataset.v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    const changed = () => { paint(); if (o.onchange) o.onchange(); };
+    if (items.length > 3) {
+      box.append(h('button', { type: 'button', class: 'pickchip all', onclick: () => {
+        beep('pop'); const on = items.some(([v]) => !picked.has(v)); items.forEach(([v]) => (on ? picked.add(v) : picked.delete(v))); changed(); } }, '☑️ ' + t('selectAll')));
+    }
+    box.append(...items.map(([v, text]) => h('button', { type: 'button', class: 'pickchip', 'data-v': v, onclick: () => { beep('click'); if (picked.has(v)) picked.delete(v); else picked.add(v); changed(); } }, text)));
+    paint();
+    return box;
+  }
+
   /* A line above Save that says, while typing, what is still needed. A tap on a name goes to its box.
      `forms` is a function, because parts of a form can be replaced while it is open. */
   function todo(forms) {
@@ -605,7 +776,7 @@
       clear(el);
       if (!left.length) el.append(h('span', { class: 'chip ok' }, '✅ ' + t('allFilled')));
       else el.append(...[h('strong', null, '⚠️ ' + t('stillNeeded')), ...left.slice(0, 5).map(x => h('button', { type: 'button', class: 'chip warn', onclick: () => { beep('click'); x.go(); } }, x.label)),
-        left.length > 5 ? h('span', { class: 'chip' }, '+' + (left.length - 5)) : null].filter(Boolean));
+        left.length > 5 ? h('button', { type: 'button', class: 'chip', onclick: e => { beep('click'); e.currentTarget.replaceWith(...left.slice(5).map(x => h('button', { type: 'button', class: 'chip warn', onclick: () => { beep('click'); x.go(); } }, x.label))); } }, '+' + (left.length - 5)) : null].filter(Boolean));
       return !left.length;
     };
     /* Save was pressed with something missing: show every mistake and go to the first one */
@@ -619,5 +790,5 @@
     return { el, update, go };
   }
 
-  g.UI = { todo, captcha, h, icon, btn, ibtn, clear, beep, speak, confetti, modal, closeAll, tell, celebrate, oops, confirm, toast, saved, guide, title, show, optionLabel, fieldLabel, mask, phone, shrink, avatar, passwordBox, strongPassword, form, problem, clean };
+  g.UI = { flash, afterBack, standIn, popups: () => stack.length, lookup, maskMobile, todo, ticks, captcha, h, icon, btn, ibtn, clear, beep, speak, confetti, modal, closeAll, tell, celebrate, oops, confirm, toast, saved, guide, title, show, optionLabel, fieldLabel, mask, phone, shrink, avatar, passwordBox, strongPassword, form, problem, clean };
 })(window);

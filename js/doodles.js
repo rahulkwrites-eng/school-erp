@@ -134,7 +134,7 @@
   function bus(words, o) {
     if (ride) { ride.say(words); return ride; }
     o = o || {};
-    if (!o.later && g.UI) g.UI.beep('horn');
+    if (!o.later && !o.silent && g.UI) g.UI.beep('horn');
     const before = document.activeElement;
     const box = document.createElement('div');
     box.className = 'busload' + (o.later ? ' later' : '');
@@ -172,9 +172,11 @@
         if (over) return;
         over = true; ride = null;
         if (g.Remote && g.Remote.watch) g.Remote.watch(null);
+        /* the focus goes back only if nothing else (a pop-up that opened meanwhile) has taken it */
+        const held = box.contains(document.activeElement) || document.activeElement === document.body;
         box.classList.add('leaving');
         setTimeout(() => box.remove(), reduce() ? 0 : 220);
-        if (before && before.focus && document.contains(before)) before.focus();
+        if (held && before && before.focus && document.contains(before)) before.focus();
       }
     };
     write();
@@ -190,6 +192,10 @@
   g.Doodles = {
     tile,
     bus,
+    /* one drawing's strokes, for the school website (gyanodaya/) */
+    raw: name => (name === 'bus' ? BUS : ART[name]) || '',
+    defs: () => hatching(),
+    riding: () => !!ride,
     /* put behind the whole app, once. The picture is also named --doodles, for the style sheet. */
     wall() {
       if (image) return;

@@ -3,7 +3,7 @@
 (function (g) {
   'use strict';
   const U = g.U;
-  const VERSION = 3; /* change it to rebuild the demo on every device */
+  const VERSION = 4; /* change it to rebuild the demo on every device */
   /* browser-only:start */
   const PASSWORD = 'Demo@1234';
   /* browser-only:end */
@@ -125,6 +125,10 @@
         dob: date(1970 + Math.floor(rnd() * 26), 1 + Math.floor(rnd() * 12), 1 + Math.floor(rnd() * 27)), join_date: joinY + '-07-01', email: (name.split(' ').join('.') + n + '@' + spec.mail + '.example.com').toLowerCase(),
         qualification: kind === 'teacher' ? pick(['B.Ed', 'M.Sc, B.Ed', 'M.A, B.Ed', 'D.El.Ed']) : kind === 'office' ? 'Graduate' : '10th pass',
         salary: Math.round((salaryOf[designation] + Math.floor(rnd() * 8) * 500) * (index === 0 ? 1.2 : 1) / 500) * 500, address: address(), aadhaar4: aadhaar4(), active: !left });
+      /* who to ring in trouble, and the rest a staff record asks for */
+      Object.assign(row, { father_name: MEN[(n * 5) % MEN.length] + ' ' + last, emergency_name: (female ? MEN[(n * 3) % MEN.length] : WOMEN[(n * 3) % WOMEN.length]) + ' ' + last,
+        emergency_relation: female ? 'Husband' : 'Wife', emergency_mobile: '9' + (index + 1) + '60' + String(n).padStart(6, '0'), blood: ['B+', 'O+', 'A+', 'AB+', 'O-', 'A-'][n % 6],
+        appoint_type: n % 9 === 4 ? 'contract' : n % 11 === 6 ? 'probation' : 'permanent', police_verify: n % 13 === 5 ? 'pending' : 'done', perm_address: row.address });
       staff.push({ row, designation, subject, left });
       return row;
     };
@@ -381,7 +385,7 @@
       const scale = spec.perSection * spec.classes.length * spec.sections.length / 100;
       [[0, 8000, 'Electricity Board'], [1, 1200, 'Water Department'], [2, 2500, 'Lotus Stationers'], [3, 3500, 'City Carpenters'], [4, 3000, 'Sports Emporium']].forEach(([head, base, payee]) => {
         if (head > 1 && rnd() > 0.5) return;
-        add('expenses', { id: P + 'exp' + month + head, date: month + '-' + two(5 + head * 4), expense_head_id: P + 'eh' + head, amount: Math.round(base * scale * (0.8 + rnd() * 0.5) / 10) * 10, paid_to: payee, mode: 'bank' });
+        add('expenses', { id: P + 'exp' + month + head, date: month + '-' + two(5 + head * 4), expense_head_id: P + 'eh' + head, amount: Math.round(base * scale * (0.8 + rnd() * 0.5) / 10) * 10, paid_to: payee, mode: 'bank', txn_id: 'UTR' + month.replace('-', '') + head + String(1000 + ((m * 37 + head * 911) % 9000)) });
       });
     }
 
@@ -405,6 +409,8 @@
       for (let j = 0; j < 2; j++) {
         add('homework', { id: P + 'hw' + k + '_' + j, section_id: s.row.id, subject_id: subjectId(list[(k + j * 2) % list.length]), title: HOMEWORK[(k + j * 3) % HOMEWORK.length], assigned: addDays(today, -1 - j), due: addDays(today, 2 + j), teacher_id: s.row.teacher_id });
       }
+      /* an evening class online; example.com can never be anyone's real meeting */
+      add('online_classes', { id: P + 'oc' + k, section_id: s.row.id, subject_id: subjectId(list[k % list.length]), teacher_id: s.row.teacher_id, date: today, start_time: '16:00', link: 'https://meet.example.com/class-' + (k + 1), note: 'Revision for the unit test' });
     });
 
     BOOKS.slice(0, spec.books).forEach(([title, author], i) => add('books', { id: P + 'bk' + i, title, author, copies: 3 + (i * 5) % 8, shelf: 'S' + (1 + i % 4) }));
@@ -432,7 +438,7 @@
 
     if (spec.hostel) {
       [['B1', 'boys'], ['B2', 'boys'], ['G1', 'girls'], ['G2', 'girls']].forEach(([name, kind], i) => add('rooms', { id: P + 'rm' + i, name, kind, capacity: 4 }));
-      studying.filter(p => p.ci >= 6 && p.n % 17 === 0).slice(0, 8).forEach((p, i) => add('allocations', { id: P + 'al' + i, student_id: p.row.id, room_id: P + 'rm' + (p.girl ? 2 : 0), from_date: curY + '-04-05' }));
+      studying.filter(p => p.ci >= 6 && p.n % 17 === 0).slice(0, 8).forEach((p, i, all) => add('allocations', { id: P + 'al' + i, student_id: p.row.id, room_id: P + 'rm' + ((p.girl ? 2 : 0) + Math.floor(all.slice(0, i).filter(x => x.girl === p.girl).length / 4)), from_date: curY + '-04-05' }));
     }
     T.audit_log = [];
 

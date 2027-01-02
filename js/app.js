@@ -114,9 +114,14 @@
 
     /* ---------- moving around ---------- */
     go(route) {
-      if (location.hash.slice(1) === route) return this.route();
-      this.stack.push(location.hash.slice(1));
-      location.hash = route;
+      g.UI.afterBack(() => {
+        if (location.hash.slice(1) === route) return this.route();
+        this.stack.push(location.hash.slice(1));
+        this.forward = route;
+        /* a pop-up has just closed and its stand-in step is still there: the page takes its place */
+        if (g.UI.standIn() && !g.UI.popups()) { location.replace('#' + route); return; }
+        location.hash = route;
+      });
     },
     back(fallback) {
       if (this.stack.length) { this.stack.pop(); history.back(); } else { location.hash = fallback || 'home'; }
@@ -125,7 +130,13 @@
     /* with a database, other people and WhatsApp change data too: fetch it again between screens.
        The page opens at once with what is here, and the fresh records follow. */
     arrive() {
+      const now = location.hash.slice(1), spots = this.spots || (this.spots = new Map());
+      if (this.shown !== undefined) spots.set(this.shown, g.scrollY);
+      /* not asked for by a button here: the back (or forward) button, so the list is where it was left */
+      const back = this.forward !== now;
+      this.forward = null;
       this.route();
+      if (back && spots.get(now)) { const y = spots.get(now); g.requestAnimationFrame(() => g.scrollTo(0, y)); }
       this.freshen();
     },
     async freshen() {
@@ -167,7 +178,10 @@
       g.UI.closeAll();
       root.classList.remove('inapp'); /* pages with a menu add this again */
       document.body.classList.toggle('working', !!user); /* the drawings are fainter behind the work pages */
-      if (!user && DB.cloud()) {
+      if (page === 'apply') {
+        /* the online admission form: open to anyone, signed in or not */
+        g.Apply.page(root, route.slice(6));
+      } else if (!user && DB.cloud()) {
         /* online there is one front page: choose the school, then sign in */
         if (page === 'signup' || page === 'forgot') Auth[page](root); else Auth.front(root);
       } else if (!user) {
@@ -182,6 +196,7 @@
         g.Screens.show(root, page || 'home', a, rest.join('-'));
         this.ownPassword();
       }
+      this.shown = location.hash.slice(1);
       if (!keepScroll) { g.scrollTo(0, 0); }
     },
 
@@ -313,7 +328,7 @@
         return;
       }
       if (DB.demo) {
-        clear(root).append(h('p', { class: 'boot' }, '⏳ ' + t('loading')));
+        clear(root).append(h('div', { class: 'boot', role: 'status' }, h('span', { class: 'bootbus', 'aria-hidden': 'true' }, '🚌'), h('span', { class: 'bootroad', 'aria-hidden': 'true' }), h('p', null, t('loading'))));
         await new Promise(r => setTimeout(r, 30)); /* let the words show before the work starts */
         await DB.loadDemo(g.Demo.make, g.Demo.VERSION);
       } else if (g.Remote && g.Remote.configured()) {

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gyanodaya Vidyalaya, Jaipur</title>
+<meta name="description" content="Gyanodaya Vidyalaya, a CBSE school in Jaipur for Classes 1 to 12: school day, subjects, admission enquiry and the school app.">
+<meta name="theme-color" content="#24225e">
+<link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700;800&family=Mukta:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="sky">
+  <nav class="top">
+    <span class="brand"><img src="../icons/icon-192.png" alt="" width="36" height="36"><span data-school="name">Gyanodaya Vidyalaya</span></span>
+    <select id="lang" aria-label="Language"></select>
+  </nav>
+  <div class="heading">
+    <h1 data-school="name">Gyanodaya Vidyalaya</h1>
+    <p class="deva" lang="hi">ज्ञानोदय विद्यालय</p>
+    <p class="motto" data-t="motto">Learning is light</p>
+    <p class="sub" data-t="sub">CBSE school · Classes 1 to 12 · Jaipur</p>
+    <p class="go">
+      <a class="btn sun" href="../#apply-KV01" data-t="apply">Admission enquiry</a>
+      <a class="btn ghost" href="../" data-t="signin">Parent and student sign in</a>
+    </p>
+  </div>
+  <div class="dawn" id="dawn" aria-hidden="true"></div>
+</header>
+
+<main>
+  <section class="day">
+    <h2 data-t="day">Our school day</h2>
+    <p data-t="dayText">From 7:50 in the morning to 1:40 in the afternoon: eight periods and a lunch break.</p>
+    <ol class="bell" id="bell"></ol>
+  </section>
+
+  <section class="study">
+    <h2 data-t="study">What children study</h2>
+    <ol class="stairs" id="stairs"></ol>
+  </section>
+
+  <section class="around">
+    <h2 data-t="around">Around the school</h2>
+    <ul class="things">
+      <li><span class="art" data-art="letters"></span><div><h3 data-t="library">Library</h3><p data-t="libraryText">Books to borrow, and e-books inside the school app.</p></div></li>
+      <li><span class="art wide" data-art="bus"></span><div><h3 data-t="bus">School bus</h3><p data-t="busText">Three routes: Cantonment, Railway Colony and Shanti Nagar.</p></div></li>
+      <li><span class="art" data-art="house"></span><div><h3 data-t="hostel">Hostel</h3><p data-t="hostelText">Separate rooms for boys and for girls, with a warden.</p></div></li>
+      <li><span class="art" data-art="cricket"></span><div><h3 data-t="artSport">Art and sport</h3><p data-t="artSportText">Every class up to 10 has art and sports periods.</p></div></li>
+    </ul>
+  </section>
+
+  <section class="coming" id="comingBox">
+    <h2 data-t="coming">Coming up</h2>
+    <ul class="dates" id="dates"></ul>
+  </section>
+
+  <section class="join">
+    <h2 data-t="admission">How to join</h2>
+    <ol class="steps">
+      <li data-t="step1">Fill the short form online.</li>
+      <li data-t="step2">The school office calls you.</li>
+      <li data-t="step3">Visit the school with your child.</li>
+    </ol>
+    <p class="go"><a class="btn pri" href="../#apply-KV01" data-t="apply">Admission enquiry</a></p>
+  </section>
+
+  <section class="app">
+    <div>
+      <h2 data-t="app">The school app for families</h2>
+      <p data-t="appText">Attendance, fees, homework, report cards, the bus and notices, in your own language.</p>
+      <p class="go">
+        <a class="btn pri" id="apk" href="gyanodaya-erp.apk" download data-t="download">Download the Android app</a>
+        <a class="btn line" href="../" data-t="browser">Or open it in the browser</a>
+      </p>
+      <p class="small" data-t="appNote">For Android 7 and newer. Your phone may ask you to allow installing from this site.</p>
+    </div>
+    <span class="art phone" data-art="kids" aria-hidden="true"></span>
+  </section>
+
+  <section class="contact">
+    <h2 data-t="contact">Contact us</h2>
+    <dl>
+      <dt aria-hidden="true">📍</dt><dd data-school="address">Sector 4, Vidya Nagar, Jaipur 302039</dd>
+      <dt aria-hidden="true">📞</dt><dd><a data-school="phone" href="tel:9100000000">9100000000</a></dd>
+      <dt aria-hidden="true">✉️</dt><dd><a data-school="email" href="mailto:office@gyanodaya.example.com">office@gyanodaya.example.com</a></dd>
+      <dt aria-hidden="true">🎓</dt><dd><span data-t="principal">Principal</span>: Meera Sharma</dd>
+    </dl>
+  </section>
+</main>
+
+<footer>
+  <p data-t="sample">Gyanodaya Vidyalaya is a sample school, made to show the app.</p>
+</footer>
+
+<script src="../js/config.js"></script>
+<script src="../js/doodles.js"></script>
+<script src="words.js"></script>
+<script src="site.js"></script>
+</body>
+</html>

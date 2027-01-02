@@ -18,7 +18,7 @@
   const KINDS = { teacher: ['teacher'], staff: ['office', 'support'], other: ['support', 'office'] };
   const roleOf = person => (person.kind === 'teacher' ? 'teacher' : person.kind === 'office' ? 'staff' : 'other');
 
-  const link = school => location.origin + location.pathname + (school && school.code ? '?school=' + encodeURIComponent(school.code) : '');
+  const link = school => g.U.site() + (school && school.code ? '?school=' + encodeURIComponent(school.code) : '');
   const why = e => ({ taken: t('errUnique'), badusername: t('errUsername'), notallowed: t('errNoAccess'), network: t('errNetwork') })[e.code] || e.message || t('errInvalid');
 
   const used = table => new Set(DB.all('users').map(u => u[COLUMN[table]]).filter(Boolean));
@@ -85,7 +85,7 @@
     const people = withoutLogin(table).filter(p => !KINDS[role] || KINDS[role].includes(p.kind));
     let outside = OUTSIDE.includes(role) && !people.length; /* "someone else": not in the records */
     const label = p => (table === 'students' ? p.name + ' · ' + M.sectionName(p.section_id) : table === 'staff' ? p.name + ' · ' + p.emp_code : p.name + ' · ' + p.mobile);
-    const select = h('select', { id: 'nlWho', onchange: () => check() }, h('option', { value: '' }, ''),
+    const select = h('select', { id: 'nlWho', onchange: () => check() }, h('option', { value: '' }, t('choose')),
       people.map(p => [p.id, label(p)]).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true })).map(([v, l]) => h('option', { value: v }, l)));
     const who = h('div', { class: 'fld always' }, h('div', { class: 'box' }, select, h('label', { for: 'nlWho' }, t(S.E[table].one))));
     const none = h('p', { class: 'note' }, people.length ? '' : t('allHaveLogin'));

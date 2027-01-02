@@ -15,7 +15,7 @@ import { fileURLToPath } from 'url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const jsDir = path.join(root, 'js'), i18nDir = path.join(root, 'i18n');
 const LANGS = 13;
-const ORDER = ['config', 'schema', 'i18n-data', 'i18n', 'calc', 'store', 'remote', 'ui', 'photo', 'qr', 'doodles', 'auth', 'screens', 'modules', 'modules2', 'access', 'family', 'numbers', 'requests', 'setup', 'seed', 'demo', 'print', 'bulk', 'bot', 'app', 'start'];
+const ORDER = ['config', 'schema', 'i18n-data', 'i18n', 'calc', 'store', 'remote', 'ui', 'photo', 'files', 'reader', 'qr', 'doodles', 'auth', 'screens', 'modules', 'modules2', 'hostel', 'today', 'life', 'hpc', 'apply', 'money', 'salary', 'cards', 'access', 'family', 'numbers', 'requests', 'setup', 'seed', 'demo', 'print', 'reports', 'bulk', 'bot', 'app', 'start'];
 const problems = [];
 const read = f => fs.readFileSync(f, 'utf8');
 
@@ -73,6 +73,11 @@ for (const k of ['create', 'update', 'delete', 'login', 'logout', 'attendance', 
 for (const k of S.OPT.role) need('o_' + k, 'roles');
 for (const k of ['home', 'search', 'whatsapp', 'me', 'students', 'studentAttendance', 'fees', 'marks', 'notices']) need(k, 'lists');
 
+/* a kind of record that restore does not know would be lost from a backup */
+const restored = (read(path.join(jsDir, 'store.js')).match(/const IMPORT_ORDER = \[([^\]]*)\]/) || [, ''])[1];
+const lost = S.ORDER.filter(t => !restored.includes("'" + t + "'"));
+if (lost.length) problems.push('not in IMPORT_ORDER (js/store.js): ' + lost.join(', '));
+
 const missing = [...used.keys()].filter(k => !data[k]).sort();
 if (missing.length) problems.push('missing words: ' + missing.map(k => k + ' (' + used.get(k) + ')').join(', '));
 const unused = Object.keys(data).filter(k => !used.has(k)).sort();
@@ -89,6 +94,9 @@ fs.writeFileSync(path.join(jsDir, 'i18n-data.js'),
 
 /* ---------- put the app together ---------- */
 for (const name of ORDER) new vm.Script(read(path.join(jsDir, name + '.js')), { filename: name + '.js' });
+/* the page and this list must name the same files, or the one-file build lacks a part */
+const onPage = [...read(path.join(root, 'index.html')).matchAll(/<script src="js\/([\w-]+)\.js"><\/script>/g)].map(m => m[1]);
+if (onPage.join() !== ORDER.join()) throw new Error('index.html and ORDER in build.mjs differ: ' + onPage.filter(n => !ORDER.includes(n)).concat(ORDER.filter(n => !onPage.includes(n))).join(', '));
 const css = read(path.join(root, 'css', 'app.css'));
 const html = read(path.join(root, 'index.html'));
 const dist = path.join(root, 'dist');
@@ -157,3 +165,5 @@ fs.writeFileSync(path.join(officeDir, 'index.ts'), office);
 console.log('words: ' + Object.keys(data).length + ' (+' + Object.keys(words).length + ' data words) in ' + LANGS + ' languages');
 if (unused.length) console.log('not used by the code: ' + unused.join(' '));
 console.log('standalone.html ' + Math.round(fs.statSync(path.join(dist, 'standalone.html')).size / 1024) + ' KB, whatsapp/index.ts ' + Math.round(fn.length / 1024) + ' KB, office/index.ts ' + Math.round(Buffer.byteLength(office) / 1024) + ' KB');
+
+await import('./make-site.mjs'); /* the school website's words */

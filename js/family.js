@@ -68,7 +68,7 @@
     return meet(maybeSame) || !all(a).length || !all(b).length ? 'ask' : 'no';
   }
   /* the two side by side, so that whoever links them sees who the parents are */
-  const parentsSaid = people => SLOTS.filter(([s]) => people[s]).map(([s]) => t('o_' + s) + ' ' + people[s].name + (people[s].mobile ? ' (' + people[s].mobile + ')' : '')).join(', ') || '—';
+  const parentsSaid = people => SLOTS.filter(([s]) => people[s]).map(([s]) => t('o_' + s) + ' ' + people[s].name + (people[s].mobile ? ' (' + g.UI.maskMobile(people[s].mobile) + ')' : '')).join(', ') || '—';
   const kinRows = rows => h('div', { class: 'kin' }, rows.map(([who, people]) => h('p', null, h('strong', null, who + ': '), parentsSaid(people))));
 
   /* give these children, and whoever already shares a mark with them, one family mark */
@@ -232,7 +232,12 @@
     const openClass = c => DB.all('sections').some(s => s.class_id === c.id && g.Modules.takesNew(s));
     const openRef = Sc.openFor('students');
     const given = () => t(isNew ? 'autoNumber' : 'autoNumberKept');
-    const child = form(childFields(rules.hide, rec || {}), start, { isNew, hide: rules.hide, scope: Sc.scopeFor(),
+    /* a section that is not there yet is made from here */
+    const addSection = () => {
+      const cls = child.get('class_id'), had = new Set(DB.all('sections').map(s => s.id));
+      g.Modules.addSections(cls, () => { DB.all('sections').filter(s => !had.has(s.id) && (!cls || s.class_id === cls)).reverse().forEach(s => child.add('section_id', s.id, g.Modules.sectionName(s.id))); });
+    };
+    const child = form(childFields(rules.hide, rec || {}), start, { isNew, hide: rules.hide, scope: Sc.scopeFor(), adders: Sc.can('sections', 'c') && !DB.pastYear() ? { section_id: addSection } : undefined,
       open: (f, r) => (f.n === 'class_id' ? openClass(r) : openRef(f, r)),
       /* the birth date is said back in words, with the age, so that a slip is seen at once */
       say: { dob: v => g.I18N.dateWords(v) + ' · ' + t('ageYears', { n: years(v) }), adm_no: given, roll_no: given } });
@@ -320,9 +325,14 @@
       const clashText = h('p');
       const clash = h('div', { class: 'note warn clash', role: 'alert', hidden: true }, clashText,
         h('div', { class: 'actions start' }, btn('🧑‍🏫', t('staffUse'), () => { beep('click'); useStaff(); }, 'soft small', { 'data-use-staff': slot })));
+      /* a parent already on record can be picked instead of typed again */
+      const choose = !record && Sc.can('guardians', 'r') ? g.UI.lookup({ label: t('pickExisting'), aria: t('pickExisting'), inputId: 'pick-' + slot,
+        items: () => DB.all('guardians').filter(x => x.active !== false && x.relation === slot).map(x => ({ id: x.id, name: x.name, sub: childrenOf(x.id, selfId).map(kidLine).join(', ') || g.UI.maskMobile(x.mobile), more: x.mobile })),
+        onpick: id => { if (!id) return; setTimeout(() => { makePerson(slot, DB.get('guardians', id)); person[slot].box.open = true; check(); }, 0); } }) : null;
       const box = fold(slot, ic, name, !!typed || (old ? old.box.open : false) || (slot !== 'guardian' && !!record),
         others.length ? h('p', { class: 'note' }, '👨‍👩‍👧 ' + t('alsoParentOf', { names: others.map(kidLine).join(', ') })) : null,
         clash,
+        choose ? choose.el : null,
         f.el,
         mayPaper ? docsFold({ owner: record ? { guardian_id: record.id } : null, kinds: PAPERS.guardian, pending }) : null,
         drop ? h('div', { class: 'actions start' }, drop) : null);
@@ -430,7 +440,7 @@
     let sibling = null, pick = null;
     if (!known.length) {
       const mates = DB.live('students').filter(s => s.id !== selfId).map(s => [s.id, kidLine(s) + ' · ' + s.adm_no]).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
-      pick = h('select', { id: 'sibPick', onchange: () => take(pick.value) }, h('option', { value: '' }, ''), mates.map(([v, l]) => h('option', { value: v }, l)));
+      pick = h('select', { id: 'sibPick', onchange: () => take(pick.value) }, h('option', { value: '' }, t('choose')), mates.map(([v, l]) => h('option', { value: v }, l)));
       sibling = h('div', { class: 'stack' }, h('div', { class: 'fld always' }, h('div', { class: 'box' }, pick, h('label', { for: 'sibPick' }, t('siblingPick')))), sibNote);
     } else sibling = h('p', { class: 'note' }, '👫 ' + t('siblings') + ': ' + known.map(kidLine).join(', '));
 
@@ -679,6 +689,34 @@
       const gone = isNew ? [] : SLOTS.map(([s]) => s).filter(s => before[s] && !cut.has(before[s].id) && !Object.values(use).some(u => u.id === before[s].id));
       if (gone.length && !(await confirm(t('parentCutAsk'), h('div', { class: 'kin' }, gone.map(s => h('p', null, h('strong', null, t('o_' + s) + ': '), before[s].name))), { icon: '✂️', yes: t('saveAnyway'), no: t('cancel') }))) return false;
 
+      /* the office outside the admission cell: changes are sent for an answer, a new child waits */
+      const asking = g.Requests.desk();
+      if (asking && !isNew) {
+        const now = DB.get('students', rec.id) || rec;
+        const diff = {};
+        for (const n of S.DESK_ASKABLE.students) {
+          if (!(n in values)) continue;
+          const type = (S.E.students.fields.find(x => x.n === n) || {}).type;
+          const same = type === 'bool' ? !!now[n] === !!values[n] : String(now[n] ?? '') === String(values[n] ?? '');
+          if (!same) diff[n] = values[n] === null ? '' : values[n];
+        }
+        const sent = [];
+        if (Object.keys(diff).length) sent.push({ student_id: now.id, kind: 'student', data: diff });
+        for (const [id, patch] of updates) sent.push({ student_id: now.id, guardian_id: id, kind: 'parent', data: patch });
+        for (const [slot, data] of Object.entries(fresh)) { const d = Object.assign({ slot }, data); delete d.relation; for (const k of Object.keys(d)) if (d[k] === '' || d[k] === null) delete d[k]; sent.push({ student_id: now.id, kind: 'newparent', data: d }); }
+        if (!sent.length) { beep('err'); toast(t('nothingChanged'), '🤷'); return false; }
+        for (const r of sent) await g.Requests.send(r);
+        for (const d of childPapers) { try { await DB.insert('documents', Object.assign({ student_id: now.id }, d)); } catch (e) { /* shown on the child's page later */ } }
+        m.close();
+        if (after) after(now);
+        return false;
+      }
+      if (asking) {
+        Object.assign(values, { approval: 'pending', active: false });
+        const relative = related.find(x => x.family_id);
+        if (relative) values.family_id = relative.family_id;
+      }
+
       const made = [];
       let out;
       try {
@@ -692,8 +730,11 @@
         for (const p of made) { try { await DB.remove('guardians', p.id, { quiet: true }); } catch (x) { /* stays in the parents' list */ } }
         throw e;
       }
-      for (const [id, patch] of updates) await DB.update('guardians', id, patch);
-      if (related.length) await join([out, ...related]);
+      if (asking) for (const [id, patch] of updates) await g.Requests.send({ student_id: out.id, guardian_id: id, kind: 'parent', data: patch });
+      else {
+        for (const [id, patch] of updates) await DB.update('guardians', id, patch);
+        if (related.length) await join([out, ...related]);
+      }
 
       /* the papers picked before there was anybody to hang them on */
       const papers = childPapers.map(d => Object.assign({ student_id: out.id }, d))
@@ -706,8 +747,10 @@
       if (canLogin && want.student && !DB.all('users').some(u => u.student_id === out.id)) people.push({ role: 'student', link: out.id });
       for (const [slot] of SLOTS) if (canLogin && want[slot] && use[slot] && !DB.all('users').some(u => u.guardian_id === use[slot].id)) people.push({ role: 'parent', link: use[slot].id });
       m.close();
-      if (isNew) { beep('win'); confetti(); toast(t('admittedWith', { name: out.name, adm: out.adm_no, roll: out.roll_no || '—' }), S.E.students.icon); } else saved();
+      if (asking) await tell('📨', t('sentToAdmin'), t('admissionWaits', { name: out.name }));
+      else if (isNew) { beep('win'); confetti(); toast(t('admittedWith', { name: out.name, adm: out.adm_no, roll: out.roll_no || '—' }), S.E.students.icon); } else saved();
       if (after) after(out);
+      if (!isNew) await Sc.afterLeaving('students', rec, DB.get('students', out.id) || out);
       if (kept.length || lost) {
         await new Promise(r => setTimeout(r, 60)); /* a page change made by after() closes pop-ups: let it happen first */
         if (kept.length) await tell('🔒', t('saved'), t('privateKept', { name: kept.join(', ') }));
@@ -783,7 +826,7 @@
       if (other) said.append(h('p', { class: v === 'yes' ? 'note' : 'note warn' }, v === 'yes' ? '✅ ' + t('sibMatch') : v === 'no' ? '⛔ ' + t('sibNo') : '⚠️ ' + t('sibUnsure')), kinRows(pair(other)));
       ok.disabled = !other || v === 'no';
     };
-    const select = h('select', { id: 'sibAdd', onchange: () => picked() }, h('option', { value: '' }, ''), list.map(([v, l]) => h('option', { value: v }, l)));
+    const select = h('select', { id: 'sibAdd', onchange: () => picked() }, h('option', { value: '' }, t('choose')), list.map(([v, l]) => h('option', { value: v }, l)));
     const share = h('input', { type: 'checkbox', id: 'sibShare', checked: true });
     const m = modal({ icon: '👫', title: t('addSibling'), body: h('div', { class: 'stack' },
       h('div', { class: 'fld always' }, h('div', { class: 'box' }, select, h('label', { for: 'sibAdd' }, t('student')))),

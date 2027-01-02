@@ -68,7 +68,7 @@
               check();
             } });
           inputs[n] = input;
-          return h('label', { class: 'numbox', for: id }, h('span', null, t(def.l)), input);
+          return h('label', { class: 'numbox', for: id }, h('span', null, g.UI.fieldLabel({ n, l: def.l })), input);
         });
         const el = h('div', { class: 'numrow', 'data-id': child.id },
           h('div', { class: 'numname' }, child.photo ? avatar(child) : h('span', { class: 'avatar', 'aria-hidden': 'true' }, '🧒'), h('strong', null, child.name)),
@@ -119,10 +119,10 @@
           const key = n === 'roll_no' ? String(Number(v)) : v;
           const twin = mine.get(key);
           if (twin) {
-            say(row.child.id, n, t('numberTwice', { what: t(BOXES[n].l), name: twin.child.name }));
-            say(twin.child.id, n, t('numberTwice', { what: t(BOXES[n].l), name: row.child.name }));
+            say(row.child.id, n, t('numberTwice', { what: g.UI.fieldLabel({ n, l: BOXES[n].l }), name: twin.child.name }));
+            say(twin.child.id, n, t('numberTwice', { what: g.UI.fieldLabel({ n, l: BOXES[n].l }), name: row.child.name }));
           } else mine.set(key, row);
-          if (used.has(key)) say(row.child.id, n, t('numberTwice', { what: t(BOXES[n].l), name: used.get(key).name }));
+          if (used.has(key)) say(row.child.id, n, t('numberTwice', { what: g.UI.fieldLabel({ n, l: BOXES[n].l }), name: used.get(key).name }));
         }
       }
       return found;

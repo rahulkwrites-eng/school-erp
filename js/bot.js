@@ -82,7 +82,7 @@
     sessions: words('session sessions')
   };
   const MODES = { cash: words('cash nakad नकद'), upi: words('upi gpay phonepe paytm online'), bank: words('bank neft transfer'), cheque: words('cheque check चेक') };
-  const AUDIENCE = { parent: ['all', 'parents'], student: ['all', 'students'], teacher: ['all', 'teachers', 'staff'], staff: ['all', 'staff'], other: ['all', 'staff'], admin: null, super_admin: null };
+  const AUDIENCE = Object.assign({ admin: null, super_admin: null }, g.Calc.AUDIENCE);
   const SUBJECT_ALIAS = { maths: 'mathematics', math: 'mathematics', ganit: 'mathematics', गणित: 'mathematics', angrezi: 'english', अंग्रेज़ी: 'english', हिन्दी: 'hindi', हिंदी: 'hindi', vigyan: 'science', विज्ञान: 'science' };
   const lookup = (table, w) => Object.keys(table).find(k => table[k].includes(norm(w))) || null;
 
@@ -129,7 +129,7 @@
     if (def.own === 'audience') {
       if (!AUDIENCE[role] || role === 'staff') return rows;
       const classes = family(ctx) ? (await mine(ctx)).classes : null;
-      return rows.filter(r => AUDIENCE[role].includes(r.audience) && (!classes || !r.class_id || classes.includes(r.class_id)));
+      return rows.filter(r => g.Calc.meantFor(role, r, classes));
     }
     if (!S.ownOnly(role, entity)) return rows;
     const m = await mine(ctx);
@@ -256,12 +256,17 @@
       structure: await ctx.db.list('fee_structure', {}), payments: await ctx.db.list('payments', { student_id: s.id }),
       concessions: await ctx.db.list('concessions', { student_id: s.id }), certificates: await ctx.db.list('certificates', { student_id: s.id }), route: s.route_id ? await ctx.db.get('routes', s.route_id) : null, today: ctx.today,
       sessions: await ctx.db.list('sessions', {}), enrolments: await ctx.db.list('enrolments', { student_id: s.id }), sections: await ctx.db.list('sections', {}),
-      school: (await ctx.db.list('school', {}))[0] });
+      school: (await ctx.db.list('school', {}))[0], extras: await ctx.db.list('student_fees', { student_id: s.id }), refunds: await ctx.db.list('refunds', { student_id: s.id }), classes: await ctx.db.list('classes', {}), issues: await ctx.db.list('issues', { student_id: s.id }) });
   }
   /* a teacher writes only for their own classes, here as in the app */
   async function teachesChild(ctx, s, subjectId) {
     if (ctx.user.role !== 'teacher') return true;
     return C.teaches({ staffId: ctx.user.staff_id, sectionId: s.section_id, subjectId, sections: await ctx.db.list('sections', {}), timetable: await ctx.db.list('timetable', {}) });
+  }
+  /* attendance: the class teacher of the child's section, or an admin */
+  async function classTeacherOfChild(ctx, s) {
+    if (ctx.user.role !== 'teacher') return true;
+    return C.isClassTeacher({ staffId: ctx.user.staff_id, sectionId: s.section_id, sections: await ctx.db.list('sections', {}) });
   }
   /* notices and the like that only their writer (or the office head) may change */
   const othersWrote = (ctx, entity, rec) => (S.E[entity].mineToEdit || []).includes(ctx.user.role) && rec.by_user !== ctx.user.id;
@@ -281,7 +286,7 @@
     if (!exams.length) return ctx.say('noresult', { name: s.name });
     const mine1 = marks.filter(m => m.exam_type_id === exams[0].id);
     const out = ['📄 ' + ctx.say('result', { name: s.name, exam: ctx.tv(exams[0].name) })];
-    for (const m of mine1) out.push('• ' + ctx.tv((await ctx.db.get('subjects', m.subject_id) || {}).name) + ': ' + (m.absent ? ctx.tl('absentShort') : m.score) + '/' + m.max_marks);
+    for (const m of mine1) out.push('• ' + ctx.tv((await ctx.db.get('subjects', m.subject_id) || {}).name) + ': ' + (C.gradeOnly(m) ? m.grade : (m.absent ? ctx.tl('absentShort') : C.markParts(m).got) + '/' + C.markParts(m).max));
     const r = C.result(mine1, await ctx.db.list('grades', {}));
     out.push(ctx.say('total', { got: r.got, max: r.max, percent: r.percent, grade: r.grade }));
     return out.join('\n');
@@ -418,7 +423,7 @@
       }
     }
     if (!chosen.length) return no(ctx, 'notfound', { what: missing.join(', ') || list.join(' ') });
-    for (const s of chosen) if (!(await teachesChild(ctx, s))) return denied(ctx);
+    for (const s of chosen) if (!(await classTeacherOfChild(ctx, s))) return denied(ctx);
     for (const s of chosen) {
       const old = (await ctx.db.list('student_attendance', { student_id: s.id, date: ctx.today }))[0];
       if (old) { if (old.status !== status) await ctx.db.update('student_attendance', old.id, { status }); }
@@ -455,7 +460,9 @@
       exam = exams.slice().reverse().find(e => all.some(m => m.exam_type_id === e.id)) || exams[0];
     }
     if (!exam) return no(ctx, 'notfound', { what: ctx.tl('exam') });
-    const score = Number(args[at]), max = Number(exam.max_marks) || 100;
+    const kidClass = (await ctx.db.get('sections', found.rec.section_id) || {}).class_id;
+    const paper = (await ctx.db.list('exam_schedule', { class_id: kidClass, exam_type_id: exam.id, subject_id: subject.id })).filter(inYear)[0];
+    const score = Number(args[at]), max = C.outOf(exam, paper);
     if (score > max) return no(ctx, 'badvalue', { value: score + ' / ' + max });
     if (!(await teachesChild(ctx, found.rec, subject.id))) return denied(ctx);
     const old = (await ctx.db.list('marks', { student_id: found.rec.id, exam_type_id: exam.id, subject_id: subject.id })).filter(inYear)[0];
@@ -480,7 +487,9 @@
     const s = await ctx.db.get('students', p.student);
     if (!s) return no(ctx, 'notfound', { what: ctx.tl('student') });
     const receipt_no = await nextNumber(ctx, 'payments', 'receipt_no', 'R-', 5);
-    await add(ctx, 'payments', { receipt_no, student_id: s.id, date: ctx.today, amount: p.amount, mode: p.mode, cancelled: false, for_month: ctx.today.slice(0, 7) });
+    /* money not in hand waits until someone allowed to has seen it in the bank */
+    const status = p.mode === 'cash' || ['super_admin', 'admin'].includes(ctx.user.role) || ctx.user.confirm_pay ? 'confirmed' : 'pending';
+    await add(ctx, 'payments', { receipt_no, student_id: s.id, date: ctx.today, amount: p.amount, mode: p.mode, cancelled: false, for_month: ctx.today.slice(0, 7), status });
     const l = await ledger(ctx, s);
     return yes('💰 ' + ctx.say('paid', { no: receipt_no, amount: I.money(p.amount), name: s.name, balance: I.money(l.balance) }));
   }
@@ -490,9 +499,9 @@
     /* children who left but still owe are asked too */
     const students = await ctx.db.list('students', {});
     /* read the money tables once, not once per child */
-    const [sessions, heads, structure, payments, concessions, certificates, routes, sections, enrolments, schools] = await Promise.all(['sessions', 'fee_heads', 'fee_structure', 'payments', 'concessions', 'certificates', 'routes', 'sections', 'enrolments', 'school'].map(t => ctx.db.list(t, {})));
+    const [sessions, heads, structure, payments, concessions, certificates, routes, sections, enrolments, schools, extras, refunds, classes, issues] = await Promise.all(['sessions', 'fee_heads', 'fee_structure', 'payments', 'concessions', 'certificates', 'routes', 'sections', 'enrolments', 'school', 'student_fees', 'refunds', 'classes', 'issues'].map(t => ctx.db.list(t, {})));
     const session = sessions.find(x => x.is_current && x.active !== false) || sessions.find(x => x.active !== false);
-    const rows = students.map(s => ({ s, l: C.ledger({ student: s, classId: (sections.find(x => x.id === s.section_id) || {}).class_id, session, heads, structure, payments, concessions, certificates, route: routes.find(r => r.id === s.route_id), today: ctx.today, sessions, enrolments, sections, school: schools[0] }) }))
+    const rows = students.map(s => ({ s, l: C.ledger({ student: s, classId: (sections.find(x => x.id === s.section_id) || {}).class_id, session, heads, structure, payments, concessions, certificates, route: routes.find(r => r.id === s.route_id), today: ctx.today, sessions, enrolments, sections, school: schools[0], extras, refunds, classes, issues }) }))
       .filter(x => x.l.balance > 0).sort((a, b) => b.l.balance - a.l.balance);
     if (!rows.length) return yes('🎉 ' + ctx.say('nodues'));
     const total = rows.reduce((n, x) => n + x.l.balance, 0);

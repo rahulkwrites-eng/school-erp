@@ -28,7 +28,7 @@
     await base('leave_types', [['Casual Leave', 12], ['Sick Leave', 10], ['Earned Leave', 15]].map(([name, days]) => ({ name, days })));
     await base('departments', ['Academics', 'Office', 'Support'].map(name => ({ name })));
     const dep = n => (DB.all('departments')[n - 1] || {}).id || '';
-    await base('designations', [['Principal', 1], ['Teacher', 1], ['Clerk', 2], ['Accountant', 2], ['Librarian', 2], ['Driver', 3], ['Peon', 3], ['Guard', 3]].map(([name, d]) => ({ name, department_id: dep(d) })));
+    await base('designations', [['Principal', 1], ['Teacher', 1], ['Clerk', 2], ['Accountant', 2], ['Librarian', 2], ['Driver', 3], ['Conductor', 3], ['Peon', 3], ['Guard', 3]].map(([name, d]) => ({ name, department_id: dep(d) })));
     await base('events', [['Independence Day', y + '-08-15'], ['Gandhi Jayanti', y + '-10-02'], ['Christmas', y + '-12-25'], ['Republic Day', (y + 1) + '-01-26'], ['Ambedkar Jayanti', y + '-04-14']]
       .map(([title, date]) => ({ title, date, kind: 'holiday' })));
   }

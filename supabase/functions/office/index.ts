@@ -4,8 +4,8 @@
 const two = n => String(n).padStart(2, "0");
 // days are counted in India, wherever the server is
 globalThis.U = { ymd: d => d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()), today: () => new Date(Date.now() + 19800000).toISOString().slice(0, 10) };
-const COLUMNS = {"school":["id","name","code","tagline","logo_emoji","logo","photo","board","board_name","udise","affiliation","principal","phone","email","address","pincode","whatsapp","fee_due_day","late_fee","late_fee_from","upi_id","active","created_at","by_user"],"sessions":["id","name","start_date","end_date","is_current","active","created_at","by_user"],"classes":["id","name","order_no","active","created_at","by_user"],"sections":["id","class_id","name","teacher_id","room","capacity","active","created_at","by_user"],"subjects":["id","name","max_marks","active","created_at","by_user"],"departments":["id","name","active","created_at","by_user"],"designations":["id","name","department_id","active","created_at","by_user"],"staff":["id","emp_code","name","kind","mobile","designation_id","gender","dob","join_date","email","qualification","salary","address","aadhaar4","pan","photo","active","created_at","by_user"],"duties":["id","staff_id","name","note","active","created_at","by_user"],"guardians":["id","name","relation","kinship","mobile","mobile2","email","qualification","occupation","job_title","income","office_address","office_phone","address","aadhaar4","pan","photo","active","created_at","by_user"],"students":["id","name","section_id","guardian_id","father_id","mother_id","local_guardian_id","family_id","adm_no","roll_no","board_reg_no","board_roll_no","gender","dob","mobile","email","blood","category","religion","route_id","disabled_on","address","pincode","perm_address","perm_pincode","birth_place","mother_tongue","nationality","aadhaar4","aadhaar_name","pen","apaar","rte","bpl","cwsn","height_cm","weight_kg","health_alert","medical_history","prev_school","prev_class","prev_tc_no","prev_tc_date","lives_with","emergency_name","emergency_relation","emergency_mobile","pickup","staff_parent_id","join_date","opening_due","consent","consent_date","photo","active","created_at","by_user"],"enrolments":["id","student_id","session_id","section_id","active","created_at","by_user"],"documents":["id","student_id","guardian_id","staff_id","kind","title","image","active","created_at","by_user"],"periods":["id","name","start_time","end_time","is_break","active","created_at","by_user"],"timetable":["id","section_id","day","period_id","subject_id","teacher_id","active","created_at","by_user"],"homework":["id","section_id","subject_id","title","details","assigned","due","teacher_id","active","created_at","by_user"],"student_attendance":["id","student_id","date","status","note","active","created_at","by_user"],"staff_attendance":["id","staff_id","date","status","note","active","created_at","by_user"],"exam_types":["id","name","max_marks","order_no","active","created_at","by_user"],"exam_schedule":["id","exam_type_id","class_id","subject_id","date","time","session_id","active","created_at","by_user"],"marks":["id","student_id","exam_type_id","subject_id","score","absent","max_marks","session_id","section_id","active","created_at","by_user"],"remarks":["id","student_id","session_id","note","active","created_at","by_user"],"grades":["id","name","min_pct","remark","active","created_at","by_user"],"fee_heads":["id","name","freq","disabled_on","active","created_at","by_user"],"fee_structure":["id","class_id","fee_head_id","amount","session_id","active","created_at","by_user"],"concessions":["id","student_id","amount","reason","session_id","active","created_at","by_user"],"payments":["id","receipt_no","student_id","date","amount","mode","fee_head_id","note","cancelled","for_month","cancel_reason","active","created_at","by_user"],"claims":["id","student_id","amount","utr","date","status","reason","payment_id","decided_by","active","created_at","by_user"],"expense_heads":["id","name","active","created_at","by_user"],"expenses":["id","date","expense_head_id","amount","paid_to","mode","note","active","created_at","by_user"],"salaries":["id","staff_id","month","basic","allowance","deduction","net","paid_date","mode","active","created_at","by_user"],"leave_types":["id","name","days","active","created_at","by_user"],"leaves":["id","person","staff_id","student_id","leave_type_id","from_date","to_date","reason","status","decided_by","active","created_at","by_user"],"requests":["id","student_id","guardian_id","kind","data","old","fields","private","note","status","reason","decided_by","active","created_at","by_user"],"events":["id","title","date","end_date","kind","details","active","created_at","by_user"],"notices":["id","title","body","audience","date","pinned","class_id","active","created_at","by_user"],"complaints":["id","title","body","student_id","status","reply","active","created_at","by_user"],"enquiries":["id","child_name","parent_name","mobile","class_id","date","source","status","followup","note","active","created_at","by_user"],"visitors":["id","name","mobile","purpose","meet","date","in_time","out_time","active","created_at","by_user"],"certificates":["id","student_id","kind","number","date","reason","left_date","conduct","active","created_at","by_user"],"books":["id","title","author","copies","isbn","shelf","active","created_at","by_user"],"issues":["id","book_id","student_id","issue_date","due_date","return_date","fine","active","created_at","by_user"],"vehicles":["id","number","kind","capacity","driver","driver_mobile","staff_id","active","created_at","by_user"],"routes":["id","name","vehicle_id","fee","stops","disabled_on","active","created_at","by_user"],"rooms":["id","name","kind","capacity","active","created_at","by_user"],"allocations":["id","student_id","room_id","from_date","to_date","active","created_at","by_user"],"items":["id","name","unit","qty","min_qty","active","created_at","by_user"],"stock_moves":["id","item_id","date","qty","note","active","created_at","by_user"],"users":["id","username","name","role","school_id","mobile","email","status","staff_id","student_id","guardian_id","see_private","active","created_at","by_user"]};
-const ORDER = ["school","sessions","classes","departments","designations","subjects","periods","exam_types","grades","fee_heads","expense_heads","leave_types","staff","duties","sections","guardians","vehicles","routes","students","enrolments","rooms","books","items","fee_structure","documents","timetable","homework","student_attendance","staff_attendance","exam_schedule","marks","remarks","concessions","payments","claims","expenses","salaries","leaves","requests","events","notices","complaints","enquiries","visitors","certificates","issues","allocations","stock_moves","users"];
+const COLUMNS = {"school":["id","name","code","tagline","logo_emoji","logo","photo","board","medium","board_name","pass_pct","privacy_contact","apply_open","hpc_levels","udise","affiliation","principal","phone","email","address","pincode","whatsapp","fee_due_day","late_fee","house_names","late_fee_from","upi_id","gstin","sat_off","sat_half","staff_sat_off","concession_cap","lib_late_day","lib_slight_pct","lib_heavy_pct","lib_lost_pct","lib_max_books","mess_breakfast","mess_lunch","mess_snacks","mess_dinner","warden_boys","warden_girls","pf_rate","pf_er_rate","pf_admin_rate","pf_limit","esi_rate","esi_er_rate","esi_limit","active","created_at","by_user"],"sessions":["id","name","start_date","end_date","is_current","active","created_at","by_user"],"classes":["id","name","order_no","card_style","active","created_at","by_user"],"sections":["id","class_id","name","teacher_id","room","capacity","active","created_at","by_user"],"subjects":["id","name","classes","grade_only","max_marks","active","created_at","by_user"],"class_subjects":["id","class_id","subject_id","pass_pct","optional","practical_max","active","created_at","by_user"],"departments":["id","name","active","created_at","by_user"],"designations":["id","name","department_id","active","created_at","by_user"],"staff":["id","emp_code","name","kind","mobile","designation_id","gender","dob","join_date","emergency_name","emergency_mobile","emergency_relation","father_name","blood","appoint_type","email","category","disability","qualification","pro_qualification","tet","teach_subjects","experience","training","salary","da","hra","other_pay","pf_on","uan","esi_on","esic_no","address","perm_address","aadhaar4","pan","bank_name","bank_account","ifsc","police_verify","police_date","medical","licence_no","licence_expiry","photo","leave_date","leave_reason","active","created_at","by_user"],"duties":["id","staff_id","name","day","date","start_time","end_time","note","active","created_at","by_user"],"guardians":["id","name","relation","kinship","mobile","mobile2","email","qualification","occupation","job_title","income","office_address","office_phone","address","aadhaar4","pan","photo","active","created_at","by_user"],"students":["id","name","section_id","house","guardian_id","father_id","mother_id","local_guardian_id","family_id","adm_no","roll_no","board_reg_no","board_roll_no","gender","dob","mobile","email","blood","category","religion","route_id","disabled_on","address","pincode","perm_address","perm_pincode","birth_place","mother_tongue","nationality","aadhaar4","aadhaar_name","pen","apaar","rte","bpl","cwsn","height_cm","weight_kg","health_alert","medical_history","prev_school","prev_class","prev_tc_no","prev_tc_date","lives_with","emergency_name","emergency_relation","emergency_mobile","pickup","staff_parent_id","join_date","opening_due","fee_as","fee_as_session","opted","consent","consent_date","photo","approval","leave_date","leave_reason","alumni","batch","active","created_at","by_user"],"pickups":["id","card_no","student_id","name","relation","mobile","photo","status","session_id","active","created_at","by_user"],"enrolments":["id","student_id","session_id","section_id","active","created_at","by_user"],"documents":["id","student_id","guardian_id","staff_id","kind","title","image","active","created_at","by_user"],"files":["id","area","ref_id","student_id","name","mime","size","path","page","active","created_at","by_user"],"periods":["id","name","start_time","end_time","is_break","active","created_at","by_user"],"timetable":["id","section_id","day","period_id","subject_id","teacher_id","combined","active","created_at","by_user"],"homework":["id","section_id","subject_id","title","details","assigned","due","teacher_id","active","created_at","by_user"],"online_classes":["id","section_id","subject_id","teacher_id","date","start_time","link","note","active","created_at","by_user"],"student_attendance":["id","student_id","date","status","note","active","created_at","by_user"],"staff_attendance":["id","staff_id","date","status","note","active","created_at","by_user"],"exam_types":["id","name","max_marks","order_no","weight","active","created_at","by_user"],"exam_schedule":["id","exam_type_id","class_id","subject_id","date","time","out_of","session_id","active","created_at","by_user"],"marks":["id","student_id","exam_type_id","subject_id","score","absent","max_marks","grade","practical","practical_max","session_id","section_id","active","created_at","by_user"],"remarks":["id","student_id","session_id","note","active","created_at","by_user"],"hpc":["id","student_id","session_id","area","awareness","sensitivity","creativity","peer","note","strength","next_step","active","created_at","by_user"],"hpc_home":["id","student_id","session_id","area","level","likes","goal","parent_note","active","created_at","by_user"],"grades":["id","name","min_pct","point","remark","active","created_at","by_user"],"fee_heads":["id","name","freq","applies","due_month","no_concession","refundable","for_hostel","gst_pct","disabled_on","active","created_at","by_user"],"fee_structure":["id","class_id","fee_head_id","amount","applies_to","session_id","active","created_at","by_user"],"concessions":["id","student_id","category","amount","pct","per","heads","from_month","proof","reason","status","decided_by","session_id","active","created_at","by_user"],"student_fees":["id","student_id","fee_head_id","from_month","to_month","amount","stop","active","created_at","by_user"],"payments":["id","receipt_no","student_id","date","amount","mode","fee_head_id","note","cancelled","for_month","cancel_reason","status","items","txn_id","bank","ref_date","reject_reason","decided_by","active","created_at","by_user"],"refunds":["id","receipt_no","student_id","date","items","advance","adjusted","amount","mode","txn_id","reason","status","decided_by","active","created_at","by_user"],"claims":["id","student_id","amount","utr","date","status","reason","payment_id","decided_by","active","created_at","by_user"],"expense_heads":["id","name","active","created_at","by_user"],"expenses":["id","date","expense_head_id","amount","paid_to","mode","txn_id","note","active","created_at","by_user"],"salaries":["id","staff_id","month","basic","da","hra","allowance","deduction","pf","esi","ptax","tds","advance","lop","net","er_pf","er_esi","er_other","paid_date","mode","txn_id","cancelled","cancel_reason","active","created_at","by_user"],"leave_types":["id","name","days","active","created_at","by_user"],"leaves":["id","person","staff_id","student_id","leave_type_id","from_date","to_date","reason","status","decided_by","active","created_at","by_user"],"requests":["id","student_id","guardian_id","staff_id","kind","data","old","fields","private","note","status","reason","decided_by","active","created_at","by_user"],"events":["id","title","date","end_date","kind","audience","class_ids","details","series","active","created_at","by_user"],"notices":["id","title","body","audience","date","pinned","class_id","active","created_at","by_user"],"wishes":["id","student_id","staff_id","date","message","active","created_at","by_user"],"diary":["id","section_id","student_id","note","date","from_name","active","created_at","by_user"],"diary_reads":["id","diary_id","student_id","active","created_at","by_user"],"early_pickups":["id","student_id","date","at_time","who","mobile","reason","status","decided_by","left_time","active","created_at","by_user"],"slips":["id","title","details","date","fee","last_date","class_id","active","created_at","by_user"],"slip_answers":["id","slip_id","student_id","answer","active","created_at","by_user"],"consents":["id","student_id","date","given_by","active","created_at","by_user"],"chapters":["id","class_id","subject_id","no","title","active","created_at","by_user"],"chapter_done":["id","chapter_id","section_id","date","active","created_at","by_user"],"bus_ticks":["id","student_id","date","trip","on_at","off_at","active","created_at","by_user"],"stars":["id","student_id","house","points","reason","date","active","created_at","by_user"],"arrangements":["id","date","section_id","period_id","absent_id","teacher_id","active","created_at","by_user"],"complaints":["id","assigned_to","title","body","student_id","status","reply","active","created_at","by_user"],"enquiries":["id","child_name","parent_name","mobile","class_id","date","source","status","followup","dob","note","active","created_at","by_user"],"visitors":["id","mobile","name","photo","pass_no","purpose","meet","date","in_time","out_time","valid_till","active","created_at","by_user"],"certificates":["id","person","student_id","staff_id","kind","title","body","number","date","reason","left_date","conduct","status","printed","active","created_at","by_user"],"books":["id","title","author","copies","isbn","shelf","class_id","subject_id","price","link","cover","active","created_at","by_user"],"issues":["id","book_id","student_id","staff_id","issue_date","due_date","return_date","condition","replaced","fine","fine_note","waived","waive_note","paid_date","active","created_at","by_user"],"book_losses":["id","book_id","student_id","staff_id","issue_id","kind","copies","date","note","found_date","done_by","active","created_at","by_user"],"vehicles":["id","number","kind","capacity","staff_id","helper_id","driver","driver_mobile","helper","helper_mobile","active","created_at","by_user"],"routes":["id","name","vehicle_id","fee","stops","disabled_on","active","created_at","by_user"],"rooms":["id","name","kind","capacity","active","created_at","by_user"],"allocations":["id","student_id","room_id","from_date","to_date","reason","active","created_at","by_user"],"gate_passes":["id","student_id","out_date","out_time","back_date","back_time","reason","escort_id","escort","escort_relation","escort_mobile","status","parent_ok","parent_how","note","decided_by","left_on","left_time","came_on","came_time","active","created_at","by_user"],"hostel_attendance":["id","student_id","date","status","active","created_at","by_user"],"mess_menu":["id","day","meal","items","active","created_at","by_user"],"items":["id","name","unit","qty","min_qty","active","created_at","by_user"],"stock_moves":["id","item_id","date","qty","note","active","created_at","by_user"],"users":["id","username","name","role","school_id","mobile","email","status","staff_id","student_id","guardian_id","see_private","confirm_pay","admission_cell","complaint_incharge","active","created_at","by_user"]};
+const ORDER = ["school","sessions","classes","departments","designations","subjects","class_subjects","periods","exam_types","grades","fee_heads","expense_heads","leave_types","staff","duties","sections","guardians","vehicles","routes","students","pickups","enrolments","rooms","books","items","fee_structure","documents","timetable","homework","online_classes","student_attendance","staff_attendance","exam_schedule","marks","remarks","concessions","student_fees","payments","refunds","claims","expenses","salaries","leaves","requests","events","notices","complaints","wishes","diary","diary_reads","early_pickups","slips","slip_answers","stars","arrangements","bus_ticks","chapters","chapter_done","consents","hpc","hpc_home","enquiries","visitors","certificates","issues","book_losses","allocations","gate_passes","hostel_attendance","mess_menu","stock_moves","files","users"];
 // ----- js/calc.js -----
 (function (g) {
   'use strict';
@@ -45,7 +45,27 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
     return earlier ? mine.filter(r => r.session_id === earlier.id) : [];
   }
   const offFrom = r => (r && r.active === false && r.disabled_on) || null;
-  function oneYear(x, session, today) {
+  const yes = v => v === true || v === 'true';
+  const ym = d => String(d || '').slice(0, 7);
+  const addMonths = (month, n) => { const [y, m] = month.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
+  const counted = p => !p.cancelled && (!p.status || p.status === 'confirmed');
+  const waiting = p => !p.cancelled && p.status === 'pending';
+  const itemsOf = p => (p.items && typeof p.items === 'object' ? p.items : {});
+  const itemHeads = p => Object.entries(itemsOf(p).h || {});
+  const itemOthers = p => (Array.isArray(itemsOf(p).o) ? itemsOf(p).o : []);
+  function dueMonthOf(head, session) {
+    const m = num(head.due_month);
+    const start = ym(session.start_date);
+    if (!m) return start;
+    const [y, first] = start.split('-').map(Number);
+    return (m >= first ? y : y + 1) + '-' + String(m).padStart(2, '0');
+  }
+  function rteClass(name) {
+    const words = String(name || '').toLowerCase();
+    const n = classNumber(words);
+    return n ? n <= 8 : ageBand(words, 2025) ? true : false;
+  }
+  function oneYear(x, session, today, carried) {
     const classId = classIn(x, session);
     const joined = x.student.join_date && x.student.join_date > session.start_date ? x.student.join_date : session.start_date;
     const tc = (x.certificates || []).find(c => c.student_id === x.student.id && c.kind === 'tc' && alive(c));
@@ -56,61 +76,174 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
     const last = mine.filter(r => startOf(r) && startOf(r) < session.start_date).sort((a, b) => startOf(b).localeCompare(startOf(a)))[0];
     const own = mine.find(r => r.session_id === session.id);
     const gone = own ? !own.section_id : !!last && !last.section_id && x.student.active === false;
-    const count = until => {
-      const n = gone || joined > until ? 0 : months(joined, until);
-      return { m: n, monthly: n, quarterly: Math.ceil(n / 3), yearly: n ? 1 : 0, once: isNew && n ? 1 : 0 };
-    };
     const isNew = !!x.student.join_date && x.student.join_date >= session.start_date;
-    const times = count(upto), m = times.m;
-    const timesFor = r => { const off = offFrom(r); return off && off < upto ? count(off) : times; };
+    const admission = x.student.fee_as && x.student.fee_as_session === session.id ? x.student.fee_as : isNew ? 'newadm' : 'oldadm';
+    const monthsUpto = until => (gone || joined > until ? [] : Array.from({ length: months(joined, until) }, (_, i) => addMonths(ym(joined), i)));
+    const all = monthsUpto(upto);
+    const monthsFor = r => { const off = offFrom(r); return off && off < upto ? monthsUpto(off) : all; };
+    const heads = x.heads || [];
+    const rates = new Map(ratesFor(x, classId, session).map(r => [r.fee_head_id, r]));
+    const extras = (x.extras || []).filter(r => r.student_id === x.student.id && alive(r) &&
+      r.from_month <= ym(session.end_date) && (!r.to_month || r.to_month >= ym(session.start_date)));
+    const covers = (r, month) => r.from_month <= month && (!r.to_month || r.to_month >= month);
     const lines = [];
-    for (const s of ratesFor(x, classId, session)) {
-      const head = (x.heads || []).find(h => h.id === s.fee_head_id);
+    const byKey = new Map();
+    const bill = (key, base, amount, month) => {
+      const k = key + '|' + amount;
+      let l = byKey.get(k);
+      if (!l) { l = Object.assign({ amount, times: 0, total: 0, months: [], conc: 0 }, base); byKey.set(k, l); lines.push(l); }
+      l.times++; l.total += amount; l.months.push(month);
+    };
+    const ids = [...new Set([...rates.keys(), ...extras.filter(r => !r.stop).map(r => r.fee_head_id)])];
+    for (const id of ids) {
+      const head = heads.find(h => h.id === id);
       if (!head) continue;
-      const n = timesFor(head)[head.freq] || 0;
-      if (n) lines.push({ head: head.name, freq: head.freq, amount: num(s.amount), times: n, total: num(s.amount) * n });
+      const rate = rates.get(id);
+      const take = extras.filter(r => r.fee_head_id === id && !r.stop), stop = extras.filter(r => r.fee_head_id === id && r.stop);
+      const chosen = head.applies === 'chosen' || !rate;
+      const forMe = !rate || rate.applies_to === admission || rate.applies_to === 'anyadm' || (!rate.applies_to && (head.freq !== 'once' || admission === 'newadm'));
+      if (!forMe && !take.length) continue;
+      const here = monthsFor(head);
+      if (!here.length) continue;
+      const priced = r => (num(r && r.amount) || num(rate && rate.amount));
+      const base = { head: head.name, headId: id, freq: head.freq, kind: 'fee' };
+      if (head.freq === 'yearly' || head.freq === 'once') {
+        const due = dueMonthOf(head, session);
+        if (chosen) {
+          const row = take.find(r => { const m = [due, ym(joined), r.from_month].sort().pop(); return here.includes(m) && covers(r, m); });
+          if (row) bill(id, base, priced(row), [due, ym(joined), row.from_month].sort().pop());
+        } else {
+          const m = [due, ym(joined)].sort().pop();
+          if (here.includes(m) && !stop.some(r => covers(r, m))) bill(id, base, priced(take.find(r => covers(r, m))), m);
+        }
+        continue;
+      }
+      const step = head.freq === 'quarterly' ? 3 : 1;
+      for (let i = 0; i < here.length; i += step) {
+        const month = here[i], row = take.find(r => covers(r, month));
+        if (chosen ? !row : stop.some(r => covers(r, month))) continue;
+        bill(id, base, priced(row), month);
+      }
     }
-    const rides = x.route && num(x.route.fee) ? timesFor(x.route).m : 0;
-    if (rides) lines.push({ head: 'Transport Fee', freq: 'monthly', amount: num(x.route.fee), times: rides, total: num(x.route.fee) * rides });
+    const route = x.route && num(x.route.fee) ? x.route : null;
+    if (route) for (const month of monthsFor(route)) bill('bus', { head: 'Transport Fee', freq: 'monthly', kind: 'bus' }, num(route.fee), month);
     const inSession = d => d >= session.start_date && d <= session.end_date;
-    const receipts = (x.payments || []).filter(p => p.student_id === x.student.id && !p.cancelled && inSession(p.date));
-    const paid = receipts.reduce((n, p) => n + num(p.amount), 0);
-    const concession = (x.concessions || []).filter(c => c.student_id === x.student.id && alive(c) && (!c.session_id || c.session_id === session.id))
-      .reduce((n, c) => n + num(c.amount), 0);
+    for (const i of x.issues || []) {
+      if (i.student_id !== x.student.id || !alive(i)) continue;
+      const owed = Math.round((num(i.fine) - num(i.waived)) * 100) / 100, date = i.return_date || i.issue_date;
+      if (!(owed > 0) || !date || date > today) continue;
+      if (x.claimed ? x.claimed.has(i.id) || date > session.end_date : !inSession(date)) continue;
+      lines.push({ head: 'Library Fine', freq: 'once', kind: 'lib', issue: i.id, amount: owed, times: 1, total: owed, months: [ym(date)], conc: 0 });
+    }
+    const mineToo = p => p.student_id === x.student.id && !p.cancelled && inSession(p.date);
+    const receipts = (x.payments || []).filter(mineToo);
+    const money = receipts.filter(counted);
+    for (const p of money) for (const [name, amount] of itemOthers(p)) lines.push({ head: String(name), freq: 'once', kind: 'other', amount: num(amount), times: 1, total: num(amount), months: [ym(p.date)], conc: 0, receipt: p.id });
+    const fees = lines.filter(l => l.kind === 'fee');
+    const headOf = l => heads.find(h => h.id === l.headId) || {};
+    const rte = yes(x.student.rte) && rteClass(x.className);
+    const given = (x.concessions || []).filter(c => c.student_id === x.student.id && alive(c) && (!c.status || c.status === 'approved') && (!c.session_id || c.session_id === session.id));
+    for (const c of given) {
+      const wanted = String(c.heads || '').split(',').filter(Boolean);
+      const eligible = fees.filter(l => !yes(headOf(l).no_concession) && (!wanted.length || wanted.includes(l.headId)) && !(rte && headOf(l).applies !== 'chosen'));
+      const count = l => l.months.filter(m => !c.from_month || m >= c.from_month).length;
+      const base = eligible.reduce((n, l) => n + l.amount * count(l), 0);
+      if (!base) continue;
+      let flat = Math.min(base, num(c.amount));
+      for (const l of eligible) {
+        const part = l.amount * count(l);
+        let cut = 0;
+        if (num(c.pct)) cut = part * num(c.pct) / 100;
+        else if (c.per === 'each') cut = Math.min(part, num(c.amount) * count(l));
+        else cut = flat * part / base;
+        l.conc += cut;
+      }
+    }
+    const cap = num((x.school || {}).concession_cap) || 50;
+    const feeTotal = fees.reduce((n, l) => n + l.total, 0);
+    const limit = feeTotal * cap / 100;
+    const asked = fees.reduce((n, l) => n + Math.min(l.conc, l.total), 0);
+    for (const l of fees) l.conc = Math.min(l.conc, l.total) * (asked > limit ? limit / asked : 1);
+    if (rte) for (const l of fees) if (headOf(l).applies !== 'chosen') l.conc = l.total;
+    let concession = 0;
+    for (const l of fees) { l.conc = Math.round(l.conc * 100) / 100; concession += l.conc; }
+    concession = Math.round(concession);
     const school = x.school || {};
     const day = num(school.fee_due_day), fine = num(school.late_fee);
     let late = 0;
-    if (fine && day && m) {
-      const first = joined.slice(0, 7);
-      const [y0, m0] = first.split('-').map(Number);
-      for (let i = 0; i < m; i++) {
-        const when = new Date(Date.UTC(y0, m0 - 1 + i, day)).toISOString().slice(0, 10);
-        if (when >= today || when < joined || (school.late_fee_from && when.slice(0, 7) < school.late_fee_from)) continue;
-        const owed = lines.reduce((n, l) => n + l.amount * Math.min(l.times, l.freq === 'monthly' ? i + 1 : l.freq === 'quarterly' ? Math.ceil((i + 1) / 3) : 1), 0) - concession;
-        const given = receipts.filter(p => p.date <= when).reduce((n, p) => n + num(p.amount), 0);
-        if (given < owed) late++;
+    if (fine && day && all.length) {
+      const owing = lines.filter(l => l.kind !== 'other' && l.kind !== 'lib');
+      for (let i = 0; i < all.length; i++) {
+        const when = all[i] + '-' + String(day).padStart(2, '0');
+        if (when >= today || when < joined || (school.late_fee_from && all[i] < school.late_fee_from)) continue;
+        const owed = owing.reduce((n, l) => { const due = l.months.filter(m => m <= all[i]).length; return n + l.amount * due - (l.times ? l.conc * due / l.times : 0); }, 0);
+        const paidBy = receipts.filter(p => (counted(p) || waiting(p)) && p.date <= when).reduce((n, p) => n + num(p.amount) - num(itemsOf(p).b), 0);
+        if (paidBy < owed - 0.5) late++;
       }
-      if (late) lines.push({ head: 'Late Fee', freq: 'once', amount: fine, times: late, total: fine * late });
+      if (late) lines.push({ head: 'Late Fee', freq: 'once', kind: 'late', amount: fine, times: late, total: fine * late, months: [], conc: 0 });
     }
-    const due = lines.reduce((n, l) => n + l.total, 0);
-    return { lines, due, paid, concession, late, tc: left, receipts };
+    const back = (x.refunds || []).filter(r => r.student_id === x.student.id && r.status === 'approved' && alive(r) && inSession(r.date));
+    let returnedFees = 0, returned = 0;
+    for (const r of back) {
+      returned += num(r.amount);
+      for (const [id, amount] of Object.entries((r.items && r.items.h) || {})) {
+        returnedFees += num(amount);
+        const head = heads.find(h => h.id === id) || {};
+        lines.push({ head: head.name || '', headId: id, freq: 'once', kind: 'refund', amount: -num(amount), times: 1, total: -num(amount), months: [ym(r.date)], conc: 0 });
+      }
+    }
+    for (const l of lines) l.paid = 0;
+    const owed = l => l.total - l.conc - l.paid;
+    const pay = (list, amount) => { for (const l of list) { if (amount <= 0) break; const take = Math.max(0, Math.min(amount, owed(l))); l.paid += take; amount -= take; } return amount; };
+    let loose = 0;
+    for (const p of money.slice().sort((a, b) => a.date.localeCompare(b.date))) {
+      const it = itemsOf(p);
+      let rest = num(p.amount);
+      for (const [id, amount] of itemHeads(p)) { const a = Math.min(rest, num(amount)); rest -= a - pay(lines.filter(l => l.headId === id && l.kind === 'fee'), a); }
+      if (num(it.t)) rest -= num(it.t) - pay(lines.filter(l => l.kind === 'bus'), num(it.t));
+      if (num(it.l)) rest -= num(it.l) - pay(lines.filter(l => l.kind === 'late'), num(it.l));
+      if (num(it.b)) rest -= num(it.b) - pay(lines.filter(l => l.kind === 'lib'), num(it.b));
+      for (const l of lines.filter(l => l.receipt === p.id)) rest -= l.total - pay([l], l.total);
+      loose += Math.max(0, rest);
+    }
+    const toOld = Math.min(Math.max(0, carried || 0), loose);
+    loose -= toOld;
+    pay(lines.filter(l => l.kind !== 'refund'), loose);
+    for (const l of lines) l.balance = l.kind === 'refund' ? 0 : Math.round((l.total - l.conc - l.paid) * 100) / 100;
+    const due = lines.filter(l => l.kind !== 'refund').reduce((n, l) => n + l.total, 0) - returnedFees;
+    const paid = money.reduce((n, p) => n + num(p.amount), 0) - returned;
+    const pending = receipts.filter(waiting).reduce((n, p) => n + num(p.amount), 0);
+    return { lines, due, paid, concession, late, tc: left, receipts, pending, returned, oldLeft: (carried || 0) - toOld };
+  }
+  function bookFine(x) {
+    const rules = x.rules || {}, n = (v, d) => (v === undefined || v === null || v === '' ? d : num(v));
+    const price = num(x.price);
+    const days = x.due && x.date > x.due ? Math.round((new Date(x.date + 'T00:00') - new Date(x.due + 'T00:00')) / 864e5) : 0;
+    const perDay = n(rules.lib_late_day, 1);
+    const late = Math.round(price ? Math.min(price, days * perDay) : days * perDay);
+    const pct = x.replaced ? 0 : x.condition === 'slight' ? n(rules.lib_slight_pct, 25) : x.condition === 'heavy' ? n(rules.lib_heavy_pct, 50)
+      : x.condition === 'useless' || x.condition === 'lost' ? n(rules.lib_lost_pct, 100) : 0;
+    return { days, late, damage: Math.round(price * pct / 100), priceless: pct > 0 && !price };
   }
   function ledger(x) {
     const today = x.today;
     const year = new Date(today + 'T00:00').getFullYear() - (today.slice(5, 7) < '04' ? 1 : 0);
     const session = x.session || { start_date: year + '-04-01', end_date: (year + 1) + '-03-31' };
-    const now = oneYear(x, session, today);
+    const withClass = y => Object.assign({}, x, { className: ((x.classes || []).find(c => c.id === classIn(x, y)) || {}).name || x.className });
     let carried = num(x.student.opening_due);
+    const claimed = new Set(); /* library fines already counted in an earlier year */
     for (const y of x.sessions || []) {
       if (!y.start_date || y.start_date >= session.start_date) continue;
       if (!(x.enrolments || []).some(r => r.student_id === x.student.id && r.session_id === y.id)) continue;
-      const past = oneYear(x, y, today);
+      const past = oneYear(withClass(y), y, today);
       carried += past.due - past.concession - past.paid;
+      for (const l of past.lines) if (l.kind === 'lib') claimed.add(l.issue);
     }
-    const balance = carried + now.due - now.concession - now.paid;
-    const previous = carried > 0 ? Math.max(0, carried - now.paid) : carried;
+    const now = oneYear(Object.assign({}, withClass(session), { claimed }), session, today, carried);
+    const balance = Math.round((carried + now.due - now.concession - now.paid) * 100) / 100;
+    const previous = carried > 0 ? Math.max(0, Math.round(now.oldLeft * 100) / 100) : carried;
     return { lines: now.lines, due: now.due, paid: now.paid, concession: now.concession, tc: now.tc, late: now.late,
-      carried, previous, thisYear: balance - previous, balance,
+      carried, previous, thisYear: balance - previous, balance, pending: now.pending, returned: now.returned,
       receipts: now.receipts.slice().sort((a, b) => b.date.localeCompare(a.date)) };
   }
   function teaches(x) {
@@ -119,6 +252,11 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
     if (!x.staffId) return false;
     const sec = (x.sections || []).find(c => c.id === x.sectionId);
     return !!sec && (sec.teacher_id === x.staffId || slots.some(s => s.section_id === sec.id && s.teacher_id === x.staffId && (!x.subjectId || s.subject_id === x.subjectId)));
+  }
+  function isClassTeacher(x) {
+    if (!x.staffId) return false;
+    const sec = (x.sections || []).find(c => c.id === x.sectionId);
+    return !!sec && sec.teacher_id === x.staffId;
   }
   function attendance(rows) {
     const c = { P: 0, A: 0, L: 0, H: 0 };
@@ -130,15 +268,58 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
     const list = (grades || []).filter(x => x.active !== false).slice().sort((a, b) => b.min_pct - a.min_pct);
     return list.find(x => percent >= x.min_pct) || null;
   }
-  function result(marks, grades) {
-    const got = marks.reduce((n, m) => n + num(m.score), 0);
-    const max = marks.reduce((n, m) => n + Number(m.max_marks), 0);
+  const gradeOnly = m => !!m.grade && (m.score === null || m.score === undefined || m.score === '');
+  const practicalOf = m => (m.practical === null || m.practical === undefined || m.practical === '' ? null : num(m.practical));
+  const markParts = m => ({ got: num(m.score) + (practicalOf(m) || 0), max: Number(m.max_marks) + (practicalOf(m) === null ? 0 : num(m.practical_max)) });
+  function result(all, grades) {
+    const marks = all.filter(m => !gradeOnly(m));
+    const got = Math.round(marks.reduce((n, m) => n + markParts(m).got, 0) * 100) / 100;
+    const max = marks.reduce((n, m) => n + markParts(m).max, 0);
     const percent = max ? Math.round(got * 1000 / max) / 10 : 0;
     const g1 = marks.length ? grade(percent, grades) : null;
     return { got, max, percent, grade: g1 ? g1.name : '—', remark: g1 ? g1.remark || '' : '' };
   }
+  const outOf = (exam, paper) => Number((paper && paper.out_of) || (exam && exam.max_marks)) || 100;
+  const shares = exams => { const list = (exams || []).filter(e => e.active !== false && Number(e.weight) > 0); return list.length ? new Map(list.map(e => [e.id, Number(e.weight)])) : null; };
+  const one1 = x => Math.round(x * 10) / 10;
+  function yearMark(marks, share) {
+    const own = marks.filter(m => !gradeOnly(m) && (!share || share.has(m.exam_type_id)));
+    if (!own.length) return null;
+    const subject_id = own[0].subject_id;
+    if (!share) {
+      const prac = own.filter(m => practicalOf(m) !== null);
+      return { subject_id, score: own.reduce((n, m) => n + num(m.score), 0), max_marks: own.reduce((n, m) => n + Number(m.max_marks), 0),
+        practical: prac.length ? prac.reduce((n, m) => n + practicalOf(m), 0) : null, practical_max: prac.reduce((n, m) => n + num(m.practical_max), 0) };
+    }
+    let all = 0, theory = 0, withPrac = 0, prac = 0, theoryPart = 0;
+    for (const m of own) {
+      const w = share.get(m.exam_type_id), p = practicalOf(m), pm = num(m.practical_max);
+      all += w; theory += w * num(m.score) / Number(m.max_marks);
+      if (p !== null && pm) { withPrac += w; prac += w * p / pm; theoryPart += w * Number(m.max_marks) / (Number(m.max_marks) + pm); }
+      else theoryPart += w;
+    }
+    const theoryMax = Math.round(theoryPart / all * 100), pracMax = 100 - theoryMax;
+    return { subject_id, score: one1(theory / all * theoryMax), max_marks: theoryMax, practical: withPrac && pracMax ? one1(prac / withPrac * pracMax) : null, practical_max: pracMax };
+  }
+  function yearMarks(marks, share) {
+    const by = new Map();
+    for (const m of marks) if (!gradeOnly(m)) by.set(m.subject_id, (by.get(m.subject_id) || []).concat([m]));
+    return [...by.values()].map(list => yearMark(list, share)).filter(Boolean);
+  }
+  const subjectClasses = s => String((s && s.classes) || '').split(',').filter(Boolean);
+  const subjectFits = (subject, classId) => { const list = subjectClasses(subject); return !list.length || list.includes(classId); };
+  const passMark = (board, className, own) => (own !== null && own !== undefined && own !== '' ? Number(own) : board === 'ICSE' && classNumber(className) > 10 ? 35 : 33);
+  const hpcStage = name => { const n = classNumber(name); return n >= 6 ? 3 : n >= 3 ? 2 : 1; };
+  const cardDefault = board => (board === 'IB' || board === 'Cambridge' ? 'card_grade' : 'card_both');
+  function passed(m, pct) {
+    if (gradeOnly(m)) return true;
+    if (m.absent) return false;
+    const p = practicalOf(m);
+    if (p !== null && num(m.practical_max)) return num(m.score) * 100 >= pct * Number(m.max_marks) && p * 100 >= pct * num(m.practical_max);
+    return num(m.score) * 100 >= pct * Number(m.max_marks);
+  }
   function requestMarks(kind, data) {
-    const table = g.SCHEMA.E[kind === 'parent' || kind === 'newparent' ? 'guardians' : 'students'];
+    const table = g.SCHEMA.E[kind === 'parent' || kind === 'newparent' ? 'guardians' : kind === 'selfstaff' ? 'staff' : 'students'];
     if (kind === 'document' || kind === 'removedoc') return { fields: 'document:' + (data.kind || 'other'), private: true };
     const keys = Object.keys(data).filter(k => k !== 'slot').sort();
     const fields = (data.slot ? ['slot:' + data.slot] : []).concat(keys);
@@ -180,14 +361,108 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
       lowest: band.max ? (year - band.max - over - 4) + '-04-02' : '', highest: (year - band.min + 1) + '-04-01'
     };
   }
-  g.Calc = { months, ratesFor, ledger, teaches, attendance, grade, result, PARENT_LINKS, parentIds, isParentOf, rollTaken, nextRoll, nextAdm, boardRollTaken, roomiest, requestMarks, classNumber, boardNumbers, ageBand, ageCheck, startYear };
+  function salary(x) {
+    const s = x.staff, school = x.school || {};
+    const rule = (k, d) => (school[k] === undefined || school[k] === null || school[k] === '' ? d : num(school[k]));
+    const days = (x.days || []).filter(r => r.date && r.date.startsWith(x.month));
+    const absent = days.filter(r => r.status === 'A').length, half = days.filter(r => r.status === 'H').length;
+    const basic = num(s.salary), da = num(s.da), hra = num(s.hra), allowance = num(s.other_pay);
+    const gross = basic + da + hra + allowance;
+    const away = Math.min(30, absent + half / 2);
+    const lop = Math.round(gross / 30 * away);
+    const pfWage = Math.min(Math.round((basic + da) * (30 - away) / 30), rule('pf_limit', 25000));
+    const pf = s.pf_on ? Math.round(pfWage * rule('pf_rate', 12) / 100) : 0;
+    const earned = gross - lop;
+    const esiDue = s.esi_on && gross <= rule('esi_limit', 21000);
+    const esi = esiDue ? Math.ceil(earned * rule('esi_rate', 0.75) / 100) : 0;
+    return {
+      basic, da, hra, allowance, gross, absent, half, lop, pf, esi,
+      er_pf: s.pf_on ? Math.round(pfWage * rule('pf_er_rate', 12) / 100) : 0,
+      er_other: s.pf_on ? Math.round(pfWage * rule('pf_admin_rate', 1) / 100) : 0,
+      er_esi: esiDue ? Math.ceil(earned * rule('esi_er_rate', 3.25) / 100) : 0,
+      pfWage: s.pf_on ? pfWage : 0, ptax: 0, tds: 0, advance: 0, deduction: lop + pf + esi, net: Math.max(0, gross - lop - pf - esi)
+    };
+  }
+  const mins = v => { const m = /^(\d{1,2}):(\d{2})/.exec(String(v || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : NaN; };
+  const clockOf = n => String(Math.floor(n / 60) % 24).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
+  const overlaps = (a, b) => mins(a.start_time) < mins(b.end_time) && mins(b.start_time) < mins(a.end_time);
+  function bell(o) {
+    const out = [];
+    let at = mins(o.start);
+    for (let i = 1; i <= o.count; i++) {
+      out.push({ name: 'P' + i, start_time: clockOf(at), end_time: clockOf(at + o.minutes), is_break: false });
+      at += o.minutes;
+      if (i === o.lunchAfter && o.lunchMinutes && i < o.count) { out.push({ name: o.lunchName || 'Lunch', start_time: clockOf(at), end_time: clockOf(at + o.lunchMinutes), is_break: true }); at += o.lunchMinutes; }
+    }
+    return out;
+  }
+  const weekdayOf = date => (date ? new Date(date + 'T00:00:00').getDay() : 0);
+  function busyAt(x) {
+    const out = [], span = { start_time: x.start, end_time: x.end };
+    const periods = new Map((x.periods || []).map(p => [p.id, p]));
+    for (const r of x.timetable || []) {
+      if (r.teacher_id !== x.staffId || String(r.day) !== String(x.day) || (x.skipSlots && x.skipSlots.has(r.id))) continue;
+      const p = periods.get(r.period_id);
+      if (p && overlaps(p, span)) out.push({ kind: 'period', row: r, period: p });
+    }
+    for (const d of x.duties || []) {
+      if (d.staff_id !== x.staffId || d.active === false || d.id === x.skipDuty || !d.start_time || !d.end_time) continue;
+      const here = d.date ? d.date === x.date : d.day === 'all' || String(d.day) === String(x.day);
+      if (here && overlaps(d, span)) out.push({ kind: 'duty', row: d });
+    }
+    return out;
+  }
+  const ymdOf = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const listHas = (v, x) => String(v || '').split(',').includes(x);
+  const nthOf = date => String(Math.ceil(Number(date.slice(8, 10)) / 7));
+  function dayOff(date, o) {
+    const school = o.school || {}, day = weekdayOf(date);
+    const here = (o.events || []).filter(e => e.active !== false && date >= e.date && date <= (e.end_date || e.date) &&
+      (e.audience !== 'classes' || (!!o.classId && listHas(e.class_ids, o.classId))) && (o.staff || (e.audience !== 'staff' && e.audience !== 'teachers')));
+    if (here.some(e => e.kind === 'working')) return '';
+    const holiday = here.find(e => e.kind === 'holiday');
+    if (holiday) return holiday.title;
+    if (day === 0) return 'Sunday';
+    return day === 6 && listHas(o.staff ? school.staff_sat_off : school.sat_off, nthOf(date)) ? 'Saturday' : '';
+  }
+  const halfDay = (date, school) => weekdayOf(date) === 6 && listHas((school || {}).sat_half, nthOf(date));
+  function repeatDates(o) {
+    const out = [], first = new Date(o.date + 'T00:00:00'), nth = Math.ceil(first.getDate() / 7), wd = first.getDay();
+    for (let k = 0; k < 400 && out.length < 120; k++) {
+      let d;
+      if (o.rule === 'weekly') d = new Date(first.getFullYear(), first.getMonth(), first.getDate() + 7 * k);
+      else if (o.rule === 'monthlyDate') { d = new Date(first.getFullYear(), first.getMonth() + k, first.getDate()); if (d.getDate() !== first.getDate()) { if (ymdOf(new Date(first.getFullYear(), first.getMonth() + k, 1)) > o.until) break; continue; } }
+      else if (o.rule === 'monthlyDay') {
+        const start = new Date(first.getFullYear(), first.getMonth() + k, 1);
+        d = new Date(start.getFullYear(), start.getMonth(), 1 + (wd - start.getDay() + 7) % 7 + 7 * (nth - 1));
+        if (d.getMonth() !== start.getMonth()) { if (ymdOf(start) > o.until) break; continue; }
+      } else d = new Date(first.getFullYear() + k, first.getMonth(), first.getDate());
+      if (ymdOf(d) > o.until) break;
+      let date = ymdOf(d);
+      if (o.off && o.off(date)) {
+        if (o.moved !== 'next' && o.moved !== 'prev') continue;
+        const step = o.moved === 'next' ? 1 : -1;
+        for (let i = 0; i < 20 && o.off(date); i++) { d.setDate(d.getDate() + step); date = ymdOf(d); }
+        if (o.off(date) || date > o.until) continue;
+      }
+      if (!out.includes(date)) out.push(date);
+    }
+    return out;
+  }
+  const AUDIENCE = { parent: ['all', 'parents'], student: ['all', 'students'], teacher: ['all', 'teachers', 'staff'], staff: ['all', 'staff'], other: ['all', 'staff'] };
+  function meantFor(role, rec, classes) {
+    const a = rec.audience || 'all';
+    if (a === 'classes') return role === 'teacher' || (!!classes && String(rec.class_ids || '').split(',').some(c => classes.includes(c)));
+    return (AUDIENCE[role] || []).includes(a) && (!classes || !rec.class_id || classes.includes(rec.class_id));
+  }
+  g.Calc = { mins, clockOf, overlaps, bell, weekdayOf, busyAt, dayOff, halfDay, repeatDates, AUDIENCE, meantFor, salary, months, ratesFor, ledger, counted, waiting, itemHeads, itemOthers, rteClass, teaches, isClassTeacher, attendance, grade, result, gradeOnly, outOf, shares, yearMark, yearMarks, markParts, subjectFits, subjectClasses, passMark, cardDefault, hpcStage, passed, bookFine, PARENT_LINKS, parentIds, isParentOf, rollTaken, nextRoll, nextAdm, boardRollTaken, roomiest, requestMarks, classNumber, boardNumbers, ageBand, ageCheck, startYear };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 // ----- js/demo.js -----
 (function (g) {
   'use strict';
   const U = g.U;
-  const VERSION = 3; /* change it to rebuild the demo on every device */
+  const VERSION = 4; /* change it to rebuild the demo on every device */
   const BOYS = ['Aarav', 'Vivaan', 'Aditya', 'Vihaan', 'Arjun', 'Reyansh', 'Krishna', 'Ishaan', 'Kabir', 'Ansh', 'Dhruv', 'Atharv', 'Yash', 'Harsh', 'Kunal', 'Manav', 'Parth', 'Rohan', 'Tanmay', 'Utkarsh', 'Lakshya', 'Aryan', 'Shaurya', 'Devansh', 'Pranav'];
   const GIRLS = ['Aadhya', 'Ananya', 'Diya', 'Saanvi', 'Anika', 'Navya', 'Myra', 'Sara', 'Ira', 'Kiara', 'Riya', 'Ishita', 'Kavya', 'Meher', 'Nisha', 'Pooja', 'Sneha', 'Tanvi', 'Vanya', 'Shreya', 'Avni', 'Jiya', 'Mahi', 'Khushi', 'Tara'];
   const MEN = ['Ramesh', 'Suresh', 'Mahesh', 'Rajesh', 'Sanjay', 'Vijay', 'Anil', 'Sunil', 'Deepak', 'Manoj', 'Ashok', 'Vinod', 'Amit', 'Rakesh', 'Mukesh', 'Dinesh', 'Naresh', 'Prakash', 'Ravi', 'Satish', 'Sandeep', 'Harish'];
@@ -294,6 +569,9 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
         dob: date(1970 + Math.floor(rnd() * 26), 1 + Math.floor(rnd() * 12), 1 + Math.floor(rnd() * 27)), join_date: joinY + '-07-01', email: (name.split(' ').join('.') + n + '@' + spec.mail + '.example.com').toLowerCase(),
         qualification: kind === 'teacher' ? pick(['B.Ed', 'M.Sc, B.Ed', 'M.A, B.Ed', 'D.El.Ed']) : kind === 'office' ? 'Graduate' : '10th pass',
         salary: Math.round((salaryOf[designation] + Math.floor(rnd() * 8) * 500) * (index === 0 ? 1.2 : 1) / 500) * 500, address: address(), aadhaar4: aadhaar4(), active: !left });
+      Object.assign(row, { father_name: MEN[(n * 5) % MEN.length] + ' ' + last, emergency_name: (female ? MEN[(n * 3) % MEN.length] : WOMEN[(n * 3) % WOMEN.length]) + ' ' + last,
+        emergency_relation: female ? 'Husband' : 'Wife', emergency_mobile: '9' + (index + 1) + '60' + String(n).padStart(6, '0'), blood: ['B+', 'O+', 'A+', 'AB+', 'O-', 'A-'][n % 6],
+        appoint_type: n % 9 === 4 ? 'contract' : n % 11 === 6 ? 'probation' : 'permanent', police_verify: n % 13 === 5 ? 'pending' : 'done', perm_address: row.address });
       staff.push({ row, designation, subject, left });
       return row;
     };
@@ -523,7 +801,7 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
       const scale = spec.perSection * spec.classes.length * spec.sections.length / 100;
       [[0, 8000, 'Electricity Board'], [1, 1200, 'Water Department'], [2, 2500, 'Lotus Stationers'], [3, 3500, 'City Carpenters'], [4, 3000, 'Sports Emporium']].forEach(([head, base, payee]) => {
         if (head > 1 && rnd() > 0.5) return;
-        add('expenses', { id: P + 'exp' + month + head, date: month + '-' + two(5 + head * 4), expense_head_id: P + 'eh' + head, amount: Math.round(base * scale * (0.8 + rnd() * 0.5) / 10) * 10, paid_to: payee, mode: 'bank' });
+        add('expenses', { id: P + 'exp' + month + head, date: month + '-' + two(5 + head * 4), expense_head_id: P + 'eh' + head, amount: Math.round(base * scale * (0.8 + rnd() * 0.5) / 10) * 10, paid_to: payee, mode: 'bank', txn_id: 'UTR' + month.replace('-', '') + head + String(1000 + ((m * 37 + head * 911) % 9000)) });
       });
     }
     const activeStaff = staff.filter(s => !s.left);
@@ -543,6 +821,7 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
       for (let j = 0; j < 2; j++) {
         add('homework', { id: P + 'hw' + k + '_' + j, section_id: s.row.id, subject_id: subjectId(list[(k + j * 2) % list.length]), title: HOMEWORK[(k + j * 3) % HOMEWORK.length], assigned: addDays(today, -1 - j), due: addDays(today, 2 + j), teacher_id: s.row.teacher_id });
       }
+      add('online_classes', { id: P + 'oc' + k, section_id: s.row.id, subject_id: subjectId(list[k % list.length]), teacher_id: s.row.teacher_id, date: today, start_time: '16:00', link: 'https://meet.example.com/class-' + (k + 1), note: 'Revision for the unit test' });
     });
     BOOKS.slice(0, spec.books).forEach(([title, author], i) => add('books', { id: P + 'bk' + i, title, author, copies: 3 + (i * 5) % 8, shelf: 'S' + (1 + i % 4) }));
     for (let i = 0; i < Math.round(studying.length / 8); i++) {
@@ -566,7 +845,7 @@ const ORDER = ["school","sessions","classes","departments","designations","subje
     add('documents', { id: P + 'doc0', student_id: star.row.id, kind: 'birth', title: 'Birth certificate', image: picture('Birth certificate') });
     if (spec.hostel) {
       [['B1', 'boys'], ['B2', 'boys'], ['G1', 'girls'], ['G2', 'girls']].forEach(([name, kind], i) => add('rooms', { id: P + 'rm' + i, name, kind, capacity: 4 }));
-      studying.filter(p => p.ci >= 6 && p.n % 17 === 0).slice(0, 8).forEach((p, i) => add('allocations', { id: P + 'al' + i, student_id: p.row.id, room_id: P + 'rm' + (p.girl ? 2 : 0), from_date: curY + '-04-05' }));
+      studying.filter(p => p.ci >= 6 && p.n % 17 === 0).slice(0, 8).forEach((p, i, all) => add('allocations', { id: P + 'al' + i, student_id: p.row.id, room_id: P + 'rm' + ((p.girl ? 2 : 0) + Math.floor(all.slice(0, i).filter(x => x.girl === p.girl).length / 4)), from_date: curY + '-04-05' }));
     }
     T.audit_log = [];
     if (opts && opts.history) {

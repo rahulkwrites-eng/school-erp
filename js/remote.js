@@ -13,7 +13,7 @@
   const cfg = () => g.CONFIG || {};
   const base = () => String(cfg().SUPABASE_URL || '').replace(/\/+$/, '');
   const table = t => (t === 'users' ? 'profiles' : t);
-  const here = () => g.location.origin + g.location.pathname;
+  const here = () => g.U.site();
 
   let session = null, publicInfo = null, schools = [], listed = false, afterPaint = null;
 
@@ -167,8 +167,8 @@
   /* an admin can switch the permission on or off while this person is signed in */
   async function permission(user) {
     if (user.role !== 'teacher' && user.role !== 'staff') return;
-    const mine = await call('/rest/v1/profiles?select=see_private&id=eq.' + encodeURIComponent(session.uid));
-    user.see_private = !!(mine[0] && mine[0].see_private);
+    const mine = await call('/rest/v1/profiles?select=see_private,confirm_pay,admission_cell,complaint_incharge&id=eq.' + encodeURIComponent(session.uid));
+    for (const k of ['see_private', 'confirm_pay', 'admission_cell', 'complaint_incharge']) user[k] = !!(mine[0] && mine[0][k]);
   }
   /* how many changes this device has sent: a list fetched meanwhile may not have them */
   let writes = 0;
@@ -266,6 +266,8 @@
     names.forEach((t, i) => { cache[t] = parts[i]; });
     /* parents and children may see teachers' names, not their private details */
     if (user.role === 'parent' || user.role === 'student') cache.staff = await fetchAll('staff_names', only('staff'));
+    /* a family sees every house's total, but not whose stars they are */
+    if (user.role === 'parent' || user.role === 'student') cache.house_scores = await houses();
     contacts = user.role === 'staff' ? await staffContacts() : null;
     /* a change made while this was on its way is not thrown away by what was asked before it */
     if (quietly && writes !== before) return false;
@@ -277,6 +279,8 @@
     history();
     return true;
   }
+
+  const houses = () => fetchAll('house_scores', '&school_id=eq.' + encodeURIComponent(DB.sid())).catch(() => []);
 
   /* between screens: only the lists that somebody has changed are fetched again */
   async function catchUp(user) {
@@ -321,7 +325,7 @@
     }
     const user = DB.get('users', profile.id) || profile;
     user.must_change = !!profile.must_change; /* still on the password the office gave */
-    user.see_private = !!profile.see_private;
+    for (const k of ['see_private', 'confirm_pay', 'admission_cell', 'complaint_incharge']) user[k] = !!profile[k];
     g.Auth.user = user; DB.actor = user;
     return user;
   }
@@ -439,8 +443,12 @@
       try { await call('/rest/v1/rpc/password_changed', { method: 'POST', body: {} }); }
       catch (e) { if (e.status !== 404) throw e; }
     },
+    /* the online admission form, for a visitor who has not signed in */
+    applyInfo: code => call('/rest/v1/rpc/apply_form', { method: 'POST', body: { p_code: code }, anon: true }),
+    applySend: (code, v) => call('/rest/v1/rpc/apply_admission', { method: 'POST', anon: true, body: { p_code: code, p_child: v.child_name, p_parent: v.parent_name, p_mobile: v.mobile, p_class: v.class_id, p_consent: !!v.consent, p_dob: v.dob || null, p_note: v.note || null } }),
     /* the driver's children and phone numbers */
     myBus: () => call('/rest/v1/rpc/my_bus', { method: 'POST', body: {} }),
+    myHostel: () => call('/rest/v1/rpc/my_hostel', { method: 'POST', body: {} }),
 
     async signOut() {
       try { if (session) await call('/auth/v1/logout', { method: 'POST' }); } catch (e) { /* already signed out */ }
@@ -483,7 +491,20 @@
       put(t, await fetchAll(source(t, g.Auth.user && g.Auth.user.role), only(t)));
     },
     history,
+    /* one day's attendance only, before it is saved: someone may have marked a few meanwhile */
+    async reloadDay(t, date) {
+      dirty.add(t);
+      const day = await fetchAll(table(t), '&school_id=eq.' + encodeURIComponent(DB.sid()) + '&date=eq.' + date);
+      put(t, (DB.cache[t] || []).filter(r => r.date !== date).concat(day));
+    },
     /* yes or no to what a family asked: the database checks who is answering and makes the change itself */
+    /* yes or no to a child the office added outside the admission cell */
+    async decideAdmission(id, ok) {
+      await call('/rest/v1/rpc/decide_admission', { method: 'POST', body: { p_id: id, p_ok: !!ok } });
+      wrote('students');
+      await this.reloadTable('students');
+      await this.reloadTable('documents');
+    },
     async decide(id, ok, reason) {
       wrote('requests');
       await call('/rest/v1/rpc/decide_request', { method: 'POST', body: { p_id: id, p_ok: !!ok, p_reason: reason || '' } });
@@ -509,6 +530,37 @@
       return out;
     },
     age: () => Date.now() - loadedAt,
+
+    /* ---------- files in private storage ---------- */
+    /* sent with XMLHttpRequest, so that how far it has got can be shown */
+    async upload(path, file, progress) {
+      if (session && session.expires_at - 30 < Date.now() / 1000) await refresh();
+      await new Promise((res, rej) => {
+        const x = new XMLHttpRequest();
+        x.open('POST', base() + '/storage/v1/object/erp-files/' + encodeURI(path));
+        x.setRequestHeader('apikey', cfg().SUPABASE_KEY);
+        if (session) x.setRequestHeader('Authorization', 'Bearer ' + session.access_token);
+        x.setRequestHeader('Content-Type', file.type || (/\.pdf$/i.test(path) ? 'application/pdf' : 'application/octet-stream'));
+        x.setRequestHeader('x-upsert', 'false');
+        if (progress && x.upload) x.upload.onprogress = e => { if (e.lengthComputable) progress(e.loaded / e.total); };
+        x.onload = () => {
+          if (x.status >= 200 && x.status < 300) return res();
+          let data = null;
+          try { data = JSON.parse(x.responseText); } catch (e) { /* not JSON */ }
+          rej(failure(x.status === 400 && /row-level security|unauthor/i.test(x.responseText) ? 403 : x.status, data));
+        };
+        x.onerror = x.onabort = () => { const err = new Error(g.I18N.t('errNetwork')); err.code = 'network'; rej(err); };
+        x.send(file);
+      });
+    },
+    /* a link that opens one file for an hour */
+    async signed(path) {
+      const out = await call('/storage/v1/object/sign/erp-files/' + encodeURI(path), { method: 'POST', body: { expiresIn: 3600 } });
+      return out && out.signedURL ? base() + '/storage/v1' + out.signedURL : '';
+    },
+    async removeFiles(paths) {
+      await call('/storage/v1/object/erp-files', { method: 'DELETE', body: { prefixes: paths } });
+    },
 
     async insert(t, rec) {
       wrote(t);
@@ -550,6 +602,15 @@
       const out = await call('/rest/v1/' + table(t) + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=representation' } });
       if (!out || !out.length) throw failure(403, { code: '42501' });
     },
+    async removeMany(t, ids) {
+      wrote(t);
+      if (desk(t)) { for (const id of ids) await atDesk('desk_delete', { p_table: table(t), p_id: id }); return; }
+      for (let i = 0; i < ids.length; i += 100) {
+        const part = ids.slice(i, i + 100);
+        const out = await call('/rest/v1/' + table(t) + '?id=in.(' + part.map(encodeURIComponent).join(',') + ')', { method: 'DELETE', headers: { Prefer: 'return=representation' } });
+        if (!out || out.length !== part.length) throw failure(403, { code: '42501' });
+      }
+    },
     async upsert(t, list) {
       wrote(t);
       /* one request can only hold records with the same set of boxes */
@@ -566,6 +627,25 @@
       }
     }
   };
+
+  /* every save that takes a while shows the school bus, so nothing looks stuck */
+  let saving = 0, show = 0, hide = 0, ride = null, hushed = 0;
+  async function busy(work) {
+    if (hushed || !g.Doodles) return work();
+    saving++;
+    clearTimeout(hide);
+    if (!ride && !show) show = setTimeout(() => { show = 0; if (saving && !g.Doodles.riding()) ride = g.Doodles.bus(g.I18N.t('savingNow'), { silent: true }); }, 400);
+    try { return await work(); }
+    finally {
+      if (!--saving) hide = setTimeout(() => { clearTimeout(show); show = 0; if (ride) { ride.close(); ride = null; } }, 150);
+    }
+  }
+  for (const name of ['insert', 'insertMany', 'update', 'remove', 'removeMany', 'upsert', 'setNumbers', 'decide', 'decideAdmission', 'reloadDay']) {
+    const plain = Remote[name];
+    Remote[name] = (...args) => busy(() => plain.apply(Remote, args));
+  }
+  /* for work that shows its own progress (a bulk upload, the practice chat) */
+  Remote.hush = async work => { hushed++; try { return await work(); } finally { hushed--; } };
 
   g.Remote = Remote;
 })(window);

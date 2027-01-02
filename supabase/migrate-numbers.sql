@@ -16,7 +16,7 @@ begin
   if tg_op = 'UPDATE' then
     was := to_jsonb(old);
     -- what was changed, from what to what; private details and pictures are only named, never copied
-    select jsonb_object_agg(k, case when k = any(array['logo', 'photo', 'salary', 'address', 'aadhaar4', 'pan', 'income', 'office_address', 'category', 'religion', 'pincode', 'perm_address', 'perm_pincode', 'aadhaar_name', 'pen', 'apaar', 'bpl', 'cwsn', 'medical_history', 'image', 'data', 'old']) then 'true'::jsonb else jsonb_build_array(was -> k, j -> k) end)
+    select jsonb_object_agg(k, case when k = any(array['logo', 'photo', 'category', 'disability', 'salary', 'da', 'hra', 'other_pay', 'uan', 'esic_no', 'address', 'perm_address', 'aadhaar4', 'pan', 'bank_account', 'ifsc', 'licence_no', 'income', 'office_address', 'religion', 'pincode', 'perm_pincode', 'aadhaar_name', 'pen', 'apaar', 'bpl', 'cwsn', 'medical_history', 'image', 'proof', 'data', 'old', 'cover']) then 'true'::jsonb else jsonb_build_array(was -> k, j -> k) end)
       into diff from jsonb_object_keys(j) as k
       where (j -> k) is distinct from (was -> k) and k not in ('id', 'by_user', 'created_at', 'school_id');
     if diff is null then return null; end if;
@@ -64,6 +64,7 @@ create view public."student_basic" as
   select "id",
     "name",
     "section_id",
+    "house",
     "guardian_id",
     "father_id",
     "mother_id",
@@ -112,9 +113,17 @@ create view public."student_basic" as
     "staff_parent_id",
     "join_date",
     case when (select app.my_role()) <> 'teacher' then "opening_due" end as "opening_due",
+    case when (select app.my_role()) <> 'teacher' then "fee_as" end as "fee_as",
+    "fee_as_session",
+    "opted",
     "consent",
     "consent_date",
     "photo",
+    "approval",
+    case when (select app.my_role()) <> 'teacher' then "leave_date" end as "leave_date",
+    case when (select app.my_role()) <> 'teacher' then "leave_reason" end as "leave_reason",
+    "alumni",
+    "batch",
     "active",
     "created_at",
     "by_user",
@@ -127,8 +136,8 @@ grant select on public."student_basic" to authenticated;
 create or replace function public.desk_save(p_table text, p_id text, p_patch jsonb) returns integer language plpgsql security definer set search_path = '' as $$
 declare keys text[]; cols text; n integer := 0;
 begin
-  keys := case p_table when 'students' then array['name', 'section_id', 'guardian_id', 'father_id', 'mother_id', 'local_guardian_id', 'family_id', 'adm_no', 'roll_no', 'board_reg_no', 'board_roll_no', 'gender', 'dob', 'mobile', 'email', 'blood', 'route_id', 'birth_place', 'mother_tongue', 'nationality', 'rte', 'height_cm', 'weight_kg', 'health_alert', 'prev_school', 'prev_class', 'prev_tc_no', 'prev_tc_date', 'lives_with', 'emergency_name', 'emergency_relation', 'emergency_mobile', 'pickup', 'staff_parent_id', 'join_date', 'opening_due', 'consent', 'consent_date', 'photo', 'active'] when 'guardians' then array['name', 'relation', 'kinship', 'mobile', 'mobile2', 'email', 'qualification', 'occupation', 'job_title', 'office_phone', 'photo', 'active'] end;
-  if coalesce(app.my_role(), '') <> 'staff' or keys is null then
+  keys := case p_table when 'students' then array['name', 'section_id', 'house', 'guardian_id', 'father_id', 'mother_id', 'local_guardian_id', 'family_id', 'adm_no', 'roll_no', 'board_reg_no', 'board_roll_no', 'gender', 'dob', 'mobile', 'email', 'blood', 'route_id', 'birth_place', 'mother_tongue', 'nationality', 'rte', 'height_cm', 'weight_kg', 'health_alert', 'prev_school', 'prev_class', 'prev_tc_no', 'prev_tc_date', 'lives_with', 'emergency_name', 'emergency_relation', 'emergency_mobile', 'pickup', 'staff_parent_id', 'join_date', 'opening_due', 'fee_as', 'fee_as_session', 'opted', 'consent', 'consent_date', 'photo', 'approval', 'leave_date', 'leave_reason', 'alumni', 'batch', 'active'] when 'guardians' then array['name', 'relation', 'kinship', 'mobile', 'mobile2', 'email', 'qualification', 'occupation', 'job_title', 'office_phone', 'photo', 'active'] end;
+  if coalesce(app.my_role(), '') <> 'staff' or not app.in_admission_cell() or keys is null then
     raise exception 'Not allowed.' using errcode = '42501';
   end if;
   if app.sees_private() then keys := keys || case p_table when 'students' then array['category', 'religion', 'address', 'pincode', 'perm_address', 'perm_pincode', 'aadhaar4', 'aadhaar_name', 'pen', 'apaar', 'bpl', 'cwsn', 'medical_history'] when 'guardians' then array['income', 'office_address', 'address', 'aadhaar4', 'pan'] end; end if;
@@ -143,7 +152,7 @@ end $$;
 create or replace function public.desk_delete(p_table text, p_id text) returns integer language plpgsql security definer set search_path = '' as $$
 declare n integer := 0;
 begin
-  if coalesce(app.my_role(), '') <> 'staff' or p_table not in ('students', 'guardians') then
+  if coalesce(app.my_role(), '') <> 'staff' or not app.in_admission_cell() or p_table not in ('students', 'guardians') then
     raise exception 'Not allowed.' using errcode = '42501';
   end if;
   execute format('delete from public.%I where id = $1 and school_id = app.my_school()', p_table) using p_id;

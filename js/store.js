@@ -207,6 +207,12 @@
         if (group.every(n => row[n] !== undefined && row[n] !== '') &&
             others.some(r => group.every(n => String(r[n] ?? '').toLowerCase() === String(row[n]).toLowerCase()))) return group[group.length - 1];
       }
+      /* one payment of salary for a month; one UPI, bank or cheque number for one payment */
+      if (t === 'salaries' && !row.cancelled && others.some(r => !r.cancelled && r.staff_id === row.staff_id && r.month === row.month)) return 'month';
+      if (t === 'payments' && row.txn_id && !row.cancelled && row.status !== 'rejected') {
+        const key = r => [r.mode, String(r.bank || '').toLowerCase(), String(r.txn_id || '').trim().toLowerCase()].join('|');
+        if (others.some(r => r.txn_id && !r.cancelled && r.status !== 'rejected' && key(r) === key(row))) return 'txn_id';
+      }
       if (t === 'students' && g.Calc.rollTaken(others, Object.assign({}, row, { id }))) return 'roll_no';
       if (t === 'students' && g.Calc.boardRollTaken(others, Object.assign({}, row, { id }))) return 'board_roll_no';
       return null;
@@ -250,6 +256,19 @@
       this.save(t);
       this.log('create', t, '');
       return recs;
+    },
+
+    /* a day's attendance: the new marks and the changed ones travel together, not one by one */
+    async saveDay(t, fresh, changed) {
+      const now = new Date().toISOString();
+      const added = fresh.map(row => this.complete(t, Object.assign({ id: uid(), active: true, created_at: now }, row)));
+      if (!this.cloud() && this.actor) for (const r of added) r.by_user = r.by_user || this.actor.id;
+      const updated = changed.map(c => Object.assign({}, this.get(t, c.id), c.patch));
+      if (this.remote && (added.length || updated.length)) await this.remote.upsert(t, added.concat(updated));
+      const list = this.rows(t), byId = new Map(updated.map(r => [r.id, r]));
+      if (byId.size) for (const r of list) if (byId.has(r.id)) Object.assign(r, byId.get(r.id));
+      list.push(...added);
+      this.save(t);
     },
 
     /* admission, roll and board numbers of several children written together, so that two can change places */
@@ -350,6 +369,24 @@
       const ids = new Set(this.rows(mid).filter(r => r[up] === id).map(r => r.id));
       const n = this.rows(entity).filter(r => ids.has(r[field]) && r.active !== false).length;
       return n ? [{ entity, n }] : [];
+    },
+
+    /* several records at once, in one request; none goes if any of them is still in use */
+    async removeMany(t, ids) {
+      if (!ids.length) return 0;
+      for (const id of ids) { const used = this.refs(t, id); if (used.length) { const e = new Error('in_use'); e.code = 'in_use'; e.refs = used; throw e; } }
+      if (this.remote) await this.remote.removeMany(t, ids);
+      const gone = new Set(ids), list = this.rows(t);
+      for (let i = list.length - 1; i >= 0; i--) if (gone.has(list[i].id)) list.splice(i, 1);
+      this.save(t);
+      for (const name of g.SCHEMA.ORDER) for (const f of g.SCHEMA.E[name].fields) {
+        if (!f.weak || f.ref !== t) continue;
+        const rows = this.rows(name), had = rows.length;
+        for (let k = rows.length - 1; k >= 0; k--) if (gone.has(rows[k][f.n])) rows.splice(k, 1);
+        if (rows.length !== had) this.save(name);
+      }
+      this.log('delete', t, '');
+      return ids.length;
     },
 
     async remove(t, id, opt) {
@@ -513,6 +550,8 @@
       };
       const tables = {};
       for (const t of IMPORT_ORDER) if (Array.isArray(data.tables[t])) tables[t] = clean(t, data.tables[t]);
+      /* a file's place in storage carries its school's id, so another school's files are left behind */
+      if (prefix) delete tables.files;
       const profile = tables.school && tables.school[0];
       if (profile) {
         profile.id = sid;
@@ -597,11 +636,13 @@
     }
   };
 
-  const IMPORT_ORDER = ['school', 'sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types',
-    'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework',
-    'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices',
-    'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves', 'users'];
+  const IMPORT_ORDER = ['school', 'sessions', 'classes', 'departments', 'designations', 'subjects', 'class_subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types',
+    'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'pickups', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework', 'online_classes',
+    'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'student_fees', 'payments', 'refunds', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices',
+    'complaints', 'wishes', 'diary', 'diary_reads', 'early_pickups', 'slips', 'slip_answers', 'stars', 'arrangements', 'bus_ticks', 'chapters', 'chapter_done', 'consents', 'hpc', 'hpc_home', 'enquiries', 'visitors', 'certificates', 'issues', 'book_losses', 'allocations', 'gate_passes', 'hostel_attendance', 'mess_menu', 'stock_moves', 'files', 'users'];
 
   g.DB = DB;
-  g.U = { uid, today, ymd, nowTime, pad, read, write, drop, IMPORT_ORDER };
+  /* the website's own address, for links that go to other people (the Android app runs from its own files) */
+  const site = () => (!g.location ? '' : g.location.hostname === 'appassets.androidplatform.net' ? (g.CONFIG && g.CONFIG.PUBLIC_URL) || 'https://rahulkwrites-eng.github.io/school-erp/' : g.location.origin + g.location.pathname);
+  g.U = { uid, today, ymd, nowTime, pad, read, write, drop, site, IMPORT_ORDER };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

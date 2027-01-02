@@ -10,9 +10,13 @@
   const SECTIONS = ['A', 'B', 'C', 'D'];
   const SUBJECTS = [['🔤', 'English'], ['🪔', 'Hindi'], ['➗', 'Mathematics'], ['🌿', 'EVS'], ['🔬', 'Science'], ['🌍', 'Social Science'], ['💻', 'Computer'], ['🎨', 'Art'], ['🧠', 'General Knowledge'], ['⚽', 'Sports']];
   const LOGOS = ['🌅', '📚', '🦉', '⭐', '🌳', '🏫', '🪔', '🚀'];
+  /* fees besides the monthly one, and who pays each to begin with */
+  const OTHER_FEES = [['Admission Fee', 'newadm'], ['Exam Fee', 'anyadm'], ['Activity Fee', 'anyadm']];
+  /* which classes usually study a subject: EVS up to 5, science and social science from 6 */
+  const usual = (subject, cls) => { const n = g.Calc.classNumber(cls); return subject === 'EVS' ? n <= 5 : subject === 'Science' || subject === 'Social Science' ? n >= 6 : true; };
 
   const blank = () => ({ step: 0, name: '', emoji: '🌅', logo: '', classes: ['1', '2', '3', '4', '5'], sections: 1, subjects: ['English', 'Hindi', 'Mathematics', 'EVS'],
-    fees: {}, teachers: [], students: [], admin: { name: '', mobile: '', username: '', password: '' } });
+    board: 'CBSE', subjectClasses: {}, fees: {}, other: {}, card: '', holisticSmall: false, teachers: [], students: [], admin: { name: '', mobile: '', username: '', password: '' } });
 
   function chips(values, isOn, pick, label, cls) {
     const row = h('div', { class: 'chips ' + (cls || ''), role: 'group' });
@@ -50,8 +54,18 @@
     state.admin = Object.assign(blank().admin, state.admin);
     /* a school added by the owner already has a name */
     const here = inside ? DB.get('school', DB.sid()) : null;
-    if (here && !state.name) Object.assign(state, { name: here.name, emoji: here.logo_emoji || state.emoji, logo: here.logo || '' });
-    const steps = (inside ? [] : ['lang']).concat(['school', 'classes', 'sections', 'subjects', 'fees', 'teachers', 'students'], inside ? [] : ['admin'], ['review']);
+    if (here && !state.name) Object.assign(state, { name: here.name, emoji: here.logo_emoji || state.emoji, logo: here.logo || '', board: here.board || state.board });
+    const steps = (inside ? [] : ['lang']).concat(['school', 'classes', 'sections', 'subjects', 'who', 'fees', 'card', 'teachers', 'students'], inside ? [] : ['admin'], ['review']);
+    /* the classes that study a subject: what was ticked, else the usual ones, else all */
+    const studied = name => {
+      const set = state.subjectClasses[name];
+      if (set) return set.filter(c => state.classes.includes(c));
+      const list = state.classes.filter(c => usual(name, c));
+      return list.length ? list : state.classes.slice();
+    };
+    const other = name => state.other[name] || (state.other[name] = { amount: '', adm: OTHER_FEES.find(x => x[0] === name)[1] });
+    const cardOf = () => state.card || g.Calc.cardDefault(state.board);
+    const optionOf = (entity, field, v) => g.UI.optionLabel(g.SCHEMA.E[entity].fields.find(f => f.n === field), v);
     let i = Math.min(Math.max(0, state.step || 0), steps.length - 1);
     if (!inside && i > steps.indexOf('admin') && !state.admin.password) i = steps.indexOf('admin');
     let view = null, okBtn = null;
@@ -76,7 +90,8 @@
         return { icon: '🏫', title: t('schoolName'), say: t('wizSchool'), focus: name, ok: () => state.name.length >= 3,
           body: h('div', { class: 'stack' }, h('div', { class: 'fld' }, h('div', { class: 'box' }, name, h('label', { for: 'wizName' }, t('schoolName') + ' *'))),
             h('h3', null, t('logoEmoji')), chips(LOGOS, v => state.emoji === v && !state.logo, v => { state.emoji = v; state.logo = ''; paint(); changed(); }, null, 'huge'),
-            h('div', { class: 'actions start' }, pickLogo), preview) };
+            h('div', { class: 'actions start' }, pickLogo), preview,
+            h('h3', null, t('board')), chips(g.SCHEMA.OPT.board, v => state.board === v, v => { state.board = v; keep(); }, v => optionOf('school', 'board', v), '')) };
       },
 
       classes: () => {
@@ -112,14 +127,38 @@
           body: h('div', { class: 'stack' }, holder, h('div', { class: 'sendrow' }, own, ibtn('➕', t('add'), addOwn))) };
       },
 
-      fees: () => ({ icon: '💰', title: t('monthlyFee'), say: t('wizFees'), body: h('div', { class: 'rows' }, state.classes.map(c => {
+      /* which classes study which subject: the usual pattern is ticked already */
+      who: () => ({ icon: '🧩', title: t('wizWhoTitle'), say: t('wizWho'), ok: () => state.subjects.every(s => studied(s).length),
+        body: h('div', { class: 'rows' }, state.subjects.map(name => h('div', { class: 'row static stackrow', 'data-who': name }, h('strong', null, tv(name)),
+          chips(state.classes, c => studied(name).includes(c), c => {
+            const list = studied(name);
+            state.subjectClasses[name] = list.includes(c) ? list.filter(x => x !== c) : state.classes.filter(x => x === c || list.includes(x));
+            changed();
+          }, null, 'mini')))) }),
+
+      fees: () => ({ icon: '💰', title: t('monthlyFee'), say: t('wizFees'), body: h('div', { class: 'stack' }, h('div', { class: 'rows' }, state.classes.map(c => {
         if (state.fees[c] === undefined) state.fees[c] = 500 + 100 * CLASSES.indexOf(c);
         const input = h('input', { type: 'text', inputMode: 'numeric', class: 'num', maxLength: 6, value: String(state.fees[c]), 'aria-label': t('class') + ' ' + c, 'data-class': c });
         const set = v => { state.fees[c] = Math.max(0, Math.min(100000, v)); input.value = String(state.fees[c]); keep(); };
         input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, ''); state.fees[c] = Math.min(100000, Number(input.value) || 0); keep(); });
         return h('div', { class: 'row static' }, h('span', { class: 'grow' }, h('strong', null, t('class') + ' ' + c)),
           ibtn('➖', t('less'), () => { beep('click'); set(state.fees[c] - 100); }), h('span', { 'aria-hidden': 'true' }, '₹'), input, ibtn('➕', t('more'), () => { beep('click'); set(state.fees[c] + 100); }));
-      })) }),
+      })), h('h3', null, t('otherFees')), h('p', { class: 'note' }, t('otherFeesHint')), h('div', { class: 'rows' }, OTHER_FEES.map(([name]) => {
+        const o = other(name);
+        const input = h('input', { type: 'text', inputMode: 'numeric', class: 'num', maxLength: 6, value: String(o.amount), 'aria-label': tv(name), 'data-fee': name });
+        input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, ''); o.amount = input.value === '' ? '' : Math.min(100000, Number(input.value)); keep(); });
+        return h('div', { class: 'row static stackrow' }, h('div', { class: 'feeline' }, h('strong', { class: 'grow' }, tv(name)), h('span', { 'aria-hidden': 'true' }, '₹'), input),
+          chips(g.SCHEMA.OPT.admFor, v => o.adm === v, v => { o.adm = v; keep(); }, v => optionOf('fee_structure', 'applies_to', v), 'mini'));
+      }))) }),
+
+      card: () => {
+        const small = state.classes.some(c => g.Calc.hpcStage(c) === 1);
+        const row = chips(g.SCHEMA.OPT.cardStyle, v => cardOf() === v, v => { state.card = v; keep(); }, v => optionOf('classes', 'card_style', v), 'huge');
+        const toggle = small && h('button', { type: 'button', class: 'pickchip' + (state.holisticSmall ? ' on' : ''), id: 'wizHolistic', 'aria-pressed': String(!!state.holisticSmall), onclick: () => {
+          beep('pop'); state.holisticSmall = !state.holisticSmall; toggle.classList.toggle('on', state.holisticSmall); toggle.setAttribute('aria-pressed', String(state.holisticSmall)); keep();
+        } }, '🌈 ' + t('wizHolistic'));
+        return { icon: '📋', title: t('cardStyle'), say: t('wizCard'), body: h('div', { class: 'stack' }, row, toggle || null) };
+      },
 
       teachers: () => {
         const holder = h('div');
@@ -171,7 +210,10 @@
         ['🏫 ' + t('schoolName'), (state.logo ? '' : state.emoji + ' ') + state.name],
         ['🎒 ' + t('classes'), state.classes.join(', ')],
         ['🔤 ' + t('sections'), SECTIONS.slice(0, state.sections).join(', ')],
+        ['🎓 ' + t('board'), optionOf('school', 'board', state.board)],
         ['📚 ' + t('subjects'), state.subjects.map(tv).join(', ')],
+        ['💰 ' + t('otherFees'), OTHER_FEES.filter(([n]) => Number(other(n).amount) > 0).map(([n]) => tv(n) + ' ₹' + other(n).amount).join(', ') || '—'],
+        ['📋 ' + t('cardStyle'), optionOf('classes', 'card_style', cardOf()) + (state.holisticSmall ? ' · 🌈' : '')],
         ['🧑‍🏫 ' + t('teachers'), String(state.teachers.length)],
         ['🧒 ' + t('students'), String(state.students.length)]
       ].concat(inside ? [] : [['👑 ' + t('username'), state.admin.username]]).map(([k, v]) => h('div', null, h('dt', null, k), h('dd', null, v)))) })
@@ -216,18 +258,29 @@
       try {
         let user = null;
         await DB.batch(async () => {
-          await DB.saveSchool({ name: state.name, logo_emoji: state.logo ? '' : state.emoji, logo: state.logo || '' });
+          await DB.saveSchool({ name: state.name, logo_emoji: state.logo ? '' : state.emoji, logo: state.logo || '', board: state.board });
           await g.Seed.masters();
-          for (const name of state.subjects) if (!DB.live('subjects').some(s => s.name.toLowerCase() === name.toLowerCase())) await DB.insert('subjects', { name, max_marks: 100 }, q);
           const tuition = DB.live('fee_heads').find(x => x.freq === 'monthly');
-          const sectionOf = {};
+          const sectionOf = {}, classOf = {};
           for (const name of state.classes) {
-            const cls = DB.live('classes').find(c => c.name === name) || await DB.insert('classes', { name, order_no: CLASSES.indexOf(name) + 1 }, q);
+            let cls = DB.live('classes').find(c => c.name === name);
+            if (!cls) cls = await DB.insert('classes', { name, order_no: CLASSES.indexOf(name) + 1, card_style: state.holisticSmall && g.Calc.hpcStage(name) === 1 ? 'card_holistic' : cardOf() }, q);
+            classOf[name] = cls.id;
             for (const letter of SECTIONS.slice(0, state.sections)) {
               const sec = DB.where('sections', { class_id: cls.id, name: letter })[0] || await DB.insert('sections', { class_id: cls.id, name: letter, capacity: 40 }, q);
               if (!sectionOf[name]) sectionOf[name] = sec.id;
             }
             if (tuition && state.fees[name] > 0 && !DB.where('fee_structure', { class_id: cls.id, fee_head_id: tuition.id }).length) await DB.insert('fee_structure', { class_id: cls.id, fee_head_id: tuition.id, amount: state.fees[name] }, q);
+            for (const [feeName] of OTHER_FEES) {
+              const head = DB.live('fee_heads').find(x => x.name === feeName), o = other(feeName);
+              if (head && Number(o.amount) > 0 && !DB.where('fee_structure', { class_id: cls.id, fee_head_id: head.id }).length) await DB.insert('fee_structure', { class_id: cls.id, fee_head_id: head.id, amount: Number(o.amount), applies_to: o.adm }, q);
+            }
+          }
+          /* a subject studied by every class is left without a list */
+          for (const name of state.subjects) {
+            if (DB.live('subjects').some(s => s.name.toLowerCase() === name.toLowerCase())) continue;
+            const list = studied(name);
+            await DB.insert('subjects', { name, max_marks: 100, classes: list.length === state.classes.length ? '' : list.map(c => classOf[c]).join(',') }, q);
           }
           const teacherRole = DB.live('designations').find(d => d.name === 'Teacher');
           let emp = DB.all('staff').length;
@@ -251,6 +304,8 @@
         if (user) Auth.remember(user);
         await celebrate(t('schoolReady'), t('schoolReadyText'), '🏫');
         if (inside) g.App.go('home'); else g.App.enter();
+        /* the long lists, if the office has them in a file: the classes are ready for them now */
+        setTimeout(nextLists, 400);
       } catch (e) {
         wait.close();
         console.error(e);
@@ -259,6 +314,12 @@
     }
 
     render();
+  }
+
+  function nextLists() {
+    const upload = (entity, id, icon) => btn(icon, t(g.SCHEMA.E[entity].label), () => { m.close(); g.Bulk.open(entity, () => g.App.route(true)); }, 'soft big', { id });
+    const m = modal({ icon: '📥', title: t('nextLists'), body: h('div', { class: 'stack' }, h('p', null, t('nextListsText')), upload('students', 'nextStudents', '🧒'), upload('staff', 'nextStaff', '🧑‍🏫')),
+      actions: [{ icon: '👍', label: t('later'), id: 'nextLater' }] });
   }
 
   g.Setup = { open };

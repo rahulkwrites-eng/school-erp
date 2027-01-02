@@ -11,12 +11,19 @@
   const Sc = () => g.Screens;
   const role = () => Auth.user.role;
   const family = () => role() === 'parent' || role() === 'student';
+  /* office staff outside the admission cell do not write children's records: they ask */
+  const desk = () => role() === 'staff' && !Auth.user.admission_cell;
+  /* children the office added that still need a yes: the admin's, and a class teacher those of the class */
+  const admissions = () => (DB.pastYear() ? [] : DB.all('students').filter(s => s.approval === 'pending' &&
+    (Sc().isBoss() || (role() === 'teacher' && (DB.get('sections', s.section_id) || {}).teacher_id === Auth.user.staff_id))));
   const SLOT_OF = { father: 'father_id', mother: 'mother_id', guardian: 'local_guardian_id' };
   const SLOT_ICON = { father: '👨', mother: '👩', guardian: '🧓' };
   /* asked for with its name and a number; the rest waits under "more details" */
   const MORE = ['mobile2', 'email', 'qualification', 'occupation', 'job_title', 'income', 'office_address', 'office_phone', 'address', 'aadhaar4', 'pan'];
 
-  const tableOf = kind => (kind === 'parent' || kind === 'newparent' ? 'guardians' : 'students');
+  const tableOf = kind => (kind === 'parent' || kind === 'newparent' ? 'guardians' : kind === 'selfstaff' ? 'staff' : 'students');
+  /* whom a request is about, by name */
+  const about = r => (r.kind === 'selfstaff' ? DB.get('staff', r.staff_id) : DB.get('students', r.student_id)) || null;
   const fieldOf = (kind, n) => S.E[tableOf(kind)].fields.find(f => f.n === n) || { n, type: 'text' };
   const years = d => { const today = U.today(); return Number(today.slice(0, 4)) - Number(d.slice(0, 4)) - (today.slice(5) < d.slice(5) ? 1 : 0); };
   const newest = (a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''));
@@ -28,10 +35,12 @@
   /* a child asks for father, mother and guardian; a parent only for their own details */
   const mayAskParent = (s, id) => mayAsk(s) && C.isParentOf(s, id) && (role() === 'student' || id === Auth.user.guardian_id);
   const canDecide = r => !DB.pastYear() && r.status === 'pending' &&
-    (Sc().isBoss() || (role() === 'teacher' && Sc().mine().classStudents.includes(r.student_id) && (!r.private || !!Auth.user.see_private)));
+    (Sc().isBoss() || (r.kind !== 'selfstaff' && role() === 'teacher' && Sc().mine().classStudents.includes(r.student_id) && (!r.private || !!Auth.user.see_private)));
   const waiting = () => Sc().scoped('requests', DB.all('requests')).filter(r => r.status === 'pending');
+  /* pickup people a family added that wait for the admin */
+  const newPickups = () => (Sc().isBoss() && !DB.pastYear() ? DB.all('pickups').filter(p => p.status === 'pending' && p.active !== false) : []);
   /* how many things this person has still to answer: requests of families and leaves */
-  const waitingCount = () => waiting().filter(canDecide).length +
+  const waitingCount = () => waiting().filter(canDecide).length + admissions().length + newPickups().length +
     Sc().scoped('leaves', DB.live('leaves')).filter(x => x.status === 'pending' && Sc().mayDecideLeave(x)).length;
 
   /* ---------- what a request says ---------- */
@@ -52,7 +61,7 @@
   }
   const face = r => (r.kind === 'document' || r.kind === 'removedoc' ? '📎' : r.kind === 'newparent' ? '➕' : '✏️');
   function card(r, after) {
-    const s = DB.get('students', r.student_id);
+    const s = about(r);
     return h('button', { type: 'button', class: 'row', 'data-request': r.id, onclick: () => { beep('click'); open(r, after); } },
       h('span', { class: 'avatar', 'aria-hidden': 'true' }, face(r)),
       h('span', { class: 'grow' }, h('strong', null, [s ? s.name : '—', classOf(s)].filter(Boolean).join(' · ')), h('small', null, what(r) + ' · ' + when(r.created_at))),
@@ -62,13 +71,13 @@
 
   /* ---------- one request, old and new side by side ---------- */
   async function open(r, after) {
-    const s = DB.get('students', r.student_id);
+    const s = about(r);
     const data = (await DB.picture('requests', r.id, 'data')) || {};
     const old = r.status === 'approved' ? (await DB.picture('requests', r.id, 'old')) || {} : null;
     const p = parts(r);
     let reveal = false;
     const box = h('div', { class: 'stack' });
-    const target = r.kind === 'student' ? s : r.kind === 'parent' ? DB.get('guardians', r.guardian_id) : null;
+    const target = r.kind === 'student' || r.kind === 'selfstaff' ? s : r.kind === 'parent' ? DB.get('guardians', r.guardian_id) : null;
     const secret = n => !!fieldOf(r.kind, n).pii;
     const value = (n, v) => {
       const f = fieldOf(r.kind, n);
@@ -84,7 +93,7 @@
     }
     function paint() {
       const rows = [];
-      if (r.kind === 'student' || r.kind === 'parent') {
+      if (r.kind === 'student' || r.kind === 'parent' || r.kind === 'selfstaff') {
         for (const n of p.names) {
           const f = fieldOf(r.kind, n);
           /* 🔒: what is there now is not for this login to see */
@@ -157,11 +166,20 @@
   /* Online the database does this itself (decide_request); a school kept in this browser does it here. */
   async function decideHere(r, ok, reason) {
     const data = (await DB.picture('requests', r.id, 'data')) || {};
+    if (r.kind === 'selfstaff') {
+      const p = DB.get('staff', r.staff_id), old = {}, patch = {};
+      for (const n of S.STAFF_ASKABLE) if (ok && p && n in data) { patch[n] = data[n] === '' ? null : data[n]; old[n] = p[n] ?? ''; }
+      if (ok && Object.keys(patch).length) await DB.update('staff', p.id, patch);
+      await DB.update('requests', r.id, { status: ok ? 'approved' : 'rejected', reason: reason || '', decided_by: Auth.user.name, old });
+      return;
+    }
     const s = DB.get('students', r.student_id), old = {};
     const refuse = key => { throw new Error(t(key)); };
+    /* the office may have asked for things a family may not */
+    const asker = DB.get('users', r.by_user) || {};
     const pick = (table, rec) => {
       const patch = {};
-      for (const n of S.ASKABLE[table]) if (n in data) { patch[n] = data[n] === '' ? null : data[n]; old[n] = rec[n] ?? ''; }
+      for (const n of (asker.role === 'staff' ? S.DESK_ASKABLE : S.ASKABLE)[table]) if (n in data) { patch[n] = data[n] === '' ? null : data[n]; old[n] = rec[n] ?? ''; }
       return patch;
     };
     const change = async (table, rec, patch) => {
@@ -202,6 +220,23 @@
     catch (e) { if (e.raw === 'Too many waiting requests.') throw new Error(t('tooMany')); throw e; }
     beep('ok'); toast(t('sentForApproval'), '📨');
   }
+
+  /* ---------- children added by the office, waiting ---------- */
+  async function decideAdmission(s, ok) {
+    if (!(await confirm(t(ok ? 'admitAsk' : 'rejectAdmitAsk', { name: s.name }), classOf(s), { icon: ok ? '✅' : '🗑️', danger: !ok }))) return false;
+    if (DB.remote) await DB.remote.decideAdmission(s.id, ok);
+    else if (ok) await DB.update('students', s.id, { approval: 'ok', active: true, disabled_on: null });
+    else {
+      for (const d of DB.where('documents', { student_id: s.id })) await DB.remove('documents', d.id);
+      await DB.remove('students', s.id);
+    }
+    beep(ok ? 'win' : 'del'); toast(t(ok ? 'o_approved' : 'o_rejected'), ok ? '✅' : '❌');
+    return true;
+  }
+  const admissionCard = (s, after) => h('div', { class: 'row static', 'data-admission': s.id }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, '🧒'),
+    h('span', { class: 'grow' }, h('button', { type: 'button', class: 'plainlink', onclick: () => g.App.go('student-' + s.id) }, h('strong', null, s.name)), h('small', null, [classOf(s), s.adm_no].filter(Boolean).join(' · '))),
+    h('div', { class: 'acts' }, btn('👍', t('approve'), async () => { if (await decideAdmission(s, true)) after(); }, 'primary', { 'data-admit': s.id }),
+      btn('👎', t('reject'), async () => { if (await decideAdmission(s, false)) after(); }, 'soft', { 'data-refuse': s.id })));
 
   /* the fields of a table by name, in their parts */
   function grouped(table, names) {
@@ -251,7 +286,7 @@
       const data = o.data(f.values());
       if (!data) { beep('err'); toast(t('nothingChanged'), '🤷'); return false; }
       busy = true;
-      try { await send(Object.assign({ student_id: o.student.id, kind: o.kind, data, note: note.values().note }, o.guardian ? { guardian_id: o.guardian } : {})); }
+      try { await send(Object.assign(o.staff ? { staff_id: o.staff.id } : { student_id: o.student.id }, { kind: o.kind, data, note: note.values().note }, o.guardian ? { guardian_id: o.guardian } : {})); }
       finally { busy = false; }
       m.close();
       if (o.after) o.after();
@@ -299,8 +334,19 @@
       } });
   }
 
+  /* a member of staff fills in their own details; an admin says yes or no */
+  function askSelf(after) {
+    const rec = DB.get('staff', Auth.user.staff_id);
+    if (!rec) return;
+    const fields = grouped('staff', S.STAFF_ASKABLE.filter(n => n !== 'photo'));
+    return ask({ icon: '🧑‍🏫', title: t('changeDetails') + ' · ' + rec.name, staff: rec, kind: 'selfstaff', fields, record: rec, after,
+      data: values => { const out = changed(fields, rec, values); return Object.keys(out).length ? out : null; } });
+  }
+
   /* ---------- photo and papers ---------- */
+  const childOf = id => DB.all('students').find(s => C.isParentOf(s, id));
   function mayAskPhoto(entity, rec) {
+    if (rec && desk() && (entity === 'students' || (entity === 'guardians' && childOf(rec.id)))) return true;
     if (!rec || !family()) return false;
     const kids = Sc().mine().students;
     if (entity === 'students') return mayAsk(rec);
@@ -308,7 +354,7 @@
     return false;
   }
   async function askPhoto(entity, rec, value) {
-    const kid = entity === 'students' ? rec : Sc().mine().students.find(s => C.isParentOf(s, rec.id));
+    const kid = entity === 'students' ? rec : desk() ? childOf(rec.id) : Sc().mine().students.find(s => C.isParentOf(s, rec.id));
     await send(Object.assign({ student_id: kid.id, kind: entity === 'students' ? 'student' : 'parent', data: { photo: value } }, entity === 'students' ? {} : { guardian_id: rec.id }));
   }
   /* `of` says whose paper: { student_id } of the child, with guardian_id for a parent's */
@@ -346,7 +392,15 @@
     const past = all.filter(r => r.status !== 'pending');
     const leaves = Sc().scoped('leaves', DB.live('leaves')).filter(x => x.status === 'pending' && Sc().mayDecideLeave(x));
     const head = (ic, label, n) => h('h3', null, icon(ic), ' ', t(label) + (n ? ' (' + n + ')' : ''));
+    const fresh = admissions();
     const body = h('div', { class: 'stack' },
+      fresh.length ? h('section', { class: 'panel' }, head('🧒', 'newAdmissions', fresh.length), h('div', { class: 'rows' }, fresh.map(s => admissionCard(s, again)))) : null,
+      newPickups().length ? h('section', { class: 'panel' }, head('🤝', 'pickups', newPickups().length), h('div', { class: 'rows' }, newPickups().map(p => {
+        const kid = DB.get('students', p.student_id) || {};
+        const say = async status => { await DB.update('pickups', p.id, { status }); toast(t(status === 'active' ? 'o_approved' : 'o_rejected'), status === 'active' ? '✅' : '❌'); again(); };
+        return h('div', { class: 'row static' }, g.UI.avatar(p, '🤝'), h('span', { class: 'grow' }, h('strong', null, p.name + ' · ' + p.card_no), h('small', null, t('o_' + p.relation) + ' · ' + g.UI.maskMobile(p.mobile) + ' · ' + kid.name)),
+          h('div', { class: 'acts' }, btn('👍', t('approve'), () => say('active'), 'primary', { 'data-pickok': p.id }), btn('👎', t('reject'), () => say('blocked'), 'soft')));
+      }))) : null,
       h('section', { class: 'panel' }, head('⏳', 'waitingForYou', open_.length + leaves.length),
         open_.length ? Sc().paged(open_, r => card(r, again), 20) : null,
         leaves.length ? h('div', { class: 'rows' }, leaves.map(x => Sc().rowCard('leaves', x, () => Sc().detail('leaves', x, again)))) : null,
@@ -365,7 +419,7 @@
     Sc().shell(root, { title: t('myRequests'), icon: '📨', hint: t('askNote'), body });
   }
 
-  g.Requests = { mayAsk, mayAskParent, mayAskPhoto, mayAskDoc, askPhoto, askDoc, askRemoveDoc, waitingDocs, docOf, askStudent, askParent, askNewParent,
+  g.Requests = { askSelf, about, desk, send, admissions, decideAdmission, mayAsk, mayAskParent, mayAskPhoto, mayAskDoc, askPhoto, askDoc, askRemoveDoc, waitingDocs, docOf, askStudent, askParent, askNewParent,
     panel, newParentButtons, card, open, decide, canDecide, waitingCount };
   g.Modules.approvals = approvals;
   g.Modules.myrequests = myRequests;

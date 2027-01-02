@@ -73,7 +73,7 @@
       const result = () => {
         const s = scale(), sw = view.width / s, sh = view.height / s;
         const sx = (pic.width - sw) / 2 - ox / s, sy = (pic.height - sh) / 2 - oy / s;
-        const k = Math.min(1, (o.square ? KEEP.square : KEEP.free) / Math.max(sw, sh));
+        const k = Math.min(1, (o.side || (o.square ? KEEP.square : KEEP.free)) / Math.max(sw, sh));
         const c = h('canvas', { width: Math.max(1, Math.round(sw * k)), height: Math.max(1, Math.round(sh * k)) });
         const x = c.getContext('2d');
         x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);

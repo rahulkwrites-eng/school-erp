@@ -66,8 +66,178 @@ alter table public."documents" add column if not exists "staff_id" text referenc
 alter table public."school" add column if not exists "board_name" text check (char_length("board_name") <= 60);
 alter table public."students" add column if not exists "board_reg_no" text check ("board_reg_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("board_reg_no") <= 20);
 alter table public."students" add column if not exists "board_roll_no" text check ("board_roll_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("board_roll_no") <= 20);
+alter table public."timetable" add column if not exists "combined" boolean default false;
+alter table public."duties" add column if not exists "day" text check ("day" in ('all', '1', '2', '3', '4', '5', '6'));
+alter table public."duties" add column if not exists "date" date;
+alter table public."duties" add column if not exists "start_time" text check ("start_time" ~ '^[0-9]{2}:[0-9]{2}$');
+alter table public."duties" add column if not exists "end_time" text check ("end_time" ~ '^[0-9]{2}:[0-9]{2}$') check ("end_time" >= "start_time");
+alter table public."school" add column if not exists "sat_off" text;
+alter table public."school" add column if not exists "sat_half" text;
+alter table public."school" add column if not exists "staff_sat_off" text;
+alter table public."events" add column if not exists "audience" text default 'all' check ("audience" in ('all', 'students', 'parents', 'teachers', 'staff', 'classes'));
+alter table public."events" add column if not exists "class_ids" text;
+alter table public."events" add column if not exists "series" text check ("series" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("series") <= 40);
+alter table public."allocations" add column if not exists "reason" text check (char_length("reason") <= 80);
+alter table public."fee_heads" add column if not exists "for_hostel" boolean default false;
+alter table public."school" add column if not exists "house_names" text check (char_length("house_names") <= 80);
+alter table public."school" add column if not exists "pass_pct" integer check ("pass_pct" between 0 and 100);
+alter table public."school" add column if not exists "privacy_contact" text check (char_length("privacy_contact") <= 80);
+alter table public."school" add column if not exists "hpc_levels" text check (char_length("hpc_levels") <= 80);
+alter table public."school" add column if not exists "apply_open" boolean default false;
+alter table public."enquiries" add column if not exists "dob" date;
+alter table public."school" add column if not exists "warden_boys" text check (char_length("warden_boys") <= 60);
+alter table public."school" add column if not exists "warden_girls" text check (char_length("warden_girls") <= 60);
+alter table public."students" add column if not exists "house" text check ("house" in ('h1', 'h2', 'h3', 'h4'));
+alter table public."vehicles" add column if not exists "helper_id" text references public."staff"(id) on delete restrict;
+alter table public."vehicles" add column if not exists "helper" text check (char_length("helper") between 2 and 60 and "helper" !~ '[0-9<>@#$%^&*=+|~;:?!_]');
+alter table public."vehicles" add column if not exists "helper_mobile" text check ("helper_mobile" ~ '^[6-9][0-9]{9}$');
+alter table public."school" add column if not exists "gstin" text check ("gstin" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("gstin") <= 15);
+alter table public."school" add column if not exists "concession_cap" integer default 50 check ("concession_cap" between 1 and 100);
+alter table public."school" add column if not exists "pf_rate" numeric(8,2) default 12 check ("pf_rate" between 0 and 30);
+alter table public."school" add column if not exists "pf_er_rate" numeric(8,2) default 12 check ("pf_er_rate" between 0 and 30);
+alter table public."school" add column if not exists "pf_admin_rate" numeric(8,2) default 1 check ("pf_admin_rate" between 0 and 10);
+alter table public."school" add column if not exists "pf_limit" numeric(12,2) default 25000 check ("pf_limit" between 0 and 100000000);
+alter table public."school" add column if not exists "esi_rate" numeric(8,2) default 0.75 check ("esi_rate" between 0 and 10);
+alter table public."school" add column if not exists "esi_er_rate" numeric(8,2) default 3.25 check ("esi_er_rate" between 0 and 10);
+alter table public."school" add column if not exists "esi_limit" numeric(12,2) default 21000 check ("esi_limit" between 0 and 100000000);
+alter table public."fee_heads" add column if not exists "applies" text default 'everyone' check ("applies" in ('everyone', 'chosen'));
+alter table public."fee_heads" add column if not exists "due_month" integer check ("due_month" between 1 and 12);
+alter table public."fee_heads" add column if not exists "no_concession" boolean default false;
+alter table public."fee_heads" add column if not exists "refundable" boolean default false;
+alter table public."fee_heads" add column if not exists "gst_pct" numeric(8,2) check ("gst_pct" between 0 and 28);
+alter table public."fee_structure" add column if not exists "applies_to" text check ("applies_to" in ('anyadm', 'newadm', 'oldadm'));
+alter table public."concessions" add column if not exists "category" text check ("category" in ('sibling', 'staffchild', 'merit', 'need', 'girl', 'rte', 'sports', 'other'));
+alter table public."concessions" add column if not exists "pct" numeric(8,2) check ("pct" between 1 and 100);
+alter table public."concessions" add column if not exists "per" text default 'year' check ("per" in ('year', 'each'));
+alter table public."concessions" add column if not exists "heads" text check (char_length("heads") <= 600);
+alter table public."concessions" add column if not exists "from_month" text check ("from_month" ~ '^[0-9]{4}-[0-9]{2}$');
+alter table public."concessions" add column if not exists "proof" text check ("proof" like 'data:image/%' and char_length("proof") < 1500000);
+alter table public."concessions" add column if not exists "status" text default 'approved' check ("status" in ('pending', 'approved', 'rejected'));
+alter table public."concessions" add column if not exists "decided_by" text check (char_length("decided_by") <= 60);
+alter table public."students" add column if not exists "fee_as" text check ("fee_as" in ('newadm', 'oldadm'));
+alter table public."students" add column if not exists "fee_as_session" text references public."sessions"(id) on delete cascade;
+alter table public."staff" add column if not exists "da" numeric(12,2) check ("da" between 0 and 1000000);
+alter table public."staff" add column if not exists "hra" numeric(12,2) check ("hra" between 0 and 1000000);
+alter table public."staff" add column if not exists "other_pay" numeric(12,2) check ("other_pay" between 0 and 1000000);
+alter table public."staff" add column if not exists "pf_on" boolean default false;
+alter table public."staff" add column if not exists "uan" text check ("uan" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("uan") <= 12);
+alter table public."staff" add column if not exists "esi_on" boolean default false;
+alter table public."staff" add column if not exists "esic_no" text check ("esic_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("esic_no") <= 20);
+alter table public."payments" add column if not exists "status" text default 'confirmed' check ("status" in ('confirmed', 'pending', 'rejected'));
+alter table public."payments" add column if not exists "items" jsonb check (jsonb_typeof("items") = 'object' and char_length("items"::text) < 1600000);
+alter table public."payments" add column if not exists "txn_id" text check (char_length("txn_id") <= 40);
+alter table public."payments" add column if not exists "bank" text check (char_length("bank") <= 40);
+alter table public."payments" add column if not exists "ref_date" date;
+alter table public."payments" add column if not exists "reject_reason" text check (char_length("reject_reason") <= 80);
+alter table public."payments" add column if not exists "decided_by" text check (char_length("decided_by") <= 60);
+alter table public."salaries" add column if not exists "da" numeric(12,2) default 0 check ("da" between 0 and 100000000);
+alter table public."salaries" add column if not exists "hra" numeric(12,2) default 0 check ("hra" between 0 and 100000000);
+alter table public."salaries" add column if not exists "pf" numeric(12,2) default 0 check ("pf" between 0 and 100000000);
+alter table public."salaries" add column if not exists "esi" numeric(12,2) default 0 check ("esi" between 0 and 100000000);
+alter table public."salaries" add column if not exists "ptax" numeric(12,2) default 0 check ("ptax" between 0 and 100000000);
+alter table public."salaries" add column if not exists "tds" numeric(12,2) default 0 check ("tds" between 0 and 100000000);
+alter table public."salaries" add column if not exists "advance" numeric(12,2) default 0 check ("advance" between 0 and 100000000);
+alter table public."salaries" add column if not exists "lop" numeric(12,2) default 0 check ("lop" between 0 and 100000000);
+alter table public."salaries" add column if not exists "er_pf" numeric(12,2) default 0 check ("er_pf" between 0 and 100000000);
+alter table public."salaries" add column if not exists "er_esi" numeric(12,2) default 0 check ("er_esi" between 0 and 100000000);
+alter table public."salaries" add column if not exists "er_other" numeric(12,2) default 0 check ("er_other" between 0 and 100000000);
+alter table public."salaries" add column if not exists "txn_id" text check (char_length("txn_id") <= 40);
+alter table public."salaries" add column if not exists "cancelled" boolean default false;
+alter table public."salaries" add column if not exists "cancel_reason" text check (char_length("cancel_reason") <= 80);
+alter table public."complaints" add column if not exists "assigned_to" text references public."staff"(id) on delete restrict;
+alter table public."students" add column if not exists "approval" text check (char_length("approval") <= 10);
+alter table public."expenses" add column if not exists "txn_id" text check (char_length("txn_id") <= 40);
+alter table public."staff" add column if not exists "emergency_name" text check (char_length("emergency_name") between 2 and 60 and "emergency_name" !~ '[0-9<>@#$%^&*=+|~;:?!_]');
+alter table public."staff" add column if not exists "emergency_mobile" text check ("emergency_mobile" ~ '^[6-9][0-9]{9}$');
+alter table public."staff" add column if not exists "emergency_relation" text check (char_length("emergency_relation") <= 30);
+alter table public."staff" add column if not exists "father_name" text check (char_length("father_name") between 2 and 60 and "father_name" !~ '[0-9<>@#$%^&*=+|~;:?!_]');
+alter table public."staff" add column if not exists "blood" text check ("blood" in ('A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'));
+alter table public."staff" add column if not exists "appoint_type" text check ("appoint_type" in ('permanent', 'probation', 'contract', 'parttime', 'guest'));
+alter table public."staff" add column if not exists "category" text check ("category" in ('GEN', 'OBC', 'SC', 'ST', 'EWS'));
+alter table public."staff" add column if not exists "disability" text check ("disability" in ('visual', 'hearing', 'speech', 'locomotor', 'intellectual', 'learning', 'multiple', 'other'));
+alter table public."staff" add column if not exists "pro_qualification" text check (char_length("pro_qualification") <= 60);
+alter table public."staff" add column if not exists "tet" text check ("tet" in ('none', 'ctet', 'statetet', 'ctetboth'));
+alter table public."staff" add column if not exists "teach_subjects" text;
+alter table public."staff" add column if not exists "experience" integer check ("experience" between 0 and 60);
+alter table public."staff" add column if not exists "training" text check (char_length("training") <= 100);
+alter table public."staff" add column if not exists "perm_address" text check (char_length("perm_address") <= 500);
+alter table public."staff" add column if not exists "bank_name" text check (char_length("bank_name") <= 40);
+alter table public."staff" add column if not exists "bank_account" text check ("bank_account" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("bank_account") <= 20);
+alter table public."staff" add column if not exists "ifsc" text check ("ifsc" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("ifsc") <= 11);
+alter table public."staff" add column if not exists "police_verify" text check ("police_verify" in ('pending', 'done'));
+alter table public."staff" add column if not exists "police_date" date;
+alter table public."staff" add column if not exists "medical" text check (char_length("medical") <= 100);
+alter table public."staff" add column if not exists "licence_no" text check ("licence_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("licence_no") <= 20);
+alter table public."staff" add column if not exists "licence_expiry" date;
+alter table public."staff" add column if not exists "leave_date" date;
+alter table public."staff" add column if not exists "leave_reason" text check (char_length("leave_reason") <= 100);
+alter table public."requests" add column if not exists "staff_id" text references public."staff"(id) on delete cascade;
+alter table public."students" add column if not exists "leave_date" date;
+alter table public."students" add column if not exists "leave_reason" text check (char_length("leave_reason") <= 100);
+alter table public."students" add column if not exists "alumni" boolean default false;
+alter table public."students" add column if not exists "batch" text check (char_length("batch") <= 20);
+alter table public."visitors" add column if not exists "photo" text check ("photo" like 'data:image/%' and char_length("photo") < 1500000);
+alter table public."visitors" add column if not exists "pass_no" text check ("pass_no" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("pass_no") <= 12);
+alter table public."visitors" add column if not exists "valid_till" date default current_date;
+alter table public."certificates" add column if not exists "person" text default 'student' check ("person" in ('staff', 'student'));
+alter table public."certificates" add column if not exists "staff_id" text references public."staff"(id) on delete restrict;
+alter table public."certificates" add column if not exists "title" text check (char_length("title") <= 80);
+alter table public."certificates" add column if not exists "body" text check (char_length("body") <= 500);
+alter table public."certificates" add column if not exists "status" text check ("status" in ('requested', 'issued', 'rejected'));
+alter table public."certificates" add column if not exists "printed" integer check ("printed" between -10000000 and 100000000);
+alter table public."school" add column if not exists "medium" text check ("medium" in ('english', 'hindi', 'both', 'regional'));
+alter table public."books" add column if not exists "class_id" text references public."classes"(id) on delete restrict;
+alter table public."books" add column if not exists "subject_id" text references public."subjects"(id) on delete restrict;
+alter table public."books" add column if not exists "price" numeric(12,2) check ("price" between 0 and 100000);
+alter table public."books" add column if not exists "link" text check ("link" ~ '^https://[^\s<>"'']{3,}$') check (char_length("link") <= 500);
+alter table public."books" add column if not exists "cover" text check ("cover" like 'data:image/%' and char_length("cover") < 1500000);
+alter table public."issues" add column if not exists "staff_id" text references public."staff"(id) on delete restrict;
+alter table public."issues" add column if not exists "condition" text check ("condition" in ('good', 'slight', 'heavy', 'useless', 'lost', 'other'));
+alter table public."issues" add column if not exists "replaced" boolean default false;
+alter table public."issues" add column if not exists "fine_note" text check (char_length("fine_note") <= 120);
+alter table public."issues" add column if not exists "waived" numeric(12,2) check ("waived" between 0 and 100000000);
+alter table public."issues" add column if not exists "waive_note" text check (char_length("waive_note") <= 120);
+alter table public."issues" add column if not exists "paid_date" date;
+alter table public."school" add column if not exists "lib_late_day" numeric(12,2) default 1 check ("lib_late_day" between 0 and 1000);
+alter table public."school" add column if not exists "lib_slight_pct" integer default 25 check ("lib_slight_pct" between 0 and 100);
+alter table public."school" add column if not exists "lib_heavy_pct" integer default 50 check ("lib_heavy_pct" between 0 and 100);
+alter table public."school" add column if not exists "lib_lost_pct" integer default 100 check ("lib_lost_pct" between 0 and 300);
+alter table public."school" add column if not exists "lib_max_books" integer default 2 check ("lib_max_books" between 1 and 20);
+alter table public."school" add column if not exists "mess_breakfast" text check (char_length("mess_breakfast") <= 11);
+alter table public."school" add column if not exists "mess_lunch" text check (char_length("mess_lunch") <= 11);
+alter table public."school" add column if not exists "mess_snacks" text check (char_length("mess_snacks") <= 11);
+alter table public."school" add column if not exists "mess_dinner" text check (char_length("mess_dinner") <= 11);
+alter table public."subjects" add column if not exists "classes" text;
+alter table public."subjects" add column if not exists "grade_only" boolean default false;
+alter table public."marks" add column if not exists "grade" text check ("grade" ~ '^[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,19}$') check (char_length("grade") <= 4);
+alter table public."marks" add column if not exists "practical" numeric(8,2) check ("practical" between 0 and 200);
+alter table public."marks" add column if not exists "practical_max" integer check ("practical_max" between 0 and 200);
+alter table public."students" add column if not exists "opted" text check (char_length("opted") <= 300);
+alter table public."classes" add column if not exists "card_style" text check ("card_style" in ('card_both', 'card_percent', 'card_grade', 'card_holistic'));
+alter table public."grades" add column if not exists "point" numeric(8,2) check ("point" between 0 and 10);
+alter table public."exam_types" add column if not exists "weight" integer check ("weight" between 0 and 100);
+alter table public."exam_schedule" add column if not exists "out_of" integer check ("out_of" between 1 and 1000);
+alter table public."gate_passes" drop constraint if exists gate_passes_parent_check, add constraint gate_passes_parent_check check ("status" is distinct from 'approved' or coalesce("parent_ok", false));
+alter table public."gate_passes" drop constraint if exists gate_passes_left_check, add constraint gate_passes_left_check check ("left_on" is null or "status" = 'approved');
+alter table public."gate_passes" drop constraint if exists gate_passes_came_check, add constraint gate_passes_came_check check ("came_on" is null or "left_on" is not null);
+alter table public."books" drop constraint if exists books_copies_check, add constraint books_copies_check check ("copies" between 0 and 999);
+alter table public."issues" alter column "student_id" drop not null;
+alter table public."issues" drop constraint if exists issues_borrower_check, add constraint issues_borrower_check check (("student_id" is null) <> ("staff_id" is null));
+alter table public."events" drop constraint if exists events_kind_check, add constraint events_kind_check check ("kind" in ('holiday', 'event', 'exam', 'ptm', 'working'));
+alter table public."certificates" alter column "student_id" drop not null;
+alter table public."certificates" alter column "number" drop not null;
+alter table public."certificates" drop constraint if exists certificates_kind_check, add constraint certificates_kind_check check ("kind" in ('bonafide', 'dob', 'character', 'tc', 'feepaid', 'attendance', 'nodues', 'medium', 'merit', 'participation', 'other', 'experience', 'relieving', 'salary', 'service', 'noc', 'appointment', 'appreciation'));
 alter table public."school" drop constraint if exists school_board_check, add constraint school_board_check check ("board" in ('CBSE', 'ICSE', 'NIOS', 'IB', 'Cambridge', 'State', 'other'));
 alter table public."guardians" alter column "mobile" drop not null;
+alter table public."concessions" alter column "amount" drop not null;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conrelid = 'public.concessions'::regclass and conname = 'concessions_amount_or_pct') then
+    alter table public."concessions" add constraint concessions_amount_or_pct check (amount is not null or pct is not null);
+  end if;
+end $$;
+alter table public."requests" alter column "student_id" drop not null;
+alter table public."requests" drop constraint if exists requests_kind_check, add constraint requests_kind_check check ("kind" in ('student', 'parent', 'newparent', 'document', 'removedoc', 'selfstaff'));
+alter table public."salaries" drop constraint if exists salaries_staff_id_month_key;
 alter table public."documents" alter column "student_id" drop not null;
 do $$ begin
   if not exists (select 1 from pg_constraint where conrelid = 'public.documents'::regclass and conname = 'documents_one_owner') then
@@ -153,7 +323,7 @@ begin
   if tg_op = 'UPDATE' then
     was := to_jsonb(old);
     -- what was changed, from what to what; private details and pictures are only named, never copied
-    select jsonb_object_agg(k, case when k = any(array['logo', 'photo', 'salary', 'address', 'aadhaar4', 'pan', 'income', 'office_address', 'category', 'religion', 'pincode', 'perm_address', 'perm_pincode', 'aadhaar_name', 'pen', 'apaar', 'bpl', 'cwsn', 'medical_history', 'image', 'data', 'old']) then 'true'::jsonb else jsonb_build_array(was -> k, j -> k) end)
+    select jsonb_object_agg(k, case when k = any(array['logo', 'photo', 'category', 'disability', 'salary', 'da', 'hra', 'other_pay', 'uan', 'esic_no', 'address', 'perm_address', 'aadhaar4', 'pan', 'bank_account', 'ifsc', 'licence_no', 'income', 'office_address', 'religion', 'pincode', 'perm_pincode', 'aadhaar_name', 'pen', 'apaar', 'bpl', 'cwsn', 'medical_history', 'image', 'proof', 'data', 'old', 'cover']) then 'true'::jsonb else jsonb_build_array(was -> k, j -> k) end)
       into diff from jsonb_object_keys(j) as k
       where (j -> k) is distinct from (was -> k) and k not in ('id', 'by_user', 'created_at', 'school_id');
     if diff is null then return null; end if;
@@ -211,7 +381,7 @@ do $many$
 declare
   t text; f record; first_school text; has boolean;
   mine text := '(select app.is_owner()) or school_id = (select app.my_school())';
-  tenant text[] := array['sessions', 'classes', 'departments', 'designations', 'subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types', 'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'timetable', 'homework', 'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'payments', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices', 'complaints', 'enquiries', 'visitors', 'certificates', 'issues', 'allocations', 'stock_moves'];
+  tenant text[] := array['sessions', 'classes', 'departments', 'designations', 'subjects', 'class_subjects', 'periods', 'exam_types', 'grades', 'fee_heads', 'expense_heads', 'leave_types', 'staff', 'duties', 'sections', 'guardians', 'vehicles', 'routes', 'students', 'pickups', 'enrolments', 'rooms', 'books', 'items', 'fee_structure', 'documents', 'files', 'timetable', 'homework', 'online_classes', 'student_attendance', 'staff_attendance', 'exam_schedule', 'marks', 'remarks', 'concessions', 'student_fees', 'payments', 'refunds', 'claims', 'expenses', 'salaries', 'leaves', 'requests', 'events', 'notices', 'complaints', 'wishes', 'diary', 'diary_reads', 'early_pickups', 'slips', 'slip_answers', 'stars', 'arrangements', 'bus_ticks', 'chapters', 'chapter_done', 'consents', 'hpc', 'hpc_home', 'enquiries', 'visitors', 'certificates', 'issues', 'book_losses', 'allocations', 'gate_passes', 'hostel_attendance', 'mess_menu', 'stock_moves'];
 begin
   foreach t in array tenant loop
     execute format('alter table public.%I add column if not exists school_id text references public.school(id) on delete restrict', t);
@@ -249,11 +419,10 @@ begin
     where old.session_id is null and s.id <> (select x.id from public.sessions x where x.school_id = old.school_id order by x.is_current desc, x.start_date desc limit 1);
   update public.concessions old set session_id = (select s.id from public.sessions s where s.school_id = old.school_id order by s.is_current desc, s.start_date desc limit 1)
     where old.session_id is null;
-  -- an absent child has no score
+  -- an absent child has no score, and a graded-only subject has a grade instead
   alter table public.marks alter column score drop not null;
-  if not exists (select 1 from pg_constraint where conrelid = 'public.marks'::regclass and conname = 'marks_score_or_absent') then
-    alter table public.marks add constraint marks_score_or_absent check (coalesce(absent, false) or score is not null);
-  end if;
+  alter table public.marks drop constraint if exists marks_score_or_absent;
+  alter table public.marks add constraint marks_score_or_absent check (coalesce(absent, false) or score is not null or grade is not null);
   update public.marks m set session_id = (select s.id from public.sessions s where s.school_id = m.school_id
       order by (m.created_at::date between s.start_date and s.end_date) desc, s.is_current desc, s.start_date desc limit 1)
     where m.session_id is null;
@@ -276,7 +445,7 @@ begin
     alter table public.sessions add constraint sessions_current_is_open check (active or not coalesce(is_current, false));
   end if;
 
-  for f in select * from (values ('designations','department_id','departments','restrict'),('staff','designation_id','designations','restrict'),('duties','staff_id','staff','restrict'),('sections','class_id','classes','restrict'),('sections','teacher_id','staff','restrict'),('vehicles','staff_id','staff','restrict'),('routes','vehicle_id','vehicles','restrict'),('students','section_id','sections','restrict'),('students','guardian_id','guardians','restrict'),('students','father_id','guardians','restrict'),('students','mother_id','guardians','restrict'),('students','local_guardian_id','guardians','restrict'),('students','route_id','routes','restrict'),('students','staff_parent_id','staff','restrict'),('enrolments','student_id','students','restrict'),('enrolments','session_id','sessions','restrict'),('enrolments','section_id','sections','restrict'),('fee_structure','class_id','classes','restrict'),('fee_structure','fee_head_id','fee_heads','restrict'),('fee_structure','session_id','sessions','restrict'),('documents','student_id','students','restrict'),('documents','guardian_id','guardians','restrict'),('documents','staff_id','staff','restrict'),('timetable','section_id','sections','restrict'),('timetable','period_id','periods','restrict'),('timetable','subject_id','subjects','restrict'),('timetable','teacher_id','staff','restrict'),('homework','section_id','sections','restrict'),('homework','subject_id','subjects','restrict'),('homework','teacher_id','staff','restrict'),('student_attendance','student_id','students','restrict'),('staff_attendance','staff_id','staff','restrict'),('exam_schedule','exam_type_id','exam_types','restrict'),('exam_schedule','class_id','classes','restrict'),('exam_schedule','subject_id','subjects','restrict'),('exam_schedule','session_id','sessions','restrict'),('marks','student_id','students','restrict'),('marks','exam_type_id','exam_types','restrict'),('marks','subject_id','subjects','restrict'),('marks','session_id','sessions','restrict'),('marks','section_id','sections','restrict'),('remarks','student_id','students','restrict'),('remarks','session_id','sessions','restrict'),('concessions','student_id','students','restrict'),('concessions','session_id','sessions','restrict'),('payments','student_id','students','restrict'),('payments','fee_head_id','fee_heads','restrict'),('claims','student_id','students','restrict'),('claims','payment_id','payments','restrict'),('expenses','expense_head_id','expense_heads','restrict'),('salaries','staff_id','staff','restrict'),('leaves','staff_id','staff','restrict'),('leaves','student_id','students','restrict'),('leaves','leave_type_id','leave_types','restrict'),('requests','student_id','students','cascade'),('requests','guardian_id','guardians','cascade'),('notices','class_id','classes','restrict'),('complaints','student_id','students','restrict'),('enquiries','class_id','classes','restrict'),('certificates','student_id','students','restrict'),('issues','book_id','books','restrict'),('issues','student_id','students','restrict'),('allocations','student_id','students','restrict'),('allocations','room_id','rooms','restrict'),('stock_moves','item_id','items','restrict'),('profiles','staff_id','staff','restrict'),('profiles','student_id','students','restrict'),('profiles','guardian_id','guardians','restrict')) v(t, c, r, d) loop
+  for f in select * from (values ('designations','department_id','departments','restrict'),('class_subjects','class_id','classes','cascade'),('class_subjects','subject_id','subjects','cascade'),('staff','designation_id','designations','restrict'),('duties','staff_id','staff','restrict'),('sections','class_id','classes','restrict'),('sections','teacher_id','staff','restrict'),('vehicles','staff_id','staff','restrict'),('vehicles','helper_id','staff','restrict'),('routes','vehicle_id','vehicles','restrict'),('students','section_id','sections','restrict'),('students','guardian_id','guardians','restrict'),('students','father_id','guardians','restrict'),('students','mother_id','guardians','restrict'),('students','local_guardian_id','guardians','restrict'),('students','route_id','routes','restrict'),('students','staff_parent_id','staff','restrict'),('students','fee_as_session','sessions','cascade'),('pickups','student_id','students','restrict'),('pickups','session_id','sessions','restrict'),('enrolments','student_id','students','restrict'),('enrolments','session_id','sessions','restrict'),('enrolments','section_id','sections','restrict'),('books','class_id','classes','restrict'),('books','subject_id','subjects','restrict'),('fee_structure','class_id','classes','restrict'),('fee_structure','fee_head_id','fee_heads','restrict'),('fee_structure','session_id','sessions','restrict'),('documents','student_id','students','restrict'),('documents','guardian_id','guardians','restrict'),('documents','staff_id','staff','restrict'),('files','student_id','students','restrict'),('timetable','section_id','sections','restrict'),('timetable','period_id','periods','restrict'),('timetable','subject_id','subjects','restrict'),('timetable','teacher_id','staff','restrict'),('homework','section_id','sections','restrict'),('homework','subject_id','subjects','restrict'),('homework','teacher_id','staff','restrict'),('online_classes','section_id','sections','restrict'),('online_classes','subject_id','subjects','restrict'),('online_classes','teacher_id','staff','restrict'),('student_attendance','student_id','students','restrict'),('staff_attendance','staff_id','staff','restrict'),('exam_schedule','exam_type_id','exam_types','restrict'),('exam_schedule','class_id','classes','restrict'),('exam_schedule','subject_id','subjects','restrict'),('exam_schedule','session_id','sessions','restrict'),('marks','student_id','students','restrict'),('marks','exam_type_id','exam_types','restrict'),('marks','subject_id','subjects','restrict'),('marks','session_id','sessions','restrict'),('marks','section_id','sections','restrict'),('remarks','student_id','students','restrict'),('remarks','session_id','sessions','restrict'),('concessions','student_id','students','restrict'),('concessions','session_id','sessions','restrict'),('student_fees','student_id','students','restrict'),('student_fees','fee_head_id','fee_heads','restrict'),('payments','student_id','students','restrict'),('payments','fee_head_id','fee_heads','restrict'),('refunds','student_id','students','restrict'),('claims','student_id','students','restrict'),('claims','payment_id','payments','restrict'),('expenses','expense_head_id','expense_heads','restrict'),('salaries','staff_id','staff','restrict'),('leaves','staff_id','staff','restrict'),('leaves','student_id','students','restrict'),('leaves','leave_type_id','leave_types','restrict'),('requests','student_id','students','cascade'),('requests','guardian_id','guardians','cascade'),('requests','staff_id','staff','cascade'),('notices','class_id','classes','restrict'),('complaints','assigned_to','staff','restrict'),('complaints','student_id','students','restrict'),('wishes','student_id','students','restrict'),('wishes','staff_id','staff','restrict'),('diary','section_id','sections','restrict'),('diary','student_id','students','restrict'),('diary_reads','diary_id','diary','cascade'),('diary_reads','student_id','students','restrict'),('early_pickups','student_id','students','restrict'),('slips','class_id','classes','restrict'),('slip_answers','slip_id','slips','cascade'),('slip_answers','student_id','students','restrict'),('stars','student_id','students','restrict'),('arrangements','section_id','sections','restrict'),('arrangements','period_id','periods','restrict'),('arrangements','absent_id','staff','restrict'),('arrangements','teacher_id','staff','restrict'),('bus_ticks','student_id','students','restrict'),('chapters','class_id','classes','restrict'),('chapters','subject_id','subjects','restrict'),('chapter_done','chapter_id','chapters','cascade'),('chapter_done','section_id','sections','restrict'),('consents','student_id','students','restrict'),('hpc','student_id','students','restrict'),('hpc','session_id','sessions','restrict'),('hpc_home','student_id','students','restrict'),('hpc_home','session_id','sessions','restrict'),('enquiries','class_id','classes','restrict'),('certificates','student_id','students','restrict'),('certificates','staff_id','staff','restrict'),('issues','book_id','books','restrict'),('issues','student_id','students','restrict'),('issues','staff_id','staff','restrict'),('book_losses','book_id','books','restrict'),('book_losses','student_id','students','restrict'),('book_losses','staff_id','staff','restrict'),('book_losses','issue_id','issues','restrict'),('allocations','student_id','students','restrict'),('allocations','room_id','rooms','restrict'),('gate_passes','student_id','students','restrict'),('hostel_attendance','student_id','students','restrict'),('stock_moves','item_id','items','restrict'),('profiles','staff_id','staff','restrict'),('profiles','student_id','students','restrict'),('profiles','guardian_id','guardians','restrict')) v(t, c, r, d) loop
     execute format('alter table public.%I drop constraint if exists %I', f.t, f.t || '_' || f.c || '_fkey');
     if not exists (select 1 from pg_constraint where conrelid = format('public.%I', f.t)::regclass and conname = f.t || '_' || f.c || '_school_fkey') then
       execute format('alter table public.%I add constraint %I foreign key (school_id, %I) references public.%I (school_id, id) on delete %s', f.t, f.t || '_' || f.c || '_school_fkey', f.c, f.r, f.d);
@@ -284,7 +453,7 @@ begin
     execute format('drop index if exists public.%I', f.t || '_' || f.c || '_idx');
     execute format('create index if not exists %I on public.%I (%I, school_id)', f.t || '_' || f.c || '_sidx', f.t, f.c);
   end loop;
-  for f in select * from (values ('sessions','name',true),('classes','name',true),('departments','name',true),('designations','name',true),('subjects','name',true),('periods','name',true),('exam_types','name',true),('grades','name',true),('fee_heads','name',true),('expense_heads','name',true),('leave_types','name',true),('staff','emp_code',true),('staff','mobile',false),('vehicles','number',true),('routes','name',true),('students','adm_no',true),('students','board_reg_no',true),('students','pen',false),('students','apaar',false),('rooms','name',true),('items','name',true),('payments','receipt_no',true),('certificates','number',true)) v(t, c, low) loop
+  for f in select * from (values ('sessions','name',true),('classes','name',true),('departments','name',true),('designations','name',true),('subjects','name',true),('periods','name',true),('exam_types','name',true),('grades','name',true),('fee_heads','name',true),('expense_heads','name',true),('leave_types','name',true),('staff','emp_code',true),('staff','mobile',false),('vehicles','number',true),('routes','name',true),('students','adm_no',true),('students','board_reg_no',true),('students','pen',false),('students','apaar',false),('rooms','name',true),('items','name',true),('files','path',true),('payments','receipt_no',true),('refunds','receipt_no',true),('visitors','pass_no',true),('certificates','number',true)) v(t, c, low) loop
     execute format('drop index if exists public.%I', f.t || '_' || f.c || '_key');
     execute format('create unique index if not exists %I on public.%I (school_id, %s)', f.t || '_' || f.c || '_school_key', f.t,
       case when f.low then format('lower(%I)', f.c) else format('%I', f.c) end);
@@ -312,6 +481,14 @@ begin
   alter table public.remarks drop constraint if exists remarks_student_id_key;
   if not exists (select 1 from pg_constraint where conrelid = 'public.remarks'::regclass and conname = 'remarks_student_id_session_id_key') then
     alter table public.remarks add constraint remarks_student_id_session_id_key unique nulls not distinct ("student_id", "session_id");
+  end if;
+  alter table public.hpc drop constraint if exists hpc_student_id_area_key;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.hpc'::regclass and conname = 'hpc_student_id_session_id_area_key') then
+    alter table public.hpc add constraint hpc_student_id_session_id_area_key unique nulls not distinct ("student_id", "session_id", "area");
+  end if;
+  alter table public.hpc_home drop constraint if exists hpc_home_student_id_area_key;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.hpc_home'::regclass and conname = 'hpc_home_student_id_session_id_area_key') then
+    alter table public.hpc_home add constraint hpc_home_student_id_session_id_area_key unique nulls not distinct ("student_id", "session_id", "area");
   end if;
 end $many$;
 
@@ -343,6 +520,13 @@ create trigger erp_fill before insert or update on public."concessions" for each
 drop policy if exists "add" on public."school";
 create policy "add" on public."school" for insert to authenticated
   with check ((select app.my_role()) = 'super_admin');
+-- how many points each house has, day by day, without saying whose they are
+create or replace view public."house_scores" as
+  select s.school_id || ':' || coalesce(s.house, k.house) || ':' || s.date as id, s.school_id, coalesce(s.house, k.house) as house, s.date, sum(s.points)::int as points
+  from public.stars s left join public.students k on k.id = s.student_id
+  where s.active and coalesce(s.house, k.house) is not null and (select app.my_role()) is not null and ((select app.is_owner()) or s.school_id = (select app.my_school()))
+  group by 2, 3, 4;
+
 -- names of teachers for parents and children, without their private details
 create or replace view public."staff_names" as
   select id, name, kind, designation_id, active, created_at, school_id from public.staff

@@ -18,15 +18,15 @@
       'birth_place', 'mother_tongue', 'nationality', 'height_cm', 'weight_kg', 'health_alert', 'medical_history', 'prev_school', 'prev_class', 'prev_tc_no', 'prev_tc_date',
       'rte', 'bpl', 'cwsn', 'aadhaar4', 'pen', 'apaar', 'board_reg_no', 'board_roll_no', 'join_date'],
     guardians: ['name', 'relation', 'kinship', 'mobile', 'mobile2', 'email', 'qualification', 'occupation', 'job_title', 'income', 'office_address', 'office_phone', 'address', 'aadhaar4'],
-    staff: ['emp_code', 'name', 'kind', 'mobile', 'designation_id', 'gender', 'dob', 'join_date', 'email', 'qualification', 'salary', 'address', 'aadhaar4'],
-    subjects: ['name', 'max_marks'],
+    staff: ['emp_code', 'name', 'kind', 'mobile', 'designation_id', 'gender', 'dob', 'join_date', 'emergency_name', 'emergency_mobile', 'email', 'qualification', 'salary', 'address', 'aadhaar4'],
+    subjects: ['name', 'grade_only'],
     books: ['title', 'author', 'copies', 'isbn', 'shelf'],
     items: ['name', 'unit', 'qty', 'min_qty'],
-    vehicles: ['number', 'kind', 'capacity', 'driver', 'driver_mobile'],
+    vehicles: ['number', 'kind', 'capacity', 'driver', 'driver_mobile', 'helper', 'helper_mobile'],
     routes: ['name', 'vehicle_id', 'fee', 'stops'],
     rooms: ['name', 'kind', 'capacity'],
     events: ['title', 'date', 'end_date', 'kind', 'details'],
-    exam_schedule: ['exam_type_id', 'class_id', 'subject_id', 'date', 'time'],
+    exam_schedule: ['exam_type_id', 'class_id', 'subject_id', 'date', 'time', 'out_of'],
     fee_structure: ['class_id', 'fee_head_id', 'amount'],
     expenses: ['date', 'expense_head_id', 'amount', 'paid_to', 'mode', 'note'],
     concessions: ['student_id', 'amount', 'reason'],
@@ -390,7 +390,7 @@
 
   /* ---------- checking every line ---------- */
   /* keep: line numbers that stay in the list even when every box on them has been emptied */
-  function analyse(entity, rows, keep) {
+  function analyse(entity, rows, keep, keepAdm) {
     const def = S.E[entity];
     const cols = columns(entity);
     const header = findHeader(rows, cols);
@@ -424,6 +424,9 @@
     /* numbers typed into a student file are not taken over: said above the list */
     const numberWords = new Set(['adm_no', 'roll_no', ...everyLang('admNo'), ...everyLang('rollNo'), ...ALSO.adm_no, ...ALSO.roll_no].map(norm));
     const unused = entity === 'students' && rows[header.i].some(x => numberWords.has(norm(x)));
+    /* a school with its own admission register keeps those numbers when asked to */
+    const admWords = new Set(['adm_no', ...everyLang('admNo'), ...ALSO.adm_no].map(norm));
+    const admAt = entity === 'students' ? rows[header.i].findIndex(x => admWords.has(norm(x))) : -1;
 
     const out = data.map(({ line, cells }) => {
       const raw = key => (has(key) ? cells[header.at[key]] || '' : '');
@@ -477,9 +480,13 @@
         const message = check(f, values[f.n], values);
         if (message) bad(col, message);
       }
+      if (keepAdm && admAt >= 0) {
+        const v = String(cells[admAt] || '').trim();
+        if (v) values.adm_no = v;
+      }
       for (const key of ['adm_no', 'emp_code']) {
         const f = def.fields.find(x => x.n === key);
-        if (f && values[key]) { const message = check(f, values[key], values); if (message) bad(colOf(key), message); }
+        if (f && values[key]) { const message = check(f, values[key], values); if (message) bad(key === 'adm_no' ? { key, label: fieldLabel(f) } : colOf(key), message); }
       }
 
       /* a student's parents are found by mobile number, or added with the student */
@@ -544,8 +551,9 @@
      in the section, in the order of the names. Staff IDs left empty are given out the same way. */
   function number(entity, good) {
     if (entity === 'students') {
-      let top = Number(g.Calc.nextAdm(DB.all('students'))) - 1;
-      for (const r of good) r.values.adm_no = String(++top);
+      /* numbers kept from the file stay; the others go after the highest of all */
+      let top = Number(g.Calc.nextAdm(DB.all('students').concat(good.filter(r => r.values.adm_no).map(r => ({ adm_no: r.values.adm_no }))))) - 1;
+      for (const r of good) if (!r.values.adm_no) r.values.adm_no = String(++top);
       const roll = new Map();
       for (const r of good.slice().sort((a, b) => String(a.values.name).localeCompare(String(b.values.name)))) {
         const at = r.values.section_id;
@@ -560,6 +568,8 @@
     }
   }
 
+  /* a file shows its own progress: the school bus stays away */
+  const quietly = work => (DB.remote && DB.remote.hush ? DB.remote.hush(work) : work());
   async function saveAll(plan, progress) {
     const entity = plan.entity, def = S.E[entity];
     const good = plan.rows.filter(r => r.status === 'ok');
@@ -735,10 +745,12 @@
     }
 
     let table = null; /* the file's lines; a correction is written into them */
+    let keepAdm = false; /* keep the admission numbers written in the file */
     async function read(file) {
       clear(box).append(busy(t('bulkReading')));
       try {
         table = await readTable(file);
+        keepAdm = false;
         const plan = analyse(entity, table);
         beep(plan.rows.some(r => r.status === 'bad') ? 'err' : 'pop');
         preview(plan);
@@ -747,7 +759,7 @@
 
     /* what will happen, line by line. A wrong line says what to change and has its boxes right there. */
     function preview(first, error) {
-      let plan = first, limit = SHOWN, timer = 0;
+      let plan = first, limit = SHOWN, timer = 0, allGood = false;
       const cards = new Map(); /* line number -> the card of that line */
       const statsBox = h('div', { class: 'stats' });
       const nothing = h('p', { class: 'note warn' }, t('bulkNothing'));
@@ -766,7 +778,7 @@
       function recheck() {
         clearTimeout(timer); timer = 0;
         if (!box.contains(list)) return;
-        plan = analyse(entity, table, new Set(cards.keys()));
+        plan = analyse(entity, table, new Set(cards.keys()), keepAdm);
         update();
       }
       const later = ms => { clearTimeout(timer); timer = setTimeout(recheck, ms); };
@@ -903,8 +915,8 @@
         goodBox.hidden = !good.length;
         if (good.length) goodBox.append(h('table', { class: 'sheet-table' },
           h('thead', null, h('tr', null, show.map(c => h('th', null, c.label)))),
-          h('tbody', null, good.slice(0, 5).map(r => h('tr', null, show.map(c => h('td', null, cell(r, c))))),
-            good.length > 5 ? h('tr', null, h('td', { colSpan: show.length }, t('bulkMore', { n: good.length - 5 }))) : null)));
+          h('tbody', null, (allGood ? good : good.slice(0, 5)).map(r => h('tr', null, show.map(c => h('td', null, cell(r, c))))),
+            !allGood && good.length > 5 ? h('tr', null, h('td', { colSpan: show.length }, btn('🔽', t('bulkMore', { n: good.length - 5 }), () => { beep('click'); allGood = true; goodTable(good); }, 'soft', { id: 'moreGood' }))) : null)));
       }
 
       function update() {
@@ -937,7 +949,9 @@
 
       clear(box).append(...[
         error ? h('p', { class: 'note warn', role: 'alert' }, '⚠️ ' + error) : null,
-        plan.unused ? h('p', { class: 'note warn' }, '🔢 ' + t('bulkNumbersNotUsed')) : null,
+        plan.unused ? h('label', { class: 'note warn keepadm' }, h('input', { type: 'checkbox', id: 'keepAdm', checked: keepAdm, onchange: e => { keepAdm = e.target.checked; preview(analyse(entity, table, null, keepAdm)); } }),
+          h('span', null, '🔢 ' + t('keepAdmNumbers'))) : null,
+        plan.unused && !keepAdm ? h('p', { class: 'note' }, '🔢 ' + t('bulkNumbersNotUsed')) : null,
         entity === 'students' ? h('p', { class: 'note' }, '🔢 ' + t('bulkAutoNumbers')) : null,
         statsBox, nothing, parents, oddAges, hint, list, more, goodBox, leftOut, saveBar,
         h('div', { class: 'actions' }, btn('↩️', t('bulkOther'), () => { beep('click'); clearTimeout(timer); start(); }, 'soft'), problemsBtn)
@@ -954,11 +968,11 @@
       try {
         /* someone may have added records on another device meanwhile: check once more */
         if (DB.remote) { await DB.remote.reloadTable(entity); if (entity === 'students') await DB.remote.reloadTable('guardians'); }
-        const fresh = analyse(entity, table);
+        const fresh = analyse(entity, table, null, keepAdm);
         if (fresh.rows.filter(r => r.status === 'ok').length !== total) { saving = false; return preview(fresh); }
         const before = DB.all(entity).length;
         try {
-          await saveAll(fresh, n => { note.lastChild.textContent = t('bulkSaving', { n, total }); });
+          await quietly(() => saveAll(fresh, n => { note.lastChild.textContent = t('bulkSaving', { n, total }); }));
         } catch (e) {
           if (DB.remote) await DB.remote.reloadTable(entity).catch(() => {});
           added = Math.max(0, DB.all(entity).length - before);
@@ -973,7 +987,7 @@
         beep('err');
         const why = added ? t('bulkPartly', { n: added, total, why: message(e) }) : message(e);
         /* back to the list, with the corrections still in it; saved lines now show as already there */
-        try { preview(analyse(entity, table), why); } catch (again) { start(why); }
+        try { preview(analyse(entity, table, null, keepAdm), why); } catch (again) { start(why); }
       }
     }
     start();
@@ -981,14 +995,21 @@
   }
 
   /* ---------- many photos, named by admission number or staff ID ---------- */
+  /* people are matched by admission number or staff ID; books by ISBN, or by their title */
+  const matchCode = entity => (entity === 'staff' ? 'emp_code' : entity === 'books' ? 'isbn' : 'adm_no');
   function matchPhotos(entity, files) {
-    const code = entity === 'staff' ? 'emp_code' : 'adm_no';
+    const code = matchCode(entity);
     const by = new Map();
-    for (const r of DB.all(entity)) { const k = norm(r[code]); if (k) by.set(k, by.has(k) ? null : r); }
+    const add = (k, r) => { if (k) by.set(k, by.has(k) && by.get(k) !== r ? null : r); };
+    for (const r of DB.all(entity)) {
+      add(norm(r[code]), r);
+      if (entity === 'books') { add(norm(String(r[code] || '').replace(/-/g, '')), r); add(norm(r.title), r); }
+    }
     const found = new Map(), lost = [], twice = [];
     for (const file of files) {
       const stem = file.name.replace(/\.[^.]+$/, '');
-      const rec = by.get(norm(stem)) || by.get(norm(stem.split(/[\s_(.,]+|\s-\s|-(?=[A-Za-z]{2})/)[0]));
+      const rec = by.get(norm(stem)) || (entity === 'books' ? by.get(norm(stem.replace(/[_-]+/g, ' '))) || by.get(norm(stem.replace(/-/g, '')))
+        : by.get(norm(stem.split(/[\s_(.,]+|\s-\s|-(?=[A-Za-z]{2})/)[0])));
       if (!rec) lost.push(file);
       else if (found.has(rec.id)) twice.push({ file, rec });
       else found.set(rec.id, { rec, file, code: rec[code] });
@@ -996,17 +1017,20 @@
     return { found: [...found.values()], lost, twice };
   }
 
-  const shrinkPhoto = async file => g.Photo.canvasFrom(await g.Photo.readFile(file), 440).toDataURL('image/jpeg', 0.8);
+  const shrinkPhoto = async (file, side) => g.Photo.canvasFrom(await g.Photo.readFile(file), side || 440).toDataURL('image/jpeg', 0.8);
 
   function photos(entity, after) {
     const def = S.E[entity];
-    const code = entity === 'staff' ? 'emp_code' : 'adm_no';
+    const code = matchCode(entity);
+    /* a person's photo, or a book's cover */
+    const shot = entity === 'books' ? 'cover' : 'photo';
+    const nameOf = r => (entity === 'books' ? r.title : r.name);
     const box = h('div', { class: 'stack bulk' });
     let saving = false, done = 0, shut = false, finderNo = 0;
     const m = modal({ icon: '📸', title: t('bulkPhotos') + ': ' + t(def.label), wide: true, body: box, actions: [{ icon: '✖️', label: t('close'), id: 'photosClose', run: () => !saving }], onClose: () => { shut = true; if (done && after) after(); } });
     const start = error => clear(box).append(...[
       error ? h('p', { class: 'note warn', role: 'alert' }, '⚠️ ' + error) : null,
-      h('p', null, t(entity === 'staff' ? 'bulkPhotosStaffHelp' : 'bulkPhotosHelp')),
+      h('p', null, t(entity === 'staff' ? 'bulkPhotosStaffHelp' : entity === 'books' ? 'bulkCoversHelp' : 'bulkPhotosHelp')),
       chooser('photoFiles', t('bulkPick'), 'image/png,image/jpeg,image/webp,image/gif', true, read)
     ].filter(Boolean));
 
@@ -1019,7 +1043,7 @@
       for (let i = 0; i < all.length; i++) {
         const x = all[i];
         note.lastChild.textContent = t('bulkReadingN', { n: i + 1, total: all.length });
-        try { x.data = await shrinkPhoto(x.file); (x.rec ? ready : loose).push(x); }
+        try { x.data = await shrinkPhoto(x.file, entity === 'books' ? 320 : 440); (x.rec ? ready : loose).push(x); }
         catch (e) { broken.push(x.file.name); }
       }
       preview(ready, loose, broken);
@@ -1029,24 +1053,26 @@
     function preview(ready, loose, broken) {
       beep(loose.length || broken.length ? 'err' : 'pop');
       const chosen = new Map(ready.map(x => [x.rec.id, x]));
-      const statsBox = h('div', { class: 'stats' }), thumbs = h('div', { class: 'thumbs' }), moreCount = h('p', { class: 'count' });
+      let allThumbs = false;
+      const statsBox = h('div', { class: 'stats' }), thumbs = h('div', { class: 'thumbs' }), moreCount = h('div', { class: 'actions' });
       const list = h('ul', { class: 'fixlist' }), more = h('div', { class: 'actions' });
       const hint = h('p', { class: 'note' }, '✏️ ' + t(entity === 'staff' ? 'bulkWhoStaff' : 'bulkWhoStudent'));
       const saveBtn = btn('💾', t('save'), () => save([...chosen.values()]), 'primary big', { id: 'photosSave' });
       const saveBar = h('div', { class: 'actions fixbar' }, saveBtn);
       const cardOf = new Map(); /* photo -> its card */
       let shown = 0;
-      const label = r => r[code] + ' · ' + r.name + (entity === 'students' && r.section_id ? ' (' + title('sections', DB.get('sections', r.section_id)) + ')' : '');
-      const everyone = DB.live(entity).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      const label = r => (r[code] ? r[code] + ' · ' : '') + nameOf(r) + (entity === 'students' && r.section_id ? ' (' + title('sections', DB.get('sections', r.section_id)) + ')' : '');
+      const everyone = DB.live(entity).slice().sort((a, b) => String(nameOf(a)).localeCompare(String(nameOf(b))));
 
       function update() {
         const waiting = loose.filter(x => !x.rec).length;
         clear(statsBox).append(stat('✅', chosen.size, t('bulkReady'), 'ok'), stat('❓', waiting, t('bulkNoMatchShort'), waiting ? 'warn' : ''), stat('⚠️', broken.length, t('bulkBad'), broken.length ? 'warn' : ''));
         const picked = [...chosen.values()];
-        clear(thumbs).append(...picked.slice(0, 60).map(x => h('figure', null, h('img', { src: x.data, alt: '' }), h('figcaption', null, h('b', null, x.code), ' ', x.rec.name, x.rec.photo ? h('small', null, t('bulkReplaces')) : null))));
+        clear(thumbs).append(...(allThumbs ? picked : picked.slice(0, 60)).map(x => h('figure', null, h('img', { src: x.data, alt: '' }), h('figcaption', null, h('b', null, x.code), ' ', nameOf(x.rec), x.rec[shot] ? h('small', null, t('bulkReplaces')) : null))));
         thumbs.hidden = !picked.length;
-        moreCount.textContent = picked.length > 60 ? t('bulkMore', { n: picked.length - 60 }) : '';
-        moreCount.hidden = picked.length <= 60;
+        clear(moreCount);
+        if (!allThumbs && picked.length > 60) moreCount.append(btn('🔽', t('bulkMore', { n: picked.length - 60 }), () => { beep('click'); allThumbs = true; update(); }, 'soft'));
+        moreCount.hidden = !moreCount.childNodes.length;
         saveBtn.lastChild.textContent = t('bulkPhotoSave', { n: chosen.size });
         saveBar.hidden = !chosen.size;
         hint.hidden = !waiting;
@@ -1081,13 +1107,13 @@
         }
         /* a name in the file name ("Aarav Sharma.jpg") is a good first search, when somebody is called that */
         const words = x.file.name.replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{M} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
-        const known = words.length > 2 && everyone.some(r => norm(r.name).includes(norm(words)));
+        const known = words.length > 2 && everyone.some(r => norm(nameOf(r)).includes(norm(words)));
         const id = 'who' + (++finderNo);
         const input = h('input', { id, type: 'search', placeholder: ' ', autocomplete: 'off', value: known ? words : '' });
         const found = h('div', { class: 'finds' });
         const search = () => {
           const q = norm(input.value);
-          const hits = q ? everyone.filter(r => norm(r.name).includes(q) || norm(r[code]).startsWith(q)).slice(0, 6) : [];
+          const hits = q ? everyone.filter(r => norm(nameOf(r)).includes(q) || norm(r[code]).startsWith(q)).slice(0, 6) : [];
           clear(found).append(...hits.map(r => btn('👤', label(r), () => { beep('pop'); assign(x, r); }, 'link small')));
         };
         input.addEventListener('input', search);
@@ -1112,7 +1138,8 @@
 
       clear(box).append(...[
         statsBox,
-        broken.length ? h('div', { class: 'note warn' }, h('b', null, t('bulkBroken')), h('p', null, broken.slice(0, 30).join(', ') + (broken.length > 30 ? ' ' + t('bulkMore', { n: broken.length - 30 }) : ''))) : null,
+        broken.length ? h('div', { class: 'note warn' }, h('b', null, t('bulkBroken')), h('p', null, broken.slice(0, 30).join(', ')),
+          broken.length > 30 ? btn('🔽', t('bulkMore', { n: broken.length - 30 }), e => { e.currentTarget.previousSibling.textContent = broken.join(', '); e.currentTarget.remove(); }, 'soft') : null) : null,
         hint, list, more, thumbs, moreCount, saveBar,
         h('div', { class: 'actions' }, btn('↩️', t('bulkOther'), () => { beep('click'); start(); }, 'soft'))
       ].filter(Boolean));
@@ -1125,12 +1152,12 @@
       const note = busy(t('bulkSaving', { n: 0, total: ready.length }));
       clear(box).append(note);
       try {
-        await DB.batch(async () => {
+        await quietly(() => DB.batch(async () => {
           for (const x of ready) {
-            await DB.update(entity, x.rec.id, { photo: x.data }, { quiet: true });
+            await DB.update(entity, x.rec.id, { [shot]: x.data }, { quiet: true });
             note.lastChild.textContent = t('bulkSaving', { n: ++done, total: ready.length });
           }
-        });
+        }));
         DB.log('update', entity, '');
         saving = false;
         if (shut) { if (after) after(); } else m.close();
@@ -1191,7 +1218,7 @@
         const head = h('div', { class: 'fixhead' }, ...cardHead('⚠️', p.line, p.who), chip(t(p.s ? 'marks' : 'student'), 'warn'));
         const body = h('div', { class: 'fixbody' });
         const li = h('li', { class: 'fixcard bad', 'data-line': p.line }, head, body);
-        const pick = p.s ? null : h('select', { id: id + 's' }, h('option', { value: '' }, ''), o.students.map(s => h('option', { value: s.id }, s.adm_no + ' · ' + s.name)));
+        const pick = p.s ? null : h('select', { id: id + 's' }, h('option', { value: '' }, t('choose')), o.students.map(s => h('option', { value: s.id }, s.adm_no + ' · ' + s.name)));
         const score = h('input', { id: id + 'm', type: 'text', inputMode: 'decimal', placeholder: ' ', autocomplete: 'off', maxLength: 7, value: p.text });
         const err = h('small', { class: 'err', id: id + 'e', 'aria-live': 'polite' });
         const ok = btn('✔️', t('ok'), () => apply(), 'primary small');

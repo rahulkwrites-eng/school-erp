@@ -355,7 +355,7 @@
       const fields = [
         many ? { n: 'code', type: 'code', l: 'schoolCode', r: 1, max: 12 } : null,
         { n: 'name', type: 'name', r: 1 },
-        { n: 'role', type: 'select', l: 'iAm', opts: ['parent', 'student', 'teacher', 'staff'], r: 1 },
+        { n: 'role', type: 'select', l: 'iAm', opts: ['parent', 'student', 'alumni', 'teacher', 'staff'], r: 1 },
         { n: 'mobile', type: 'mobile', r: 1 },
         live ? { n: 'email', type: 'email', r: 1 } : { n: 'email', type: 'email' },
         live ? null : { n: 'username', type: 'username', r: 1 },
@@ -369,6 +369,8 @@
       f.onenter = () => submit();
       async function submit() {
         const v = f.values();
+        /* an old student asks as a student: the office links the login to the alumni record */
+        if (v.role === 'alumni') v.role = 'student';
         if (!f.captcha.check()) { f.captcha.draw(); f.refresh(); f.setError('captcha', t('errCaptcha')); beep('err'); return; }
         go.disabled = true;
         let ready = false;

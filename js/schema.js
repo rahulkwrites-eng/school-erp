@@ -15,6 +15,7 @@
   const OPT = {
     board: ['CBSE', 'ICSE', 'NIOS', 'IB', 'Cambridge', 'State', 'other'],
     gender: ['male', 'female', 'other'],
+    cardStyle: ['card_both', 'card_percent', 'card_grade', 'card_holistic'],
     relation: ['father', 'mother', 'guardian'],
     livesWith: ['both', 'mother', 'father', 'guardian'],
     staffKind: ['teacher', 'office', 'support'],
@@ -24,19 +25,47 @@
     religion: ['hindu', 'muslim', 'christian', 'sikh', 'buddhist', 'jain', 'parsi', 'other'],
     cwsn: ['visual', 'hearing', 'speech', 'locomotor', 'intellectual', 'learning', 'multiple', 'other'],
     day: ['1', '2', '3', '4', '5', '6'],
+    dutyDay: ['all', '1', '2', '3', '4', '5', '6'],
     att: ['P', 'A', 'L', 'H'],
     freq: ['monthly', 'quarterly', 'yearly', 'once'],
+    feeFor: ['everyone', 'chosen'],
+    admFor: ['anyadm', 'newadm', 'oldadm'],
+    concCategory: ['sibling', 'staffchild', 'merit', 'need', 'girl', 'rte', 'sports', 'other'],
+    concPer: ['year', 'each'],
+    appoint: ['permanent', 'probation', 'contract', 'parttime', 'guest'],
+    tet: ['none', 'ctet', 'statetet', 'ctetboth'],
+    verify: ['pending', 'done'],
+    pickRel: ['father', 'mother', 'guardian', 'grandparent', 'relative', 'driver', 'other'],
+    cardState: ['active', 'pending', 'blocked'],
+    payState: ['confirmed', 'pending', 'rejected'],
     mode: ['cash', 'upi', 'bank', 'cheque'],
     person: ['staff', 'student'],
     decision: ['pending', 'approved', 'rejected'],
-    requestKind: ['student', 'parent', 'newparent', 'document', 'removedoc'],
+    house: ['h1', 'h2', 'h3', 'h4'],
+    yesNo: ['yes', 'no'],
+    trip: ['go', 'back'],
+    requestKind: ['student', 'parent', 'newparent', 'document', 'removedoc', 'selfstaff'],
     claim: ['pending', 'received', 'rejected'],
-    eventKind: ['holiday', 'event', 'exam', 'ptm'],
+    eventKind: ['holiday', 'event', 'exam', 'ptm', 'working'],
+    eventFor: ['all', 'students', 'parents', 'teachers', 'staff', 'classes'],
+    nthSat: ['1', '2', '3', '4', '5'],
+    /* how a library book came back */
+    bookBack: ['good', 'slight', 'heavy', 'useless', 'lost', 'other'],
+    lossKind: ['useless', 'lost'],
+    /* the hostel: a pass to go out, how the parent said yes, the night roll call and the mess week */
+    gateState: ['asked', 'approved', 'rejected', 'cancelled'],
+    parentHow: ['app', 'phone', 'person'],
+    nightAtt: ['P', 'A', 'L'],
+    meal: ['breakfast', 'lunch', 'snacks', 'dinner'],
+    weekDay: ['1', '2', '3', '4', '5', '6', '7'],
     audience: ['all', 'parents', 'students', 'teachers', 'staff'],
     ticket: ['open', 'progress', 'closed'],
     source: ['walkin', 'phone', 'online', 'reference'],
     lead: ['new', 'followup', 'admitted', 'closed'],
-    certKind: ['tc', 'bonafide', 'character'],
+    certKind: ['bonafide', 'dob', 'character', 'tc', 'feepaid', 'attendance', 'nodues', 'medium', 'merit', 'participation', 'other', 'experience', 'relieving', 'salary', 'service', 'noc', 'appointment', 'appreciation'],
+    certState: ['requested', 'issued', 'rejected'],
+    fileArea: ['ebook', 'homework', 'answer', 'notice', 'leave', 'complaint', 'gallery'],
+    medium: ['english', 'hindi', 'both', 'regional'],
     vehicle: ['bus', 'van', 'auto'],
     conduct: ['excellent', 'good', 'fair'],
     hostel: ['boys', 'girls'],
@@ -60,8 +89,17 @@
       F('logo', 'image'),
       F('photo', 'image', { l: 'schoolPhoto' }),
       F('board', 'select', { opts: OPT.board }),
+      F('medium', 'select', { l: 'medium', opts: OPT.medium }),
       /* which state board, or which other one */
       F('board_name', 'text', { l: 'boardName', max: 60, showIf: ['board', v => v === 'State' || v === 'other'] }),
+      /* left empty: the board's usual pass mark */
+      F('pass_pct', 'int', { l: 'passPct', min: 0, max: 100 }),
+      /* who answers a family's questions about their details */
+      F('privacy_contact', 'text', { l: 'privacyContact', max: 80 }),
+      /* the online admission form, turned on and off from the enquiries page */
+      F('apply_open', 'bool', { l: 'applyTitle', hidden: 1 }),
+      /* the holistic card's three levels in the school's own words, comma separated; empty: NCERT's */
+      F('hpc_levels', 'text', { l: 'hpcLevels', max: 80 }),
       F('udise', 'udise'),
       F('affiliation', 'code', { l: 'affiliation' }),
       F('principal', 'name'),
@@ -72,8 +110,38 @@
       F('whatsapp', 'mobile', { l: 'whatsappNo' }),
       F('fee_due_day', 'int', { l: 'feeDueDay', min: 1, max: 28 }),
       F('late_fee', 'money', { l: 'lateFee', min: 0, max: 10000 }),
+      F('house_names', 'text', { l: 'houses', max: 80, hidden: 1 }),
       F('late_fee_from', 'month', { hidden: 1 }),
-      F('upi_id', 'upi', { l: 'upiId', max: 50 })
+      F('upi_id', 'upi', { l: 'upiId', max: 50 }),
+      F('gstin', 'code', { l: 'gstin', max: 15 }),
+      /* all concessions of one child together can take off at most this much of the school fees */
+      /* which Saturdays of a month are off, for children and for staff, and which are half days */
+      F('sat_off', 'multi', { opts: OPT.nthSat, l: 'satOff' }),
+      F('sat_half', 'multi', { opts: OPT.nthSat, l: 'satHalf' }),
+      F('staff_sat_off', 'multi', { opts: OPT.nthSat, l: 'staffSatOff' }),
+      F('concession_cap', 'int', { l: 'concCap', min: 1, max: 100, d: 50 }),
+      /* who looks after each hostel; set from the hostel rooms page */
+      /* the library's rules; changed from the library page */
+      F('lib_late_day', 'money', { hidden: 1, l: 'lateDayRate', min: 0, max: 1000, d: 1 }),
+      F('lib_slight_pct', 'int', { hidden: 1, l: 'slightPct', min: 0, max: 100, d: 25 }),
+      F('lib_heavy_pct', 'int', { hidden: 1, l: 'heavyPct', min: 0, max: 100, d: 50 }),
+      F('lib_lost_pct', 'int', { hidden: 1, l: 'lostPct', min: 0, max: 300, d: 100 }),
+      F('lib_max_books', 'int', { hidden: 1, l: 'maxBooks', min: 1, max: 20, d: 2 }),
+      /* mess meal times, as 07:30-08:30; changed from the hostel page */
+      F('mess_breakfast', 'text', { hidden: 1, l: 'o_breakfast', max: 11 }),
+      F('mess_lunch', 'text', { hidden: 1, l: 'o_lunch', max: 11 }),
+      F('mess_snacks', 'text', { hidden: 1, l: 'o_snacks', max: 11 }),
+      F('mess_dinner', 'text', { hidden: 1, l: 'o_dinner', max: 11 }),
+      F('warden_boys', 'text', { hidden: 1, l: 'wardenBoys', max: 60 }),
+      F('warden_girls', 'text', { hidden: 1, l: 'wardenGirls', max: 60 }),
+      /* salary rules (PF, ESI); changed from the salary page */
+      F('pf_rate', 'num', { hidden: 1, min: 0, max: 30, d: 12 }),
+      F('pf_er_rate', 'num', { hidden: 1, min: 0, max: 30, d: 12 }),
+      F('pf_admin_rate', 'num', { hidden: 1, min: 0, max: 10, d: 1 }),
+      F('pf_limit', 'money', { hidden: 1, d: 25000 }),
+      F('esi_rate', 'num', { hidden: 1, min: 0, max: 10, d: 0.75 }),
+      F('esi_er_rate', 'num', { hidden: 1, min: 0, max: 10, d: 3.25 }),
+      F('esi_limit', 'money', { hidden: 1, d: 21000 })
     ],
     title: ['name']
   });
@@ -93,7 +161,9 @@
     icon: '🎒', group: 'masters', label: 'classes', one: 'class', acl: MASTER,
     fields: [
       F('name', 'code', { l: 'class', r: 1, u: 1, max: 10 }),
-      F('order_no', 'int', { l: 'order', r: 1, min: 0, max: 99 })
+      F('order_no', 'int', { l: 'order', r: 1, min: 0, max: 99 }),
+      /* what the report card of this class shows */
+      F('card_style', 'select', { l: 'cardStyle', opts: OPT.cardStyle })
     ],
     title: ['name'], sort: 'order_no'
   });
@@ -115,9 +185,27 @@
     icon: '📚', group: 'masters', label: 'subjects', one: 'subject', acl: MASTER,
     fields: [
       F('name', 'text', { l: 'subject', r: 1, u: 1, max: 40 }),
-      F('max_marks', 'int', { r: 1, min: 1, max: 1000, d: 100 })
+      /* the classes that study it; none ticked means every class */
+      F('classes', 'multi', { ref: 'classes', l: 'classes', order: c => Number(c.order_no) || 0 }),
+      /* graded only (like art or games): no numbers, not in totals */
+      F('grade_only', 'bool', { l: 'gradeOnly' }),
+      F('max_marks', 'int', { r: 1, min: 1, max: 1000, d: 100, hidden: 1 })
     ],
     title: ['name']
+  });
+
+  /* what is different about a subject in one class: its pass mark, whether a child chooses it, practical marks */
+  def('class_subjects', {
+    icon: '📗', group: 'system', label: 'subjects', one: 'subject', acl: MASTER,
+    uniq: [['class_id', 'subject_id']],
+    fields: [
+      F('class_id', 'ref', { ref: 'classes', r: 1, weak: 1 }),
+      F('subject_id', 'ref', { ref: 'subjects', r: 1, weak: 1 }),
+      F('pass_pct', 'int', { l: 'passPct', min: 0, max: 100 }),
+      F('optional', 'bool', { l: 'optionalSubject' }),
+      F('practical_max', 'int', { l: 'practicalMax', min: 0, max: 200 })
+    ],
+    title: ['class_id', 'subject_id']
   });
 
   def('departments', {
@@ -143,17 +231,51 @@
       F('name', 'name', { r: 1 }),
       F('kind', 'select', { l: 'type', opts: OPT.staffKind, r: 1 }),
       F('mobile', 'mobile', { r: 1, u: 1 }),
-      F('designation_id', 'ref', { ref: 'designations' }),
-      F('gender', 'select', { opts: OPT.gender }),
-      F('dob', 'date', { past: 1, age: [18, 80] }),
-      F('join_date', 'date'),
-      F('email', 'email'),
-      F('qualification', 'text', { max: 60, words: 1 }),
-      F('salary', 'money', { l: 'salary', pii: 1 }),
-      F('address', 'area', { pii: 1 }),
-      F('aadhaar4', 'aadhaar4', { pii: 1 }),
-      F('pan', 'pan', { l: 'pan', pii: 1 }),
-      F('photo', 'image')
+      /* the department first, then only its designations */
+      F('designation_id', 'ref', { ref: 'designations', within: 'department' }),
+      F('gender', 'select', { opts: OPT.gender, r: 1, soft: 1 }),
+      F('dob', 'date', { r: 1, soft: 1, past: 1, age: [18, 80] }),
+      F('join_date', 'date', { r: 1, soft: 1 }),
+      F('emergency_name', 'name', { r: 1, soft: 1, l: 'emergencyName' }),
+      F('emergency_mobile', 'mobile', { r: 1, soft: 1, l: 'emergencyMobile' }),
+      F('emergency_relation', 'text', { l: 'emergencyRelation', max: 30, part: 'moreDetails' }),
+      F('father_name', 'name', { l: 'fatherSpouse', part: 'moreDetails' }),
+      F('blood', 'select', { opts: OPT.blood, part: 'moreDetails' }),
+      F('appoint_type', 'select', { l: 'appointType', opts: OPT.appoint, part: 'moreDetails' }),
+      F('email', 'email', { part: 'moreDetails' }),
+      F('category', 'select', { opts: OPT.category, pii: 1, part: 'moreDetails' }),
+      F('disability', 'select', { l: 'cwsn', opts: OPT.cwsn, pii: 1, part: 'moreDetails' }),
+      F('qualification', 'text', { max: 60, words: 1, part: 'workPart' }),
+      F('pro_qualification', 'text', { l: 'proQualification', max: 60, part: 'workPart' }),
+      F('tet', 'select', { opts: OPT.tet, part: 'workPart' }),
+      F('teach_subjects', 'multi', { ref: 'subjects', l: 'teachSubjects', part: 'workPart', showIf: ['kind', ['teacher']] }),
+      F('experience', 'int', { l: 'experienceYears', min: 0, max: 60, part: 'workPart' }),
+      F('training', 'text', { max: 100, part: 'workPart' }),
+      /* the monthly pay: basic, dearness, house rent and the rest; each month's salary is made from these */
+      F('salary', 'money', { l: 'basic', pii: 1, part: 'payPart' }),
+      F('da', 'money', { l: 'da', pii: 1, min: 0, max: 1000000, part: 'payPart' }),
+      F('hra', 'money', { l: 'hra', pii: 1, min: 0, max: 1000000, part: 'payPart' }),
+      F('other_pay', 'money', { l: 'otherPay', pii: 1, min: 0, max: 1000000, part: 'payPart' }),
+      F('pf_on', 'bool', { l: 'pfOn', part: 'payPart' }),
+      F('uan', 'code', { l: 'uan', pii: 1, max: 12, part: 'payPart' }),
+      F('esi_on', 'bool', { l: 'esiOn', part: 'payPart' }),
+      F('esic_no', 'code', { l: 'esicNo', pii: 1, max: 20, part: 'payPart' }),
+      F('address', 'area', { pii: 1, part: 'moreDetails' }),
+      F('perm_address', 'area', { l: 'permAddress', pii: 1, part: 'moreDetails' }),
+      F('aadhaar4', 'aadhaar4', { pii: 1, part: 'moreDetails' }),
+      F('pan', 'pan', { l: 'pan', pii: 1, part: 'moreDetails' }),
+      F('bank_name', 'text', { l: 'bankName', max: 40, part: 'payPart' }),
+      F('bank_account', 'code', { l: 'bankAccount', pii: 1, max: 20, part: 'payPart' }),
+      F('ifsc', 'code', { l: 'ifsc', pii: 1, max: 11, part: 'payPart' }),
+      F('police_verify', 'select', { l: 'policeVerify', opts: OPT.verify, part: 'papersPart' }),
+      F('police_date', 'date', { l: 'policeDate', past: 1, part: 'papersPart', showIf: ['police_verify', 'done'] }),
+      F('medical', 'text', { l: 'medicalFit', max: 100, part: 'papersPart' }),
+      F('licence_no', 'code', { l: 'licenceNo', pii: 1, max: 20, part: 'papersPart' }),
+      F('licence_expiry', 'date', { l: 'licenceExpiry', part: 'papersPart' }),
+      F('photo', 'image'),
+      /* only when editing: filling it moves the person to the ones who have left */
+      F('leave_date', 'date', { l: 'leaveDate', past: 1, edit: 1 }),
+      F('leave_reason', 'text', { l: 'leaveReason', max: 100, edit: 1, showIf: ['leave_date', v => !!v] })
     ],
     title: ['name'], sub: ['designation_id', 'mobile']
   });
@@ -165,9 +287,14 @@
     fields: [
       F('staff_id', 'ref', { ref: 'staff', r: 1 }),
       F('name', 'text', { l: 'duty', r: 1, max: 60 }),
+      /* when: a weekday (or every day) or one date, and from what time to what; a duty without a time blocks nothing */
+      F('day', 'select', { opts: OPT.dutyDay, l: 'dutyDay' }),
+      F('date', 'date', { l: 'dutyDate', showIf: ['day', v => !v] }),
+      F('start_time', 'time'),
+      F('end_time', 'time', { after: 'start_time' }),
       F('note', 'text', { max: 100 })
     ],
-    title: ['name'], sub: ['staff_id', 'note']
+    title: ['name'], sub: ['staff_id', 'day', 'start_time', 'note']
   });
 
   def('guardians', {
@@ -203,6 +330,7 @@
     fields: [
       F('name', 'name', { r: 1 }),
       F('section_id', 'ref', { ref: 'sections', r: 1 }),
+      F('house', 'select', { l: 'house', opts: OPT.house, hidden: 1 }),
       /* the first person to call; also one of the three below */
       F('guardian_id', 'ref', { ref: 'guardians', l: 'firstContact', r: 1 }),
       F('father_id', 'ref', { ref: 'guardians', l: 'o_father' }),
@@ -259,15 +387,47 @@
       F('staff_parent_id', 'ref', { ref: 'staff', l: 'staffParent' }),
       F('join_date', 'date'),
       F('opening_due', 'money', { l: 'openingDue', min: 0, max: 1000000, office: 1 }),
+      /* new or old admission, for the fees of one year; blank: worked out from the date of joining */
+      F('fee_as', 'select', { l: 'feeAs', opts: ['newadm', 'oldadm'], office: 1, quiet: 1 }),
+      F('fee_as_session', 'ref', { ref: 'sessions', l: 'session', hidden: 1, weak: 1 }),
+      /* the optional subjects this child takes (Maths or Biology in classes 11 and 12) */
+      F('opted', 'text', { l: 'optionalSubject', max: 300, hidden: 1 }),
       /* the parent agreed to the school keeping these details; the day is written with it */
       F('consent', 'bool', { l: 'parentConsent', quiet: 1 }),
       F('consent_date', 'date', { l: 'consentDate', hidden: 1 }),
-      F('photo', 'image')
+      F('photo', 'image'),
+      /* added by an office login outside the admission cell: waits for the class teacher or an admin */
+      F('approval', 'text', { hidden: 1, max: 10 }),
+      /* only when editing: filling it moves the child to the ones who have left */
+      F('leave_date', 'date', { l: 'leaveDate', past: 1, edit: 1, office: 1 }),
+      F('leave_reason', 'text', { l: 'leaveReason', max: 100, edit: 1, office: 1, showIf: ['leave_date', v => !!v] }),
+      /* passed out of the last class (or added by hand), and the year they passed */
+      F('alumni', 'bool', { hidden: 1 }),
+      F('batch', 'text', { hidden: 1, max: 20 })
     ],
     title: ['name'], sub: ['section_id', 'adm_no']
   });
 
   /* the class of a child in a school year (no class = passed out that year) */
+  /* who may take a child home: a card with their photo and number; brothers and sisters share it */
+  def('pickups', {
+    icon: '🤝', group: 'people', label: 'pickups', one: 'pickupPerson', own: 'student_id', custom: true,
+    uniq: [['card_no', 'student_id']],
+    acl: { admin: 'crud', staff: 'cru', teacher: 'r', other: 'r', parent: 'cro', student: 'ro' },
+    fields: [
+      F('card_no', 'code', { l: 'cardNo', r: 1, max: 12 }),
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('name', 'name', { r: 1 }),
+      F('relation', 'select', { l: 'relation', opts: OPT.pickRel, r: 1 }),
+      F('mobile', 'mobile', { r: 1 }),
+      F('photo', 'image'),
+      F('status', 'select', { opts: OPT.cardState, d: 'active' }),
+      /* the card is good for one school year */
+      F('session_id', 'ref', { ref: 'sessions', l: 'session', hidden: 1 })
+    ],
+    title: ['name'], sub: ['card_no', 'relation']
+  });
+
   def('enrolments', {
     icon: '🎓', group: 'masters', label: 'enrolments', one: 'enrolment', own: 'student_id', custom: true,
     uniq: [['student_id', 'session_id']],
@@ -296,6 +456,25 @@
     title: ['student_id', 'guardian_id', 'staff_id'], sub: ['kind', 'title']
   });
 
+  /* Files that go with a record: pages of an e-book now; work handed in and answer sheets later. The file
+     itself is in private storage (path: school/area/record/file); this row says whose it is and where.
+     What a family may see, add or remove is decided by the database's own rules on this table. */
+  def('files', {
+    icon: '📎', group: 'system', label: 'files', one: 'fileOne',
+    acl: { admin: 'crud', staff: 'crud', teacher: 'crud', other: 'r', parent: 'cr', student: 'cr' },
+    fields: [
+      F('area', 'select', { l: 'fileArea', opts: OPT.fileArea, r: 1, hidden: 1 }),
+      F('ref_id', 'text', { l: 'record', r: 1, max: 60, hidden: 1 }),
+      F('student_id', 'ref', { ref: 'students', soft: 1, hidden: 1 }),
+      F('name', 'text', { r: 1, max: 120, hidden: 1 }),
+      F('mime', 'text', { l: 'type', max: 90, hidden: 1 }),
+      F('size', 'int', { l: 'fileSize', min: 0, max: 60000000, hidden: 1 }),
+      F('path', 'text', { l: 'filePath', r: 1, u: 1, max: 300, hidden: 1 }),
+      F('page', 'int', { l: 'pageNo', min: 1, max: 999, hidden: 1 })
+    ],
+    title: ['name'], sub: ['size']
+  });
+
   def('periods', {
     icon: '⏰', group: 'masters', label: 'periods', one: 'period', acl: MASTER,
     fields: [
@@ -316,7 +495,9 @@
       F('day', 'select', { opts: OPT.day, r: 1 }),
       F('period_id', 'ref', { ref: 'periods', r: 1 }),
       F('subject_id', 'ref', { ref: 'subjects', r: 1 }),
-      F('teacher_id', 'ref', { ref: 'staff', l: 'teacher', filter: { kind: 'teacher' } })
+      F('teacher_id', 'ref', { ref: 'staff', l: 'teacher', filter: { kind: 'teacher' } }),
+      /* the teacher takes two classes together in this period, so it is not a clash */
+      F('combined', 'bool'),
     ],
     title: ['section_id', 'day'], sub: ['period_id', 'subject_id']
   });
@@ -334,6 +515,22 @@
       F('teacher_id', 'ref', { ref: 'staff', l: 'teacher', filter: { kind: 'teacher' } })
     ],
     title: ['title'], sub: ['section_id', 'subject_id', 'due'], sort: '-assigned'
+  });
+
+  /* a class held online: the link the teacher shares (Meet, Zoom or any other), with its day and time */
+  def('online_classes', {
+    icon: '💻', group: 'study', label: 'onlineClasses', one: 'onlineClass', own: 'section_id',
+    acl: { admin: 'crud', teacher: 'crud', staff: 'r', parent: 'ro', student: 'ro' },
+    fields: [
+      F('section_id', 'ref', { ref: 'sections', r: 1 }),
+      F('subject_id', 'ref', { ref: 'subjects', r: 1 }),
+      F('teacher_id', 'ref', { ref: 'staff', l: 'teacher', filter: { kind: 'teacher' } }),
+      F('date', 'date', { r: 1, d: 'today' }),
+      F('start_time', 'time', { l: 'time', r: 1 }),
+      F('link', 'url', { l: 'classLink', r: 1 }),
+      F('note', 'text', { max: 100 })
+    ],
+    title: ['section_id', 'subject_id'], sub: ['date', 'start_time'], sort: '-date'
   });
 
   def('student_attendance', {
@@ -367,7 +564,9 @@
     fields: [
       F('name', 'text', { l: 'exam', r: 1, u: 1, max: 40 }),
       F('max_marks', 'int', { r: 1, min: 1, max: 1000, d: 100 }),
-      F('order_no', 'int', { l: 'order', r: 1, min: 0, max: 99 })
+      F('order_no', 'int', { l: 'order', r: 1, min: 0, max: 99 }),
+      /* this exam's part in the year's result; with none anywhere, all marks are simply added */
+      F('weight', 'int', { l: 'finalShare', min: 0, max: 100 })
     ],
     title: ['name'], sort: 'order_no'
   });
@@ -382,6 +581,8 @@
       F('subject_id', 'ref', { ref: 'subjects', r: 1 }),
       F('date', 'date', { r: 1 }),
       F('time', 'time'),
+      /* this paper's own "out of", where it differs from the exam's */
+      F('out_of', 'int', { l: 'paperOutOf', min: 1, max: 1000 }),
       F('session_id', 'ref', { ref: 'sessions', l: 'session', hidden: 1 })
     ],
     title: ['exam_type_id', 'subject_id'], sub: ['class_id', 'date'], sort: 'date'
@@ -399,6 +600,9 @@
       F('score', 'num', { min: 0, max: 1000 }),
       F('absent', 'bool', { l: 'wasAbsent' }),
       F('max_marks', 'int', { r: 1, min: 1, max: 1000 }),
+      F('grade', 'code', { l: 'grade', max: 4, hidden: 1 }),
+      F('practical', 'num', { l: 'practical', min: 0, max: 200, hidden: 1 }),
+      F('practical_max', 'int', { l: 'practicalMax', min: 0, max: 200, hidden: 1 }),
       F('session_id', 'ref', { ref: 'sessions', l: 'session', hidden: 1 }),
       F('section_id', 'ref', { ref: 'sections', l: 'section', hidden: 1 })
     ],
@@ -418,11 +622,48 @@
     title: ['student_id'], sub: ['note']
   });
 
+  /* the holistic progress card: what the teacher sees in each area of a child's learning... */
+  def('hpc', {
+    icon: '🌈', group: 'study', label: 'hpCard', one: 'hpCard', own: 'student_id', custom: true, teaches: 'student',
+    uniq: [['student_id', 'session_id', 'area']],
+    acl: { admin: 'crud', teacher: 'cru', staff: 'r', parent: 'ro', student: 'ro' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('session_id', 'ref', { ref: 'sessions', l: 'session', r: 1 }),
+      F('area', 'text', { l: 'hpcArea', r: 1, max: 60 }),
+      F('awareness', 'int', { l: 'abAwareness', min: 1, max: 3 }),
+      F('sensitivity', 'int', { l: 'abSensitivity', min: 1, max: 3 }),
+      F('creativity', 'int', { l: 'abCreativity', min: 1, max: 3 }),
+      F('peer', 'int', { l: 'hpcPeer', min: 1, max: 3 }),
+      F('note', 'text', { l: 'teacherNote', max: 300 }),
+      F('strength', 'text', { max: 200 }),
+      F('next_step', 'text', { l: 'nextStep', max: 200 })
+    ],
+    title: ['student_id'], sub: ['area']
+  });
+  /* ...and what the child and the family say */
+  def('hpc_home', {
+    icon: '🏡', group: 'study', label: 'hpCard', one: 'hpCard', own: 'student_id', custom: true, teaches: 'student',
+    uniq: [['student_id', 'session_id', 'area']],
+    acl: { admin: 'crud', teacher: 'cru', staff: 'r', parent: 'cruo', student: 'cruo' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('session_id', 'ref', { ref: 'sessions', l: 'session', r: 1 }),
+      F('area', 'text', { l: 'hpcArea', r: 1, max: 60 }),
+      F('level', 'int', { l: 'hpcSelf', min: 1, max: 3 }),
+      F('likes', 'text', { l: 'hpcLikes', max: 200 }),
+      F('goal', 'text', { l: 'hpcGoal', max: 200 }),
+      F('parent_note', 'text', { l: 'hpcParent', max: 300 })
+    ],
+    title: ['student_id'], sub: ['area']
+  });
+
   def('grades', {
     icon: '🏅', group: 'masters', label: 'gradeScale', one: 'grade', acl: MASTER,
     fields: [
       F('name', 'code', { l: 'grade', r: 1, u: 1, max: 4 }),
       F('min_pct', 'int', { l: 'minPercent', r: 1, min: 0, max: 100 }),
+      F('point', 'num', { l: 'gradePoint', min: 0, max: 10 }),
       F('remark', 'text', { max: 40 })
     ],
     title: ['name'], sub: ['min_pct', 'remark'], sort: '-min_pct'
@@ -433,6 +674,16 @@
     fields: [
       F('name', 'text', { l: 'feeHead', r: 1, u: 1, max: 40 }),
       F('freq', 'select', { opts: OPT.freq, r: 1, d: 'monthly' }),
+      /* billed to every child of the class, or only to those it is added for */
+      F('applies', 'select', { l: 'feeFor', opts: OPT.feeFor, d: 'everyone' }),
+      /* a yearly or one-time fee falls due in this month (1 = January); blank: when the year starts */
+      F('due_month', 'int', { l: 'dueMonth', min: 1, max: 12, showIf: ['freq', ['yearly', 'once']] }),
+      F('no_concession', 'bool', { l: 'noConcession' }),
+      F('refundable', 'bool', { l: 'refundable' }),
+      /* added by itself for a child who is given a hostel room, and stopped when they leave it */
+      F('for_hostel', 'bool', { l: 'hostelFee' }),
+      /* GST included in the amount (school fees are exempt; things sold separately may not be) */
+      F('gst_pct', 'num', { l: 'gstPct', min: 0, max: 28 }),
       F('disabled_on', 'date', { hidden: 1, l: 'disabled' })
     ],
     title: ['name'], sub: ['freq']
@@ -446,6 +697,8 @@
       F('class_id', 'ref', { ref: 'classes', r: 1 }),
       F('fee_head_id', 'ref', { ref: 'fee_heads', l: 'feeHead', r: 1 }),
       F('amount', 'money', { r: 1, min: 0, max: 1000000 }),
+      /* new or old admissions; blank (rates made before this): everyone, but a one-time fee only for new ones */
+      F('applies_to', 'select', { l: 'admFor', opts: OPT.admFor }),
       F('session_id', 'ref', { ref: 'sessions', l: 'session', hidden: 1 })
     ],
     title: ['class_id', 'fee_head_id'], sub: ['amount']
@@ -453,20 +706,48 @@
 
   def('concessions', {
     icon: '🎁', group: 'money', label: 'concessions', one: 'concession', own: 'student_id',
-    acl: { admin: 'crud', staff: 'r', parent: 'ro', student: 'ro' },
+    acl: { admin: 'crud', staff: 'cr', parent: 'ro', student: 'ro' },
     fields: [
       F('student_id', 'ref', { ref: 'students', r: 1 }),
-      F('amount', 'money', { r: 1, min: 1, max: 1000000 }),
+      F('category', 'select', { l: 'concCategory', opts: OPT.concCategory }),
+      /* rupees, or a percent of the fee: one of the two */
+      F('amount', 'money', { min: 1, max: 1000000 }),
+      F('pct', 'num', { l: 'concPct', min: 1, max: 100 }),
+      F('per', 'select', { l: 'concPer', opts: OPT.concPer, d: 'year' }),
+      /* fee heads it applies to (ids, comma separated); blank: every fee that allows a concession */
+      F('heads', 'text', { l: 'concHeads', max: 600, hidden: 1 }),
+      F('from_month', 'month', { l: 'fromMonth' }),
+      F('proof', 'image', { l: 'proof', pii: 1 }),
       F('reason', 'text', { r: 1, max: 80 }),
+      F('status', 'select', { opts: OPT.decision, d: 'approved', admin: 1 }),
+      F('decided_by', 'text', { hidden: 1, max: 60 }),
       F('session_id', 'ref', { ref: 'sessions', l: 'session', hidden: 1 })
     ],
-    title: ['student_id'], sub: ['amount', 'reason']
+    title: ['student_id'], sub: ['amount', 'pct', 'reason', 'status']
+  });
+
+  /* a fee added for one child (an optional one), or one of the class fees stopped for a child */
+  def('student_fees', {
+    icon: '🧷', group: 'money', label: 'studentFees', one: 'studentFee', own: 'student_id', custom: true,
+    uniq: [['student_id', 'fee_head_id', 'from_month']],
+    acl: { admin: 'crud', staff: 'crud', parent: 'ro', student: 'ro' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('fee_head_id', 'ref', { ref: 'fee_heads', l: 'feeHead', r: 1 }),
+      F('from_month', 'month', { l: 'fromMonth', r: 1 }),
+      F('to_month', 'month', { l: 'toMonth' }),
+      /* blank: the amount of the class */
+      F('amount', 'money', { min: 1, max: 1000000 }),
+      F('stop', 'bool', { l: 'feeStop' })
+    ],
+    title: ['student_id'], sub: ['fee_head_id', 'from_month']
   });
 
   /* Money records are never deleted, only cancelled. */
   def('payments', {
     icon: '💰', group: 'money', label: 'receipts', one: 'receipt', own: 'student_id', custom: true, keep: true,
-    acl: { admin: 'cru', staff: 'cr', parent: 'ro', student: 'ro' },
+    /* staff 'u' only confirms a waiting payment when allowed; the database refuses anything else */
+    acl: { admin: 'cru', staff: 'cru', parent: 'ro', student: 'ro' },
     fields: [
       F('receipt_no', 'code', { l: 'receiptNo', r: 1, u: 1, max: 20 }),
       F('student_id', 'ref', { ref: 'students', r: 1 }),
@@ -477,9 +758,41 @@
       F('note', 'text', { max: 80 }),
       F('cancelled', 'bool'),
       F('for_month', 'month', { l: 'forMonth' }),
-      F('cancel_reason', 'text', { l: 'cancelReason', max: 80, hidden: 1 })
+      F('cancel_reason', 'text', { l: 'cancelReason', max: 80, hidden: 1 }),
+      /* money other than cash waits until someone has seen it in the bank */
+      F('status', 'select', { opts: OPT.payState, d: 'confirmed' }),
+      /* what the money was for, head by head: { h: {headId: amount}, o: [[name, amount]], t: bus, l: late fine, g: {headId: gst%} } */
+      F('items', 'json', { hidden: 1 }),
+      /* UPI number, bank reference or cheque number; for a cheque also the bank and the date on it */
+      F('txn_id', 'text', { l: 'txnId', max: 40 }),
+      F('bank', 'text', { l: 'bankName', max: 40 }),
+      F('ref_date', 'date', { l: 'chequeDate' }),
+      F('reject_reason', 'text', { hidden: 1, max: 80 }),
+      F('decided_by', 'text', { hidden: 1, max: 60 })
     ],
-    title: ['student_id'], sub: ['receipt_no', 'date', 'amount'], sort: '-date'
+    title: ['student_id'], sub: ['receipt_no', 'date', 'amount', 'status'], sort: '-date'
+  });
+
+  /* money given back: a refundable fee, or money paid ahead. An admin agrees to it. */
+  def('refunds', {
+    icon: '↪️', group: 'money', label: 'refunds', one: 'refund', own: 'student_id', custom: true, keep: true,
+    acl: { admin: 'cru', staff: 'cr', parent: 'ro', student: 'ro' },
+    fields: [
+      F('receipt_no', 'code', { l: 'receiptNo', r: 1, u: 1, max: 20 }),
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('date', 'date', { r: 1, d: 'today', past: 1 }),
+      F('items', 'json', { hidden: 1 }),
+      F('advance', 'money', { l: 'advance', d: 0 }),
+      /* part of it kept against what was still due */
+      F('adjusted', 'money', { l: 'adjusted', d: 0 }),
+      F('amount', 'money', { r: 1, min: 0, max: 1000000 }),
+      F('mode', 'select', { opts: OPT.mode, r: 1, d: 'cash' }),
+      F('txn_id', 'text', { l: 'txnId', max: 40 }),
+      F('reason', 'text', { r: 1, max: 100 }),
+      F('status', 'select', { opts: OPT.decision, d: 'pending' }),
+      F('decided_by', 'text', { hidden: 1, max: 60 })
+    ],
+    title: ['student_id'], sub: ['receipt_no', 'date', 'amount', 'status'], sort: '-date'
   });
 
   /* a parent says "I have paid by UPI": the office looks in the bank, and the receipt makes itself */
@@ -514,6 +827,8 @@
       F('amount', 'money', { r: 1, min: 1, max: 10000000 }),
       F('paid_to', 'text', { max: 60 }),
       F('mode', 'select', { opts: OPT.mode, d: 'cash' }),
+      /* money that is not cash carries its number */
+      F('txn_id', 'text', { l: 'txnId', r: 1, max: 40, showIf: ['mode', ['upi', 'bank', 'cheque']], soft: 1 }),
       F('note', 'text', { max: 80 })
     ],
     title: ['expense_head_id'], sub: ['date', 'amount', 'paid_to'], sort: '-date'
@@ -521,17 +836,33 @@
 
   def('salaries', {
     icon: '💵', group: 'money', label: 'salaries', one: 'salary', own: 'staff_id', custom: true,
-    uniq: [['staff_id', 'month']],
+    /* one payment for a month; a cancelled one stays on record and the month can be paid again */
     acl: { admin: 'cru', staff: 'ro', teacher: 'ro', other: 'ro' },
     fields: [
       F('staff_id', 'ref', { ref: 'staff', r: 1 }),
       F('month', 'month', { r: 1 }),
       F('basic', 'money', { r: 1 }),
+      F('da', 'money', { l: 'da', d: 0 }),
+      F('hra', 'money', { l: 'hra', d: 0 }),
       F('allowance', 'money', { d: 0 }),
+      /* all that is held back together; the parts below say what it is made of */
       F('deduction', 'money', { d: 0 }),
+      F('pf', 'money', { l: 'pf', d: 0 }),
+      F('esi', 'money', { l: 'esi', d: 0 }),
+      F('ptax', 'money', { l: 'ptax', d: 0 }),
+      F('tds', 'money', { l: 'tds', d: 0 }),
+      F('advance', 'money', { l: 'advance', d: 0 }),
+      F('lop', 'money', { l: 'lop', d: 0 }),
       F('net', 'money', { r: 1 }),
+      /* what the school pays on top, not taken from the person */
+      F('er_pf', 'money', { l: 'erPf', d: 0 }),
+      F('er_esi', 'money', { l: 'erEsi', d: 0 }),
+      F('er_other', 'money', { l: 'erOther', d: 0 }),
       F('paid_date', 'date', { r: 1, d: 'today' }),
-      F('mode', 'select', { opts: OPT.mode, d: 'bank' })
+      F('mode', 'select', { opts: OPT.mode, d: 'bank' }),
+      F('txn_id', 'text', { l: 'txnId', max: 40 }),
+      F('cancelled', 'bool'),
+      F('cancel_reason', 'text', { l: 'cancelReason', max: 80, hidden: 1 })
     ],
     title: ['staff_id'], sub: ['month', 'net'], sort: '-month'
   });
@@ -568,11 +899,13 @@
      `data` holds what is wanted (field names and new values), `old` what was there when it was decided. */
   def('requests', {
     icon: '📝', group: 'office', label: 'approvals', one: 'request', own: 'by_user', custom: true,
-    acl: { admin: 'crud', teacher: 'r', parent: 'cro', student: 'cro' },
+    /* teachers, office and helpers also send their own details; only an admin answers those */
+    acl: { admin: 'crud', teacher: 'cr', staff: 'cro', other: 'cro', parent: 'cro', student: 'cro' },
     fields: [
       /* `weak`: a request only notes something about these, so it goes with them and never keeps them from being deleted */
-      F('student_id', 'ref', { ref: 'students', r: 1, weak: 1 }),
+      F('student_id', 'ref', { ref: 'students', weak: 1 }),
       F('guardian_id', 'ref', { ref: 'guardians', l: 'parent', weak: 1 }),
+      F('staff_id', 'ref', { ref: 'staff', l: 'staffOne', weak: 1 }),
       F('kind', 'select', { l: 'type', opts: OPT.requestKind, r: 1 }),
       F('data', 'json', { pii: 1 }),
       F('old', 'json', { pii: 1, hidden: 1 }),
@@ -587,16 +920,21 @@
   });
 
   def('events', {
-    icon: '🎉', group: 'office', label: 'events', one: 'event',
+    icon: '🎉', face: r => ({ holiday: '🏖️', exam: '📝', ptm: '🤝', working: '🏫' }[r.kind] || '🎉'), group: 'office', label: 'events', one: 'event', own: 'audience',
     acl: { admin: 'crud', staff: 'r', teacher: 'r', other: 'r', parent: 'r', student: 'r' },
     fields: [
       F('title', 'text', { r: 1, max: 80 }),
       F('date', 'date', { r: 1 }),
       F('end_date', 'date', { l: 'to', after: 'date' }),
       F('kind', 'select', { l: 'type', opts: OPT.eventKind, r: 1, d: 'event' }),
-      F('details', 'area')
+      /* who it is for; an event only for some classes names them */
+      F('audience', 'select', { opts: OPT.eventFor, d: 'all', l: 'eventFor' }),
+      F('class_ids', 'multi', { ref: 'classes', l: 'classes', showIf: ['audience', ['classes']] }),
+      F('details', 'area'),
+      /* the ones made together by repeating carry one series */
+      F('series', 'code', { hidden: 1, max: 40 })
     ],
-    title: ['title'], sub: ['date', 'kind'], sort: 'date'
+    title: ['title'], sub: ['date', 'kind', 'audience'], sort: 'date'
   });
 
   def('notices', {
@@ -613,10 +951,171 @@
     title: ['title'], sub: ['date', 'audience'], sort: '-date'
   });
 
-  def('complaints', {
-    icon: '🙋‍♀️', group: 'office', label: 'complaints', one: 'complaint', own: 'by_user',
-    acl: { admin: 'crud', staff: 'ru', teacher: 'ru', other: 'cro', parent: 'cro', student: 'cro' },
+  /* a birthday wish: the school sends it with one tap, the child or member of staff sees it on their home page */
+  def('wishes', {
+    icon: '🎂', group: 'office', label: 'birthdayWishes', one: 'birthdayWish', own: 'wish', custom: true,
+    uniq: [['student_id', 'date'], ['staff_id', 'date']],
+    acl: { admin: 'crud', staff: 'crud', teacher: 'cr', other: 'ro', parent: 'ro', student: 'ro' },
     fields: [
+      F('student_id', 'ref', { ref: 'students' }),
+      F('staff_id', 'ref', { ref: 'staff' }),
+      F('date', 'date', { r: 1, d: 'today' }),
+      F('message', 'text', { max: 150 })
+    ],
+    title: ['student_id', 'staff_id'], sub: ['date']
+  });
+
+  /* a teacher's note to the parents of one child, or of a whole class */
+  def('diary', {
+    icon: '📔', group: 'study', label: 'diary', one: 'diaryNote', own: 'diary', custom: true, mineToEdit: ['teacher'],
+    acl: { admin: 'crud', teacher: 'crud', staff: 'r', parent: 'ro', student: 'ro' },
+    fields: [
+      F('section_id', 'ref', { ref: 'sections', r: 1 }),
+      F('student_id', 'ref', { ref: 'students' }),
+      F('note', 'area', { l: 'message', r: 1 }),
+      F('date', 'date', { r: 1, d: 'today' }),
+      F('from_name', 'text', { hidden: 1, max: 60 })
+    ],
+    title: ['note'], sub: ['date'], sort: '-date'
+  });
+  /* "I have read it", once for each child */
+  def('diary_reads', {
+    icon: '👀', group: 'study', label: 'diary', one: 'diaryNote', own: 'student_id', custom: true,
+    uniq: [['diary_id', 'student_id']],
+    acl: { admin: 'crud', staff: 'r', teacher: 'r', parent: 'cro', student: 'ro' },
+    fields: [
+      F('diary_id', 'ref', { ref: 'diary', r: 1, weak: 1 }),
+      F('student_id', 'ref', { ref: 'students', r: 1 })
+    ],
+    title: ['student_id'], sub: []
+  });
+  /* going home early: the family asks, the class teacher or an admin answers, the gate sees it */
+  def('early_pickups', {
+    icon: '🏃', group: 'office', label: 'earlyPickups', one: 'earlyPickup', own: 'early', custom: true,
+    acl: { admin: 'crud', staff: 'cru', teacher: 'cru', other: 'ru', parent: 'crod', student: 'ro' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('date', 'date', { r: 1, d: 'today' }),
+      F('at_time', 'time', { l: 'goesAt', r: 1 }),
+      F('who', 'text', { l: 'goesWith', r: 1, max: 60 }),
+      F('mobile', 'mobile'),
+      F('reason', 'text', { r: 1, max: 100 }),
+      F('status', 'select', { opts: OPT.decision, d: 'pending', admin: 1 }),
+      F('decided_by', 'text', { hidden: 1, max: 60 }),
+      F('left_time', 'time', { l: 'leftAt', hidden: 1 })
+    ],
+    title: ['student_id'], sub: ['date', 'at_time', 'status'], sort: '-date'
+  });
+  /* a trip or a programme: the family answers yes or no before the last date */
+  def('slips', {
+    icon: '🎟️', group: 'office', label: 'permSlips', one: 'permSlip', own: 'slip', custom: true, mineToEdit: ['teacher', 'staff'],
+    acl: { admin: 'crud', staff: 'crud', teacher: 'crud', other: 'r', parent: 'ro', student: 'ro' },
+    fields: [
+      F('title', 'text', { r: 1, max: 80 }),
+      F('details', 'area', { max: 500 }),
+      F('date', 'date', { l: 'slipDate', r: 1 }),
+      F('fee', 'money', { min: 0, max: 100000 }),
+      F('last_date', 'date', { l: 'answerBy', r: 1 }),
+      F('class_id', 'ref', { ref: 'classes' })
+    ],
+    title: ['title'], sub: ['date'], sort: '-date'
+  });
+  def('slip_answers', {
+    icon: '✍️', group: 'office', label: 'permSlips', one: 'permSlip', own: 'student_id', custom: true,
+    uniq: [['slip_id', 'student_id']],
+    acl: { admin: 'crud', staff: 'cru', teacher: 'cru', parent: 'cruo', student: 'ro' },
+    fields: [
+      F('slip_id', 'ref', { ref: 'slips', r: 1, weak: 1 }),
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('answer', 'select', { opts: OPT.yesNo, r: 1 })
+    ],
+    title: ['student_id'], sub: ['answer']
+  });
+  /* a parent's agreement, given in the app, to the school keeping the child's details (DPDP) */
+  def('consents', {
+    icon: '🔏', group: 'office', label: 'privacyTitle', one: 'privacyTitle', own: 'student_id', custom: true,
+    acl: { admin: 'crud', staff: 'cr', parent: 'cro', student: 'ro' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('date', 'date', { r: 1 }),
+      F('given_by', 'name', { l: 'givenBy', max: 60 })
+    ],
+    title: ['student_id'], sub: ['date']
+  });
+  /* the chapters of a subject in a class, and which of them each section has been taught */
+  def('chapters', {
+    icon: '📑', group: 'study', label: 'syllabus', one: 'chapter', own: 'class_id', custom: true,
+    acl: { admin: 'crud', teacher: 'crud', staff: 'r', parent: 'ro', student: 'ro' },
+    fields: [
+      F('class_id', 'ref', { ref: 'classes', r: 1 }),
+      F('subject_id', 'ref', { ref: 'subjects', r: 1 }),
+      F('no', 'int', { l: 'chapterNo', min: 1, max: 200, d: 1 }),
+      F('title', 'text', { r: 1, max: 100 })
+    ],
+    title: ['title'], sub: ['class_id', 'subject_id'], sort: 'no'
+  });
+
+  def('chapter_done', {
+    icon: '✅', group: 'study', label: 'syllabus', one: 'chapter', own: 'section_id', custom: true,
+    uniq: [['chapter_id', 'section_id']],
+    acl: { admin: 'crud', teacher: 'crud', staff: 'r', parent: 'ro', student: 'ro' },
+    fields: [
+      F('chapter_id', 'ref', { ref: 'chapters', r: 1, weak: 1 }),
+      F('section_id', 'ref', { ref: 'sections', r: 1 }),
+      F('date', 'date', { r: 1, d: 'today' })
+    ],
+    title: ['chapter_id'], sub: ['section_id', 'date']
+  });
+
+  /* who got on the school bus and who got down, so that the family can see it */
+  def('bus_ticks', {
+    icon: '🚏', group: 'services', label: 'busTicks', one: 'busTick', own: 'bus', custom: true,
+    uniq: [['student_id', 'date', 'trip']],
+    acl: { admin: 'crud', staff: 'crud', teacher: 'r', other: 'crudo', parent: 'ro', student: 'ro' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('date', 'date', { r: 1, d: 'today' }),
+      F('trip', 'select', { opts: OPT.trip, r: 1, l: 'busTrip' }),
+      F('on_at', 'time', { l: 'boardedAt' }),
+      F('off_at', 'time', { l: 'gotDownAt' })
+    ],
+    title: ['student_id'], sub: ['date', 'trip'], sort: '-date'
+  });
+
+  /* a star for a child (which also counts for the house), or points for a whole house */
+  def('stars', {
+    icon: '⭐', group: 'study', label: 'stars', one: 'star', own: 'student_id', custom: true, mineToEdit: ['teacher'],
+    acl: { admin: 'crud', teacher: 'crud', staff: 'r', parent: 'ro', student: 'ro' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students' }),
+      F('house', 'select', { l: 'house', opts: OPT.house }),
+      F('points', 'int', { r: 1, d: 1, min: 1, max: 100 }),
+      F('reason', 'text', { r: 1, max: 100 }),
+      F('date', 'date', { r: 1, d: 'today' })
+    ],
+    title: ['reason'], sub: ['date'], sort: '-date'
+  });
+  /* who takes an absent teacher's period */
+  def('arrangements', {
+    icon: '🔁', group: 'study', label: 'arrangement', one: 'arrangement', own: 'staff_id', custom: true,
+    uniq: [['date', 'section_id', 'period_id']],
+    acl: { admin: 'crud', staff: 'crud', teacher: 'r' },
+    fields: [
+      F('date', 'date', { r: 1 }),
+      F('section_id', 'ref', { ref: 'sections', r: 1 }),
+      F('period_id', 'ref', { ref: 'periods', r: 1 }),
+      F('absent_id', 'ref', { ref: 'staff', l: 'absentTeacher' }),
+      F('teacher_id', 'ref', { ref: 'staff', l: 'teacher', r: 1 })
+    ],
+    title: ['teacher_id'], sub: ['date']
+  });
+
+  def('complaints', {
+    icon: '🙋‍♀️', group: 'office', label: 'complaints', one: 'complaint', own: 'complaint',
+    /* seen by the admin, the one who wrote it, the person it is given to, and a complaint in-charge */
+    acl: { admin: 'crud', staff: 'cruo', teacher: 'cruo', other: 'cruo', parent: 'cro', student: 'cro' },
+    fields: [
+      F('assigned_to', 'ref', { ref: 'staff', l: 'assignedTo', admin: 1 }),
       F('title', 'text', { r: 1, max: 80 }),
       F('body', 'area', { l: 'message', r: 1 }),
       F('student_id', 'ref', { ref: 'students' }),
@@ -638,6 +1137,7 @@
       F('source', 'select', { opts: OPT.source, d: 'walkin' }),
       F('status', 'select', { opts: OPT.lead, d: 'new' }),
       F('followup', 'date', { l: 'followUp' }),
+      F('dob', 'date'),
       F('note', 'text', { max: 100 })
     ],
     title: ['child_name'], sub: ['class_id', 'mobile', 'status'], sort: '-date'
@@ -647,41 +1147,57 @@
     icon: '🚪', group: 'office', label: 'visitors', one: 'visitor',
     acl: { admin: 'crud', staff: 'crud' },
     fields: [
-      F('name', 'name', { r: 1 }),
       F('mobile', 'mobile', { r: 1 }),
+      F('name', 'name', { r: 1 }),
+      F('photo', 'image'),
+      F('pass_no', 'code', { l: 'passNo', u: 1, max: 12 }),
       F('purpose', 'text', { r: 1, max: 80 }),
-      F('meet', 'text', { l: 'toMeet', max: 60 }),
+      F('meet', 'text', { l: 'toMeet', max: 60, look: 'staff' }),
       F('date', 'date', { r: 1, d: 'today' }),
       F('in_time', 'time', { r: 1, d: 'now' }),
-      F('out_time', 'time')
+      F('out_time', 'time'),
+      F('valid_till', 'date', { l: 'validTill', d: 'today', quick: [['today', 0], ['oneWeek', 7], ['oneMonth', 30]] })
     ],
     title: ['name'], sub: ['date', 'purpose'], sort: '-date'
   });
 
   def('certificates', {
     icon: '📜', group: 'office', label: 'certificates', one: 'certificate', own: 'student_id', keep: true,
-    acl: { admin: 'cru', staff: 'cr', parent: 'ro', student: 'ro' },
+    acl: { admin: 'cru', staff: 'cr', teacher: 'cro', other: 'cro', parent: 'cro', student: 'cro' },
     fields: [
-      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('person', 'select', { l: 'certFor', opts: OPT.person, d: 'student' }),
+      F('student_id', 'ref', { ref: 'students', r: 1, soft: 1, showIf: ['person', v => v !== 'staff'] }),
+      F('staff_id', 'ref', { ref: 'staff', l: 'staffOne', r: 1, soft: 1, showIf: ['person', 'staff'] }),
       F('kind', 'select', { l: 'type', opts: OPT.certKind, r: 1 }),
-      F('number', 'code', { l: 'certNo', r: 1, u: 1, max: 20 }),
+      F('title', 'text', { l: 'certTitle', max: 80, showIf: ['kind', ['other', 'merit', 'participation', 'appreciation']] }),
+      F('body', 'area', { l: 'certBody', showIf: ['kind', 'other'] }),
+      F('number', 'code', { l: 'certNo', u: 1, max: 20 }),
       F('date', 'date', { r: 1, d: 'today' }),
       F('reason', 'text', { max: 100 }),
       F('left_date', 'date', { l: 'leftDate', showIf: ['kind', 'tc'] }),
-      F('conduct', 'select', { opts: OPT.conduct, d: 'good', showIf: ['kind', 'tc'] })
+      F('conduct', 'select', { opts: OPT.conduct, d: 'good', showIf: ['kind', 'tc'] }),
+      F('status', 'select', { opts: OPT.certState, hidden: 1 }),
+      F('printed', 'int', { hidden: 1 })
     ],
-    title: ['student_id'], sub: ['kind', 'number', 'date'], sort: '-date'
+    title: ['student_id', 'staff_id'], sub: ['kind', 'number', 'date'], sort: '-date'
   });
 
   def('books', {
-    icon: '📖', group: 'services', label: 'books', one: 'book',
-    acl: { admin: 'crud', staff: 'crud', teacher: 'r', parent: 'r', student: 'r' },
+    icon: '📖', group: 'services', label: 'books', one: 'book', mineToEdit: ['teacher'],
+    acl: { admin: 'crud', staff: 'crud', teacher: 'cru', parent: 'r', student: 'r' },
     fields: [
       F('title', 'text', { r: 1, max: 80 }),
       F('author', 'text', { max: 60 }),
-      F('copies', 'int', { r: 1, min: 1, max: 999, d: 1 }),
+      /* none: an e-book the library has no paper copy of */
+      F('copies', 'int', { r: 1, min: 0, max: 999, d: 1 }),
       F('isbn', 'code', { max: 17 }),
-      F('shelf', 'code', { max: 10 })
+      F('shelf', 'code', { max: 10 }),
+      F('class_id', 'ref', { ref: 'classes', l: 'class' }),
+      F('subject_id', 'ref', { ref: 'subjects', l: 'subject' }),
+      F('price', 'money', { max: 100000 }),
+      F('link', 'url', { l: 'driveLink' }),
+      /* small: every phone carries the whole list of books */
+      F('cover', 'image', { l: 'coverPhoto', side: 320 })
     ],
     title: ['title'], sub: ['author', 'copies']
   });
@@ -691,13 +1207,42 @@
     acl: { admin: 'crud', staff: 'crud', teacher: 'r', parent: 'ro', student: 'ro' },
     fields: [
       F('book_id', 'ref', { ref: 'books', r: 1 }),
-      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('student_id', 'ref', { ref: 'students' }),
+      /* teachers and other staff borrow too: one of the two is chosen */
+      F('staff_id', 'ref', { ref: 'staff', l: 'orStaff' }),
       F('issue_date', 'date', { r: 1, d: 'today' }),
       F('due_date', 'date', { l: 'dueDate', r: 1, after: 'issue_date' }),
-      F('return_date', 'date', { after: 'issue_date' }),
-      F('fine', 'money', { d: 0 })
+      /* how it came back and what it cost: written by the "take it back" box, not typed in this form */
+      F('return_date', 'date', { after: 'issue_date', view: 1 }),
+      F('condition', 'select', { l: 'bookCondition', opts: OPT.bookBack, view: 1 }),
+      F('replaced', 'bool', { l: 'replacedSame', view: 1, quiet: 1 }),
+      F('fine', 'money', { d: 0, view: 1 }),
+      F('fine_note', 'text', { l: 'fineReason', max: 120, view: 1 }),
+      F('waived', 'money', { l: 'waivedAmount', view: 1 }),
+      F('waive_note', 'text', { l: 'waiveReason', max: 120, view: 1 }),
+      /* staff pay at the desk; a child's fine is paid with the fees */
+      F('paid_date', 'date', { l: 'finePaidOn', view: 1 })
     ],
-    title: ['book_id'], sub: ['student_id', 'due_date', 'return_date'], sort: '-issue_date'
+    title: ['book_id'], sub: ['student_id', 'staff_id', 'due_date', 'return_date'], sort: '-issue_date'
+  });
+
+  /* books that were lost or spoilt, whether someone had them or they stood on the library's own shelf */
+  def('book_losses', {
+    icon: '📕', group: 'services', label: 'lostBooks', one: 'lostBook', own: 'student_id', custom: true,
+    acl: { admin: 'crud', staff: 'cru', teacher: 'r', parent: 'ro', student: 'ro' },
+    fields: [
+      F('book_id', 'ref', { ref: 'books', r: 1 }),
+      F('student_id', 'ref', { ref: 'students' }),
+      F('staff_id', 'ref', { ref: 'staff', l: 'orStaff' }),
+      F('issue_id', 'ref', { ref: 'issues', hidden: 1 }),
+      F('kind', 'select', { l: 'type', opts: OPT.lossKind, r: 1 }),
+      F('copies', 'int', { r: 1, min: 1, max: 99, d: 1 }),
+      F('date', 'date', { r: 1, d: 'today' }),
+      F('note', 'text', { max: 120 }),
+      F('found_date', 'date', { l: 'foundOn' }),
+      F('done_by', 'text', { hidden: 1, max: 60 })
+    ],
+    title: ['book_id'], sub: ['kind', 'date', 'copies'], sort: '-date'
   });
 
   def('vehicles', {
@@ -707,16 +1252,21 @@
       F('number', 'code', { l: 'vehicleNo', r: 1, u: 1, max: 14 }),
       F('kind', 'select', { l: 'type', opts: OPT.vehicle, r: 1 }),
       F('capacity', 'int', { min: 1, max: 100 }),
-      F('driver', 'name'),
-      F('driver_mobile', 'mobile'),
-      F('staff_id', 'ref', { ref: 'staff', l: 'driverStaff' })
+      /* one box each, filled from the staff list: only drivers, only conductors */
+      F('staff_id', 'ref', { ref: 'staff', l: 'driver', crew: 'driver' }),
+      F('helper_id', 'ref', { ref: 'staff', l: 'conductor', crew: 'conductor' }),
+      /* their names and numbers, written on the bus so that parents can read them; never typed */
+      F('driver', 'name', { view: 1, l: 'driver' }),
+      F('driver_mobile', 'mobile', { view: 1, l: 'driverMobile' }),
+      F('helper', 'name', { view: 1, l: 'conductor' }),
+      F('helper_mobile', 'mobile', { view: 1, l: 'conductorMobile' })
     ],
-    title: ['number'], sub: ['kind', 'driver']
+    title: ['number'], sub: ['kind', 'driver', 'helper']
   });
 
   def('routes', {
-    icon: '🗺️', group: 'services', label: 'routes', one: 'route',
-    acl: { admin: 'crud', staff: 'crud', teacher: 'r', parent: 'r', student: 'r' },
+    icon: '🗺️', group: 'services', label: 'routes', one: 'route', own: 'own_route',
+    acl: { admin: 'crud', staff: 'crud', teacher: 'r', parent: 'ro', student: 'ro' },
     fields: [
       F('name', 'text', { l: 'route', r: 1, u: 1, max: 40 }),
       F('vehicle_id', 'ref', { ref: 'vehicles', l: 'vehicle' }),
@@ -745,9 +1295,65 @@
       F('student_id', 'ref', { ref: 'students', r: 1 }),
       F('room_id', 'ref', { ref: 'rooms', l: 'room', r: 1 }),
       F('from_date', 'date', { l: 'from', r: 1, d: 'today' }),
-      F('to_date', 'date', { l: 'to', after: 'from_date' })
+      F('to_date', 'date', { l: 'to', after: 'from_date' }),
+      /* why a child was moved or left */
+      F('reason', 'text', { max: 80 })
     ],
     title: ['student_id'], sub: ['room_id', 'from_date']
+  });
+
+  /* a hostel child going home or out: asked, the parent says yes, the warden approves, then the gate notes both ways */
+  def('gate_passes', {
+    icon: '🚶', group: 'services', label: 'gatePasses', one: 'gatePass', own: 'student_id', custom: true,
+    acl: { admin: 'crud', staff: 'cru', teacher: 'cru', other: 'cru', parent: 'cru', student: 'ro' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('out_date', 'date', { l: 'goesOn', r: 1 }),
+      F('out_time', 'time', { l: 'goesAt', r: 1 }),
+      F('back_date', 'date', { l: 'backOn', r: 1, after: 'out_date' }),
+      F('back_time', 'time', { l: 'backBy', r: 1 }),
+      F('reason', 'text', { r: 1, max: 100 }),
+      /* who takes the child: a parent or somebody with a pickup card */
+      F('escort_id', 'text', { hidden: 1, max: 60 }),
+      F('escort', 'text', { l: 'goesWith', r: 1, max: 60 }),
+      F('escort_relation', 'text', { hidden: 1, max: 20 }),
+      F('escort_mobile', 'mobile', { l: 'mobile' }),
+      F('status', 'select', { opts: OPT.gateState, d: 'asked' }),
+      F('parent_ok', 'bool', { l: 'parentOk' }),
+      F('parent_how', 'select', { opts: OPT.parentHow, l: 'parentHow' }),
+      F('note', 'text', { max: 100 }),
+      F('decided_by', 'text', { hidden: 1, max: 60 }),
+      F('left_on', 'date', { l: 'leftOn' }),
+      F('left_time', 'time', { l: 'leftAt' }),
+      F('came_on', 'date', { l: 'cameOn' }),
+      F('came_time', 'time', { l: 'cameAt' })
+    ],
+    title: ['student_id'], sub: ['out_date', 'status'], sort: '-out_date'
+  });
+
+  def('hostel_attendance', {
+    icon: '🌙', group: 'services', label: 'nightRoll', one: 'attendance', own: 'student_id', custom: true,
+    uniq: [['student_id', 'date']],
+    acl: { admin: 'crud', staff: 'r', teacher: 'cru', other: 'cru', parent: 'ro', student: 'ro' },
+    fields: [
+      F('student_id', 'ref', { ref: 'students', r: 1 }),
+      F('date', 'date', { r: 1 }),
+      F('status', 'select', { opts: OPT.nightAtt, r: 1 })
+    ],
+    title: ['student_id'], sub: ['date', 'status']
+  });
+
+  /* what the hostel mess cooks on each day of the week; the meal times are kept on the school */
+  def('mess_menu', {
+    icon: '🍽️', group: 'services', label: 'messMenu', one: 'meal', custom: true,
+    uniq: [['day', 'meal']],
+    acl: { admin: 'crud', staff: 'crud', teacher: 'cru', other: 'cru', parent: 'ro', student: 'ro' },
+    fields: [
+      F('day', 'select', { opts: OPT.weekDay, r: 1 }),
+      F('meal', 'select', { opts: OPT.meal, r: 1 }),
+      F('items', 'text', { r: 1, max: 200 })
+    ],
+    title: ['meal'], sub: ['day']
   });
 
   def('items', {
@@ -789,7 +1395,13 @@
       F('student_id', 'ref', { ref: 'students', showIf: ['role', ['student']] }),
       F('guardian_id', 'ref', { ref: 'guardians', l: 'parent', showIf: ['role', ['parent']] }),
       /* address, Aadhaar, category and scanned papers: a teacher or office login sees them only when this is on */
-      F('see_private', 'bool', { l: 'seePrivate', showIf: ['role', ['teacher', 'staff']] })
+      F('see_private', 'bool', { l: 'seePrivate', showIf: ['role', ['teacher', 'staff']] }),
+      /* may confirm UPI, bank and cheque money (admins always may) */
+      F('confirm_pay', 'bool', { l: 'confirmPay', showIf: ['role', ['staff']] }),
+      /* office staff of the admission cell save a child's details without asking anyone */
+      F('admission_cell', 'bool', { l: 'admissionCell', showIf: ['role', ['staff']] }),
+      /* sees every complaint, like the principal */
+      F('complaint_incharge', 'bool', { l: 'complaintIncharge', showIf: ['role', ['teacher', 'staff']] })
     ],
     title: ['name'], sub: ['role', 'username', 'status']
   });
@@ -824,9 +1436,10 @@
     date: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$',
     time: '^[0-9]{2}:[0-9]{2}$',
     month: '^[0-9]{4}-[0-9]{2}$',
-    upi: '^[A-Za-z0-9._-]{2,40}@[A-Za-z]{2,20}$'
+    upi: '^[A-Za-z0-9._-]{2,40}@[A-Za-z]{2,20}$',
+    url: '^https://[^\\s<>"\']{3,}$'
   };
-  const MAXLEN = { name: 60, text: 100, area: 500, code: 20, username: 20, login: 64, mobile: 10, email: 64, int: 7, money: 11, num: 7, aadhaar4: 4, pan: 10, phone: 16, pin: 6, udise: 11, pen: 11, apaar: 12, utr: 12, upi: 50 };
+  const MAXLEN = { name: 60, text: 100, area: 500, code: 20, username: 20, login: 64, mobile: 10, email: 64, int: 7, money: 11, num: 7, aadhaar4: 4, pan: 10, phone: 16, pin: 6, udise: 11, pen: 11, apaar: 12, utr: 12, upi: 50, url: 500 };
 
   function can(role, entity, action) {
     if (role === 'super_admin') return true;
@@ -851,11 +1464,19 @@
   /* What a family may ask to have changed. The rest (class, roll number, fees, bus, who is whose parent)
      is the school's to write. The database holds to the same lists (tools/make-sql.mjs). */
   const SCHOOLS_OWN = ['section_id', 'guardian_id', 'father_id', 'mother_id', 'local_guardian_id', 'family_id', 'adm_no', 'roll_no', 'board_reg_no', 'board_roll_no',
-    'route_id', 'disabled_on', 'staff_parent_id', 'join_date', 'opening_due', 'consent_date', 'rte'];
+    'route_id', 'disabled_on', 'staff_parent_id', 'join_date', 'opening_due', 'consent_date', 'rte', 'fee_as', 'fee_as_session', 'approval', 'leave_date', 'leave_reason', 'alumni', 'batch'];
   const ASKABLE = {
     students: E.students.fields.map(f => f.n).filter(n => !SCHOOLS_OWN.includes(n)),
     guardians: E.guardians.fields.map(f => f.n).filter(n => n !== 'relation')
   };
+  /* what a member of staff may fill about themselves (an admin says yes or no) */
+  const STAFF_ASKABLE = ['mobile', 'gender', 'dob', 'emergency_name', 'emergency_mobile', 'emergency_relation', 'father_name', 'blood', 'email', 'category', 'disability',
+    'qualification', 'pro_qualification', 'tet', 'experience', 'training', 'address', 'perm_address', 'aadhaar4', 'pan', 'bank_name', 'bank_account', 'ifsc', 'uan', 'esic_no', 'licence_no', 'licence_expiry', 'photo'];
+  /* what an office login outside the admission cell may send for approval: everything it could have typed */
+  const DESK_ASKABLE = {
+    students: E.students.fields.map(f => f.n).filter(n => !['adm_no', 'disabled_on', 'approval', 'guardian_id', 'father_id', 'mother_id', 'local_guardian_id', 'family_id', 'fee_as_session'].includes(n)),
+    guardians: ASKABLE.guardians
+  };
 
-  g.SCHEMA = { E, ORDER, REFS, OPT, PATTERN, MAXLEN, SHARED, ASKABLE, can, ownOnly, asks, withheld, viaView, mayField };
+  g.SCHEMA = { E, ORDER, REFS, OPT, PATTERN, MAXLEN, SHARED, ASKABLE, DESK_ASKABLE, STAFF_ASKABLE, can, ownOnly, asks, withheld, viaView, mayField };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
