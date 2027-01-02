@@ -16,6 +16,7 @@ import android.os.Looper;
 import android.print.PrintAttributes;
 import android.print.PrintManager;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
@@ -44,12 +45,13 @@ import java.util.Locale;
 /**
  * The school app. Its screens and code are inside the APK; the records come from the school's
  * database through its API, so the phone and the website always show the same things.
- * The phone does what a web page cannot do here: save files, print, read aloud and use the camera.
+ * The phone does what a web page cannot do here: save files, print, read aloud, use the camera and the
+ * microphone, and show the school's news as notifications (see News).
  */
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String START = "https://" + HOST + "/assets/www/index.html";
-    private static final int PICK = 1, ASK_CAMERA = 2, ASK_CAMERA_FOR_PICK = 3;
+    private static final int PICK = 1, ASK_MEDIA = 2, ASK_CAMERA_FOR_PICK = 3, ASK_NOTIFY = 4;
     /* the only kinds of links handed to other apps */
     private static final List<String> OUTSIDE = Arrays.asList("https", "http", "tel", "mailto", "sms", "smsto", "upi", "whatsapp", "geo");
 
@@ -59,7 +61,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> picking;
     private WebChromeClient.FileChooserParams picked;
     private Uri shot;
-    private PermissionRequest cameraAsk;
+    private PermissionRequest mediaAsk;
     private boolean askedCamera;
     private TextToSpeech voice;
     private boolean voiceReady;
@@ -106,6 +108,12 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         web.saveState(out);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        News.now(this); /* back in the app: look at once */
     }
 
     @Override
@@ -240,13 +248,15 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        boolean yes = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
-        if (code == ASK_CAMERA && cameraAsk != null) {
-            if (yes) cameraAsk.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
-            else cameraAsk.deny();
-            cameraAsk = null;
+        if (code == ASK_MEDIA && mediaAsk != null) {
+            answerMedia(mediaAsk);
+            mediaAsk = null;
         }
         if (code == ASK_CAMERA_FOR_PICK && picking != null) choose();
+        if (code == ASK_NOTIFY) {
+            News.now(this);
+            web.evaluateJavascript("window.App && window.App.route(true)", null);
+        }
     }
 
     private class Chrome extends WebChromeClient {
@@ -266,20 +276,47 @@ public class MainActivity extends Activity {
             return true;
         }
 
+        /* the selfie needs the camera; recording a viva needs the camera and the microphone */
         @Override
         public void onPermissionRequest(final PermissionRequest request) {
             runOnUiThread(() -> {
-                boolean camera = Arrays.asList(request.getResources()).contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
-                if (!camera || !HOST.equals(request.getOrigin().getHost())) {
+                List<String> ask = new ArrayList<>();
+                for (String want : request.getResources()) {
+                    String needs = needs(want);
+                    if (needs != null && !may(needs)) ask.add(needs);
+                }
+                if (!HOST.equals(request.getOrigin().getHost())) {
                     request.deny();
-                } else if (may(Manifest.permission.CAMERA)) {
-                    request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                } else if (ask.isEmpty()) {
+                    answerMedia(request);
                 } else {
-                    cameraAsk = request;
-                    requestPermissions(new String[]{Manifest.permission.CAMERA}, ASK_CAMERA);
+                    mediaAsk = request;
+                    requestPermissions(ask.toArray(new String[0]), ASK_MEDIA);
                 }
             });
         }
+    }
+
+    private static String needs(String resource) {
+        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) return Manifest.permission.CAMERA;
+        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) return Manifest.permission.RECORD_AUDIO;
+        return null;
+    }
+
+    /* everything asked for, or nothing: a viva without sound would be no viva */
+    private void answerMedia(PermissionRequest request) {
+        List<String> give = new ArrayList<>();
+        for (String want : request.getResources()) {
+            String needs = needs(want);
+            if (needs == null) continue;
+            if (!may(needs)) {
+                request.deny();
+                return;
+            }
+            give.add(want);
+        }
+        if (give.isEmpty()) request.deny();
+        else request.grant(give.toArray(new String[0]));
     }
 
     /* ---------- what the pages ask the phone to do (only the app's own pages are ever shown here) ---------- */
@@ -298,6 +335,55 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void speak(final String text, final String lang) {
             runOnUiThread(() -> say(text, lang));
+        }
+
+        /* news as notifications: the page turns it on with a word made by the school's database */
+        @JavascriptInterface
+        public void newsOn(String url, String key, String word, String owner, String words) {
+            News.on(getApplicationContext(), url, key, word, owner, words);
+            runOnUiThread(MainActivity.this::askNotify);
+        }
+
+        @JavascriptInterface
+        public void newsOff() {
+            News.off(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public String newsKey() {
+            return News.get(getApplicationContext(), "word");
+        }
+
+        @JavascriptInterface
+        public String newsOwner() {
+            return News.get(getApplicationContext(), "owner");
+        }
+
+        @JavascriptInterface
+        public String newsBlocked() {
+            return News.allowed(getApplicationContext()) ? "" : "1";
+        }
+
+        @JavascriptInterface
+        public void newsAllow() {
+            runOnUiThread(MainActivity.this::notifySettings);
+        }
+    }
+
+    /* Android 13 and later ask the person before an app may show notifications */
+    private void askNotify() {
+        if (Build.VERSION.SDK_INT >= 33 && !may(Manifest.permission.POST_NOTIFICATIONS))
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFY);
+    }
+
+    private void notifySettings() {
+        Intent i = Build.VERSION.SDK_INT >= 26
+                ? new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                : new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null));
+        try {
+            startActivity(i);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.cannot_open, Toast.LENGTH_SHORT).show();
         }
     }
 

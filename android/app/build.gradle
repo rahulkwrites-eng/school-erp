@@ -13,7 +13,7 @@ android {
         minSdk 24
         targetSdk 34
         versionCode build
-        versionName "2.0.${build}"
+        versionName "2.1.${build}"
     }
 
     buildTypes {
@@ -37,4 +37,8 @@ android {
 dependencies {
     implementation 'androidx.webkit:webkit:1.11.0'
     implementation 'androidx.core:core:1.13.1'
+    // the news check in the background
+    implementation 'androidx.work:work-runtime:2.9.1'
+    // keep the Kotlin parts the libraries bring along at one version
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
 }
